@@ -43,6 +43,7 @@ export interface Customer {
   checklist: string;
   memo: string;
   folder_path: string;
+  report_text: string;
   created_at: string;
   updated_at: string;
 }

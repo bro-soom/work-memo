@@ -117,3 +117,19 @@ kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4p
 
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 10; max-width: 80vw; }
 .toast.error { background: var(--danger); }
+
+/* 아침 보고 */
+.report { margin-bottom: 16px; }
+.report-head { display: flex; align-items: center; gap: 12px; }
+.report:not(.collapsed) .report-head { margin-bottom: 12px; }
+.fold { background: none; border: 0; padding: 0; cursor: pointer; font-weight: 700; color: var(--navy); font-size: 15px; }
+.report-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; }
+.rg { border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.rg-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.rg-table, table.rules { width: 100%; border-collapse: collapse; }
+.rg-table th, table.rules th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); padding: 4px 6px; }
+.rg-table td, table.rules td { padding: 4px 6px; border-top: 1px solid #eef1f6; }
+.rg-table a { color: var(--blue); text-decoration: none; }
+.rg-table input, table.rules input { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.rg-table input:focus, table.rules input:focus { outline: 2px solid var(--blue); border-color: transparent; }
+.status-edit input[name="report_text"] { width: 180px; }

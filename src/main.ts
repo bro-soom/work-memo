@@ -9,7 +9,14 @@ import {
   statusCounts,
   baseDir,
   setSetting,
+  getSetting,
+  listRules,
+  saveRule,
+  deleteRule,
+  reportCustomers,
 } from "./db";
+import type { Rule } from "./db";
+import { reportStatus, autoReport, myStatus, groupByWrapper, kakaoText, summaryText } from "./report";
 import { STATUSES, RELATIONS, CHECK_ITEMS, customerNo } from "./types";
 import type { Customer, Checklist } from "./types";
 
@@ -127,7 +134,9 @@ async function renderList() {
   const filterLabel = [state.status && `상태: ${state.status}`, state.query && `검색: "${state.query}"`]
     .filter(Boolean)
     .join(" · ");
+  const showReport = !state.query && !state.status;
   content.innerHTML = `
+    ${showReport ? '<div id="report"></div>' : ""}
     <div class="list-head">
       <h1>고객 목록 <small>${rows.length}명</small></h1>
       <span class="muted">${esc(filterLabel)}</span>
@@ -162,10 +171,94 @@ async function renderList() {
         </tbody>
       </table>
     </div>`;
+  if (showReport) await renderReport();
   content.querySelectorAll<HTMLTableRowElement>("tr[data-id]").forEach((tr) => {
     const open = () => go({ kind: "detail", id: Number(tr.dataset.id) });
     tr.addEventListener("click", open);
     tr.addEventListener("keydown", (e) => e.key === "Enter" && open());
+  });
+}
+
+/* ---------- 아침 보고 칸 ---------- */
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  toast("복사했습니다. 카톡에 붙여 넣으세요");
+}
+
+async function renderReport() {
+  const box = document.querySelector<HTMLDivElement>("#report");
+  if (!box) return;
+  const [list, rules, collapsedSetting] = await Promise.all([reportCustomers(), listRules(), getSetting("report_collapsed")]);
+  const collapsed = collapsedSetting === "1";
+  const groups = groupByWrapper(list);
+  const summary = `래퍼 ${groups.length}명 · 고객 ${list.length}명`;
+  box.innerHTML = `
+    <section class="card report ${collapsed ? "collapsed" : ""}">
+      <div class="report-head">
+        <button class="fold" id="fold" aria-expanded="${!collapsed}">${collapsed ? "▶" : "▼"} 아침 보고 <small>BNK 직접 진행</small></button>
+        <span class="muted">${summary}</span>
+        <div class="grow"></div>
+        <button class="ghost small" id="copy-all">전체 요약 복사(내 메모용)</button>
+      </div>
+      ${
+        collapsed
+          ? ""
+          : list.length === 0
+            ? `<p class="muted">보고할 고객이 없습니다. 기표 금융사가 BNK이고 서류준비중~기표 상태인 고객이 여기 나옵니다.</p>`
+            : `<div class="report-groups">${groups
+                .map(
+                  ([w, cs], gi) => `<div class="rg">
+                  <div class="rg-head"><b>${esc(w)}</b> <small>${cs.length}명</small><div class="grow"></div>
+                    <button class="primary small" data-copy="${gi}">카톡 문구 복사</button></div>
+                  <table class="rg-table"><thead><tr><th>고객</th><th>내 메모 상태</th><th>거래처 보고 문구</th></tr></thead><tbody>
+                  ${cs
+                    .map(
+                      (c) => `<tr><td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td><td>${esc(myStatus(c))}</td>
+                      <td><input data-report="${c.id}" value="${esc(reportStatus(c, rules))}" placeholder="${esc(autoReport(c, rules))}" title="직접 고치면 그 문구로 보냅니다. 지우면 자동 문구로 돌아갑니다" /></td></tr>`,
+                    )
+                    .join("")}
+                  </tbody></table></div>`,
+                )
+                .join("")}</div>`
+      }
+    </section>`;
+
+  box.querySelector("#fold")!.addEventListener("click", async () => {
+    await setSetting("report_collapsed", collapsed ? "0" : "1");
+    renderReport();
+  });
+  box.querySelector("#copy-all")!.addEventListener("click", () => copyText(summaryText(list)));
+  box.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) =>
+    b.addEventListener("click", () => copyText(kakaoText(groups[Number(b.dataset.copy)][1], rules))),
+  );
+  box.querySelectorAll<HTMLAnchorElement>("[data-open]").forEach((a) =>
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      go({ kind: "detail", id: Number(a.dataset.open) });
+    }),
+  );
+  box.querySelectorAll<HTMLInputElement>("[data-report]").forEach((inp) => {
+    let t: number | undefined;
+    inp.addEventListener("input", () => {
+      clearTimeout(t);
+      t = window.setTimeout(async () => {
+        const c = list.find((x) => x.id === Number(inp.dataset.report))!;
+        // 자동 문구와 같으면 비워 둬서, 나중에 상태가 바뀌면 자동으로 따라가게 함
+        const v = inp.value.trim() === autoReport(c, rules) ? "" : inp.value.trim();
+        c.report_text = v;
+        await updateCustomer(c.id, { report_text: v });
+      }, 400);
+    });
   });
 }
 
@@ -259,6 +352,7 @@ async function renderDetail(id: number) {
   } catch {
     checklist = {};
   }
+  const rules = await listRules();
   const doneCount = CHECK_ITEMS.filter((k) => checklist[k]?.done).length;
 
   content.innerHTML = `
@@ -268,7 +362,10 @@ async function renderDetail(id: number) {
         <h1><span class="no">${customerNo(c.id)}</span> <span id="title-name">${esc(c.name) || "(이름 없음)"}</span></h1>
         <div class="status-edit">
           <select name="status">${STATUSES.map((s) => `<option ${s === c.status ? "selected" : ""}>${s}</option>`).join("")}</select>
-          <input name="sub_status" placeholder="세부 상태 (예: 직견, 18(금) 기표)" value="${esc(c.sub_status)}" />
+          <input name="sub_status" placeholder="내 메모 상태 (예: 직견, 18(금) 기표)" value="${esc(c.sub_status)}" />
+          <input name="report_text" title="거래처 보고 문구. 비워 두면 변환 규칙대로 자동" placeholder="보고 문구: ${esc(
+            autoReport(c, rules),
+          )}" value="${esc(c.report_text)}" />
         </div>
         <span id="saved" class="saved">저장됨</span>
         <div class="grow"></div>
@@ -356,6 +453,11 @@ async function renderDetail(id: number) {
       const val = (el as HTMLInputElement).type === "checkbox" ? ((el as HTMLInputElement).checked ? 1 : 0) : el.value;
       queue({ [key]: val } as Partial<Customer>);
       if (key === "name") document.querySelector("#title-name")!.textContent = String(val) || "(이름 없음)";
+      if (key === "sub_status" || key === "status") {
+        const tmp = { ...c, [key]: val } as Customer;
+        Object.assign(c, { [key]: val });
+        content.querySelector<HTMLInputElement>('[name="report_text"]')!.placeholder = "보고 문구: " + autoReport(tmp, rules);
+      }
     });
   });
 
@@ -448,6 +550,18 @@ async function renderSettings() {
         <div class="row"><input id="base" value="${esc(dir)}" /><button id="save-base" class="primary">저장</button></div>
       </section>
       <section class="card">
+        <h2>줄임말 → 거래처 보고 문구</h2>
+        <p class="muted">고객 화면의 "내 메모 상태"에 왼쪽 말을 쓰면, 아침 보고 카톡 문구에는 오른쪽 말로 바뀌어 들어갑니다.</p>
+        <table class="rules"><thead><tr><th>내 메모 상태(줄임말)</th><th>거래처 보고 문구</th><th></th></tr></thead>
+          <tbody id="rules-body"></tbody>
+          <tfoot><tr>
+            <td><input id="new-abbr" placeholder="예: 직견" /></td>
+            <td><input id="new-report" placeholder="예: 서류준비중" /></td>
+            <td><button id="add-rule" class="primary small">추가</button></td>
+          </tr></tfoot>
+        </table>
+      </section>
+      <section class="card">
         <h2>단축키</h2>
         <ul class="keys">
           <li><kbd>Ctrl</kbd>+<kbd>F</kbd> 검색칸으로 이동</li>
@@ -456,6 +570,43 @@ async function renderSettings() {
         </ul>
       </section>
     </div>`;
+  const drawRules = async () => {
+    const rules: Rule[] = await listRules();
+    const body = content.querySelector("#rules-body")!;
+    body.innerHTML = rules.length
+      ? rules
+          .map(
+            (r) => `<tr><td>${esc(r.abbr)}</td><td><input data-rule="${esc(r.abbr)}" value="${esc(r.report)}" /></td>
+            <td><button class="ghost small" data-del-rule="${esc(r.abbr)}">삭제</button></td></tr>`,
+          )
+          .join("")
+      : `<tr><td colspan="3" class="muted">규칙이 없습니다</td></tr>`;
+    body.querySelectorAll<HTMLInputElement>("[data-rule]").forEach((inp) =>
+      inp.addEventListener("change", async () => {
+        if (!inp.value.trim()) return toast("보고 문구를 입력해 주세요", true);
+        await saveRule(inp.dataset.rule!, inp.value.trim());
+        toast("저장했습니다");
+      }),
+    );
+    body.querySelectorAll<HTMLButtonElement>("[data-del-rule]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        await deleteRule(b.dataset.delRule!);
+        drawRules();
+      }),
+    );
+  };
+  await drawRules();
+  content.querySelector("#add-rule")!.addEventListener("click", async () => {
+    const a = content.querySelector<HTMLInputElement>("#new-abbr")!;
+    const r = content.querySelector<HTMLInputElement>("#new-report")!;
+    if (!a.value.trim() || !r.value.trim()) return toast("두 칸을 모두 입력해 주세요", true);
+    await saveRule(a.value.trim(), r.value.trim());
+    a.value = "";
+    r.value = "";
+    drawRules();
+    a.focus();
+  });
+
   content.querySelector("#save-base")!.addEventListener("click", async () => {
     const v = content.querySelector<HTMLInputElement>("#base")!.value.trim();
     if (!v) return toast("폴더 위치를 입력해 주세요", true);

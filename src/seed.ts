@@ -46,7 +46,7 @@ export const FAKE_CUSTOMERS: Partial<Customer>[] = NAMES.map((name, i) => {
     status,
     sub_status: sub,
     received_at: status === "상담" ? "" : `2026-11-${day}`,
-    lender: LENDERS[i % LENDERS.length],
+    lender: sub === "직견" || i % 3 === 0 ? "BNK" : LENDERS[i % LENDERS.length],
     addr_jibun: `${town} ${100 + i}-${i + 1}`,
     addr_road: `${town.split(" ")[0]} 시험로 ${10 + i}`,
     kb_price: String(30000 + i * 1500),

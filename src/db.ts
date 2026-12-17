@@ -115,3 +115,32 @@ export async function statusCounts(): Promise<Record<string, number>> {
   );
   return Object.fromEntries(r.map((x) => [x.status, x.n]));
 }
+
+/* ---------- 줄임말 → 거래처 보고 문구 변환 규칙 ---------- */
+
+export interface Rule {
+  abbr: string;
+  report: string;
+}
+
+export async function listRules(): Promise<Rule[]> {
+  return db.select<Rule[]>("SELECT abbr, report FROM status_rules ORDER BY abbr");
+}
+
+export async function saveRule(abbr: string, report: string): Promise<void> {
+  await db.execute(
+    "INSERT INTO status_rules (abbr, report) VALUES ($1, $2) ON CONFLICT(abbr) DO UPDATE SET report = excluded.report",
+    [abbr, report],
+  );
+}
+
+export async function deleteRule(abbr: string): Promise<void> {
+  await db.execute("DELETE FROM status_rules WHERE abbr = $1", [abbr]);
+}
+
+/** 아침 보고 대상: 직접 진행하는 BNK 고객 중 아직 끝나지 않은 사람 */
+export async function reportCustomers(): Promise<Customer[]> {
+  return db.select<Customer[]>(
+    "SELECT * FROM customers WHERE lender = 'BNK' AND status IN ('서류준비중','접수','심사승인','기표') ORDER BY wrapper, name",
+  );
+}

@@ -61,6 +61,12 @@ fn migrations() -> Vec<Migration> {
         description: "create_customers",
         sql: include_str!("../migrations/001_init.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 2,
+        description: "morning_report",
+        sql: include_str!("../migrations/002_report.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 
