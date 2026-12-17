@@ -6,16 +6,19 @@ export function myStatus(c: Customer): string {
   return c.sub_status.trim() || c.status;
 }
 
-/** 거래처 보고 문구(간단히): 직접 고친 문구 > 변환 규칙 > 내 메모 상태 */
-export function reportStatus(c: Customer, rules: Rule[]): string {
-  if (c.report_text.trim()) return c.report_text.trim();
-  return autoReport(c, rules);
+/** 줄임말 규칙을 글 안에서 모두 바꿔 줌 (예: "직견" → "서류준비중") */
+export function convert(text: string, rules: Rule[]): string {
+  return rules.reduce((t, r) => (r.abbr ? t.split(r.abbr).join(r.report) : t), text);
 }
 
-export function autoReport(c: Customer, rules: Rule[]): string {
-  const mine = myStatus(c);
-  const hit = rules.find((r) => r.abbr === mine);
-  return hit ? hit.report : mine;
+/** 거래처 보고 문구(간단히): 직접 고친 문구가 있으면 그것, 없으면 자동 변환 */
+export function reportStatus(c: Customer, rules: Rule[]): string {
+  return c.report_text.trim() || convert(myStatus(c), rules);
+}
+
+/** 아침 보고 대상: 기표 금융사가 BNK이고 진행 중(서류준비중~기표)인 고객 */
+export function isReportTarget(c: Customer): boolean {
+  return c.lender.trim().toUpperCase() === "BNK" && ["서류준비중", "접수", "승인", "기표"].includes(c.status);
 }
 
 /** 래퍼별로 묶기 */
@@ -34,7 +37,7 @@ export function kakaoText(list: Customer[], rules: Rule[]): string {
   return `BNK>\n\n${list.map((c) => `${c.name} - ${reportStatus(c, rules)}`).join("\n")}\n\n이상입니다.`;
 }
 
-/** 내 메모용 전체 요약: "고객명 - 상태 / 래퍼" */
-export function summaryText(list: Customer[]): string {
-  return list.map((c) => `${c.name} - ${myStatus(c)} / ${c.wrapper.trim() || "-"}`).join("\n");
+/** 내 메모용 전체 요약: "고객명 - 상태 / 래퍼" (래퍼별 빈 줄로 구분) */
+export function summaryText(groups: [string, Customer[]][]): string {
+  return groups.map(([w, cs]) => cs.map((c) => `${c.name} - ${myStatus(c)} / ${w}`).join("\n")).join("\n\n");
 }

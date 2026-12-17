@@ -67,6 +67,12 @@ fn migrations() -> Vec<Migration> {
         description: "morning_report",
         sql: include_str!("../migrations/002_report.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 3,
+        description: "mockup_fields",
+        sql: include_str!("../migrations/003_mockup.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 
