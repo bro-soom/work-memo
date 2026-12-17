@@ -1,0 +1,38 @@
+# 윈도우 설치 파일(.exe) 자동 빌드
+# main 브랜치에 올리거나 Actions 탭에서 "Run workflow"를 누르면 실행됩니다.
+name: 윈도우 설치 파일 만들기
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - run: npx tauri build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: work-memo-windows-setup
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          retention-days: 30

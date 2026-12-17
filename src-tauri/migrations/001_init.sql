@@ -1,0 +1,37 @@
+CREATE TABLE customers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT '',
+  rrn TEXT NOT NULL DEFAULT '',
+  ownership TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  carrier TEXT NOT NULL DEFAULT '',
+  ch_sms INTEGER NOT NULL DEFAULT 0,
+  ch_kakao INTEGER NOT NULL DEFAULT 0,
+  nice TEXT NOT NULL DEFAULT '',
+  kcb TEXT NOT NULL DEFAULT '',
+  partner TEXT NOT NULL DEFAULT '',
+  wrapper TEXT NOT NULL DEFAULT '',
+  referrer TEXT NOT NULL DEFAULT '',
+  relation TEXT NOT NULL DEFAULT '',
+  reaction INTEGER NOT NULL DEFAULT 0,
+  last_contact TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '상담',
+  sub_status TEXT NOT NULL DEFAULT '',
+  received_at TEXT NOT NULL DEFAULT '',
+  lender TEXT NOT NULL DEFAULT '',
+  addr_jibun TEXT NOT NULL DEFAULT '',
+  addr_road TEXT NOT NULL DEFAULT '',
+  kb_price TEXT NOT NULL DEFAULT '',
+  area TEXT NOT NULL DEFAULT '',
+  households TEXT NOT NULL DEFAULT '',
+  built_year TEXT NOT NULL DEFAULT '',
+  checklist TEXT NOT NULL DEFAULT '{}',
+  memo TEXT NOT NULL DEFAULT '',
+  folder_path TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX idx_customers_name ON customers(name);
+CREATE INDEX idx_customers_status ON customers(status);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
