@@ -35,6 +35,20 @@ fn ensure_customer_folder(base: String, name: String, number: String) -> Result<
     Ok(dir.to_string_lossy().to_string())
 }
 
+/// 고객 폴더 경로를 계산만 하고(만들지 않음), 이미 있는지 함께 돌려줍니다.
+#[tauri::command]
+fn customer_folder_info(base: String, name: String, number: String) -> (String, bool) {
+    let dir = Path::new(&base).join(format!("{}_{}", safe_name(&name), number));
+    let exists = dir.is_dir();
+    (dir.to_string_lossy().to_string(), exists)
+}
+
+/// 폴더가 있는지 확인합니다.
+#[tauri::command]
+fn folder_exists(path: String) -> bool {
+    Path::new(&path).is_dir()
+}
+
 /// 폴더를 윈도우 탐색기로 엽니다. 없으면 먼저 만듭니다.
 #[tauri::command]
 fn open_folder(path: String) -> Result<(), String> {
@@ -73,6 +87,12 @@ fn migrations() -> Vec<Migration> {
         description: "mockup_fields",
         sql: include_str!("../migrations/003_mockup.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 4,
+        description: "sticky_notes",
+        sql: include_str!("../migrations/004_notes.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 
@@ -87,6 +107,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             default_base_dir,
             ensure_customer_folder,
+            customer_folder_info,
+            folder_exists,
             open_folder
         ])
         .run(tauri::generate_context!())

@@ -6,6 +6,11 @@ import { FAKE_CUSTOMERS } from "./seed";
 
 let db: Database;
 
+/** 다른 파일(스티커 메모)에서 같은 데이터베이스를 쓰기 위해 */
+export function getDb(): Database {
+  return db;
+}
+
 export async function openDb(): Promise<void> {
   db = await Database.load("sqlite:work-memo.db");
   await db.execute("PRAGMA foreign_keys = ON");

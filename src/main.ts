@@ -3,7 +3,6 @@ import {
   allCustomers,
   listCustomers,
   getCustomer,
-  insertCustomer,
   updateCustomer,
   deleteCustomer,
   openCustomerFolder,
@@ -36,8 +35,24 @@ import {
   daysSince,
 } from "./types";
 import type { Customer, Checklist } from "./types";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  listBoards,
+  createBoard,
+  notesOfBoard,
+  notesWithoutBoard,
+  openNotes,
+  createNote,
+  noteOfCustomer,
+  seedNotesOnce,
+  sampleBody,
+  firstLine,
+  colorOf,
+} from "./notes-db";
+import { openNoteWindow, openBoardWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
 
-type View = { kind: "dash" } | { kind: "list" } | { kind: "detail"; id: number } | { kind: "settings" };
+type View = { kind: "dash" } | { kind: "list" } | { kind: "memos" } | { kind: "detail"; id: number } | { kind: "settings" };
 
 const state = {
   view: { kind: "dash" } as View,
@@ -102,8 +117,9 @@ function shell(): void {
       <div class="brand">업무기록 메모</div>
       <button class="nav" data-nav="dash">영업 대시보드</button>
       <button class="nav" data-nav="list">고객 목록</button>
+      <button class="nav" data-nav="memos">스티커 메모</button>
       <div class="side-line"></div>
-      <button class="nav-new" id="new-btn">+ 새 고객 등록</button>
+      <button class="nav-new" id="new-btn" title="Ctrl + N">+ 새 고객 메모</button>
       <div class="grow"></div>
       <button class="nav" data-nav="settings">설정</button>
       <div class="side-foot">시험판 · 이 PC에만 저장<br/>폰 동기화는 다음 단계</div>
@@ -127,14 +143,14 @@ function shell(): void {
       go({ kind: "list" });
     }, 150);
   });
-  $("#new-btn").addEventListener("click", newCustomer);
+  $("#new-btn").addEventListener("click", newStickyNote);
   $$<HTMLButtonElement>("[data-nav]").forEach((b) =>
     b.addEventListener("click", () => {
       if (b.dataset.nav === "list") {
         state.query = "";
         search.value = "";
       }
-      go({ kind: b.dataset.nav as "dash" | "list" | "settings" });
+      go({ kind: b.dataset.nav as "dash" | "list" | "memos" | "settings" });
     }),
   );
 }
@@ -155,6 +171,7 @@ async function go(v: View) {
   $("#content").scrollTop = 0;
   if (v.kind === "dash") await renderDash();
   else if (v.kind === "list") await renderList();
+  else if (v.kind === "memos") await renderMemos();
   else if (v.kind === "detail") await renderDetail(v.id);
   else await renderSettings();
 }
@@ -455,13 +472,111 @@ async function renderList() {
   );
 }
 
-async function newCustomer() {
-  const id = await insertCustomer({ status: "상담", last_contact: today() });
-  await addHistory(id, today(), "신규 등록");
-  await go({ kind: "detail", id });
-  $<HTMLInputElement>('[name="name"]')?.focus();
-  toast(`새 고객 ${customerNo(id)} 을 만들었어요. 이름을 입력하세요.`);
+/* ================= 스티커 메모 관리 ================= */
+
+async function newStickyNote() {
+  const nid = await createNote({});
+  notifyChanged("all");
+  await openNoteWindow(nid);
 }
+
+async function renderMemos() {
+  const boards = await listBoards();
+  const counts = await Promise.all(boards.map((b) => notesOfBoard(b.id)));
+  const loose = await notesWithoutBoard();
+  $("#content").innerHTML = `
+    <section class="page">
+      <div class="page-head"><h1>스티커 메모</h1><span class="muted">목록 ${boards.length}개 · 목록 없는 메모 ${loose.length}개</span></div>
+      <div class="card">
+        <div class="memo-actions">
+          <button class="btn-primary" id="m-new">+ 새 고객 메모</button>
+          <input id="m-board-name" placeholder="새 목록 이름 (예: 신용조회 중)" />
+          <button class="btn" id="m-new-board">+ 새 목록</button>
+          <div class="grow"></div>
+          <button class="btn" id="m-front">열린 메모 모두 앞으로</button>
+        </div>
+        <p class="muted small" style="margin:10px 0 0">
+          메모 첫 줄에 <b>태그] 이름 (소유자) 생년월일 단독소유 (거래처)</b> 순서로 쓰면 고객 목록·대시보드에 자동으로 정리됩니다.
+          □ 줄을 두 번 누르면 ▣ 로 바뀝니다. 목록 메모의 고객 줄을 다른 목록 창으로 끌거나, 오른쪽 클릭으로 옮기면 상태가 바뀝니다.
+        </p>
+      </div>
+      <div class="card flush">
+        <table class="t">
+          <thead><tr><th style="width:30%">목록</th><th style="width:16%">진행 상태</th><th style="width:12%">고객 수</th><th>바탕화면</th></tr></thead>
+          <tbody>${
+            boards.length
+              ? boards
+                  .map(
+                    (b, i) => `<tr>
+              <td><span class="swatch-dot" style="background:${colorOf(b.color).bar}"></span>${esc(b.title)}</td>
+              <td>${b.status ? chip(b.status) : `<span class="muted small">지정 안 함</span>`}</td>
+              <td>${counts[i].length}명</td>
+              <td><button class="mini" data-open-board="${b.id}">${b.is_open ? "앞으로 보이기" : "띄우기"}</button></td>
+            </tr>`,
+                  )
+                  .join("")
+              : `<tr><td colspan="4" class="empty">목록이 없습니다. 위에서 새 목록을 만드세요.</td></tr>`
+          }</tbody>
+        </table>
+      </div>
+      <div class="card flush">
+        <div class="card-head" style="padding:12px 14px 0"><h2>목록 없는 메모</h2></div>
+        <table class="t">
+          <tbody>${
+            loose.length
+              ? loose
+                  .map(
+                    (n) => `<tr>
+              <td>${esc(firstLine(n.body)) || `<span class="muted">(빈 메모)</span>`}</td>
+              <td class="muted small" style="width:20%">${esc(n.updated_at.slice(0, 16))}</td>
+              <td style="width:16%"><button class="mini" data-open-note="${n.id}">띄우기</button></td>
+            </tr>`,
+                  )
+                  .join("")
+              : `<tr><td class="empty">없습니다</td></tr>`
+          }</tbody>
+        </table>
+      </div>
+    </section>`;
+  $("#m-new").addEventListener("click", newStickyNote);
+  const addBoard = async () => {
+    const name = $<HTMLInputElement>("#m-board-name").value.trim();
+    if (!name) {
+      toast("목록 이름을 먼저 쓰세요", true);
+      $<HTMLInputElement>("#m-board-name").focus();
+      return;
+    }
+    const id = await createBoard(name);
+    notifyChanged("all");
+    await openBoardWindow(id);
+    await renderMemos();
+  };
+  $("#m-new-board").addEventListener("click", addBoard);
+  $("#m-board-name").addEventListener("keydown", (e) => {
+    if ((e as KeyboardEvent).key === "Enter") addBoard();
+  });
+  $("#m-front").addEventListener("click", async () => {
+    const n = await showAllStickies();
+    toast(n ? `메모 ${n}개를 앞으로 가져왔습니다` : "열린 메모가 없습니다");
+  });
+  $$<HTMLButtonElement>("[data-open-board]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      await openBoardWindow(Number(b.dataset.openBoard));
+      setTimeout(renderMemos, 300);
+    }),
+  );
+  $$<HTMLButtonElement>("[data-open-note]").forEach((b) =>
+    b.addEventListener("click", () => openNoteWindow(Number(b.dataset.openNote))),
+  );
+}
+
+/** 프로그램을 켤 때: 지난번에 띄워 둔 목록·메모를 같은 자리에 다시 띄움 */
+async function restoreStickies() {
+  const first = await seedNotesOnce(await allCustomers());
+  for (const b of await listBoards()) if (first || b.is_open) await openBoardWindow(b.id);
+  for (const n of await openNotes()) await openNoteWindow(n.id);
+}
+
 
 /* ================= 고객 상세 ================= */
 
@@ -547,7 +662,8 @@ async function renderDetail(id: number) {
             <span id="saved" class="saved">저장됨</span>
           </div>
         </div>
-        <button class="btn-primary" id="folder" title="${esc(c.folder_path || "처음 누르면 고객 폴더를 만듭니다")}">서류 폴더 열기</button>
+        <button class="btn-primary" id="open-note" title="이 고객의 스티커 메모를 바탕화면에 띄웁니다">메모 열기</button>
+        <button class="btn" id="folder" title="${esc(c.folder_path || "처음 누르면 고객 폴더를 만듭니다")}">서류 폴더 열기</button>
         <button class="btn" id="called">오늘 연락함 기록</button>
         <button class="btn danger" id="del">삭제</button>
       </div>
@@ -769,6 +885,20 @@ async function renderDetail(id: number) {
     toast("마지막 연락일을 오늘로 바꿨어요. 대시보드 연락 목록에서 빠집니다.");
   });
 
+  $("#open-note").addEventListener("click", async () => {
+    await flush();
+    let n = await noteOfCustomer(c.id);
+    if (!n) {
+      const fresh = (await getCustomer(c.id))!;
+      const nid = await createNote({ customer_id: c.id, body: sampleBody(fresh, await listQuotes(c.id), await listHistory(c.id)) });
+      notifyChanged("all");
+      await openNoteWindow(nid);
+      toast("고객 정보로 새 메모를 만들어 띄웠습니다");
+      return;
+    }
+    await openNoteWindow(n.id);
+  });
+
   $("#folder").addEventListener("click", async () => {
     await flush();
     try {
@@ -895,7 +1025,7 @@ document.addEventListener("keydown", async (e) => {
     s.select();
   } else if (e.ctrlKey && k === "n") {
     e.preventDefault();
-    newCustomer();
+    newStickyNote();
   } else if (e.key === "Escape" && state.view.kind === "detail") {
     go({ kind: "list" });
   }
@@ -912,6 +1042,21 @@ window.addEventListener("beforeunload", () => {
   try {
     await openDb();
     await go({ kind: "dash" });
+    await restoreStickies();
+    // 메모가 바뀌면 지금 보고 있는 화면을 새로 그림 (고객 화면에서 입력 중일 때는 그대로)
+    let rt: number | undefined;
+    await listen(CHANGED, () => {
+      clearTimeout(rt);
+      rt = window.setTimeout(() => {
+        if (state.view.kind !== "detail") go(state.view);
+      }, 300);
+    });
+    await listen<{ id: number }>("wm-open-customer", async (e) => {
+      const w = getCurrentWindow();
+      await w.unminimize().catch(() => {});
+      await w.setFocus().catch(() => {});
+      await go({ kind: "detail", id: e.payload.id });
+    });
   } catch (e) {
     $("#content").innerHTML = `<p class="empty">데이터를 열지 못했습니다: ${esc(e)}</p>`;
   }
