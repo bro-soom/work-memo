@@ -238,6 +238,24 @@ async function noteView(id: number) {
       e.preventDefault();
       clearTimeout(t);
       save();
+    } else if (e.ctrlKey && e.key === "Enter") {
+      // Ctrl+Enter: 줄 앞 표시 없음 → □, □ → ▣(체크), ▣ → □
+      e.preventDefault();
+      const v = ta.value;
+      const pos = ta.selectionStart;
+      const start = v.lastIndexOf("\n", pos - 1) + 1;
+      const ch = v[start];
+      if (ch === "□" || ch === "☐") {
+        ta.value = v.slice(0, start) + "▣" + v.slice(start + 1);
+        ta.setSelectionRange(pos, pos);
+      } else if (ch === "▣" || ch === "■") {
+        ta.value = v.slice(0, start) + "□" + v.slice(start + 1);
+        ta.setSelectionRange(pos, pos);
+      } else {
+        ta.value = v.slice(0, start) + "□ " + v.slice(start);
+        ta.setSelectionRange(pos + 2, pos + 2);
+      }
+      ta.dispatchEvent(new Event("input"));
     } else if (e.ctrlKey && e.key.toLowerCase() === "b") {
       e.preventDefault();
       const v = ta.value;
