@@ -157,6 +157,7 @@ async function noteView(id: number) {
   app.innerHTML = `
     <div class="bar" data-tauri-drag-region>
       <button class="ic" id="new" title="새 메모">＋</button>
+      <span class="title who" data-tauri-drag-region id="who"></span>
       <span class="date" data-tauri-drag-region id="date"></span>
       <button class="ic" id="folder" title="고객 서류 폴더 열기">📁</button>
       <button class="ic" id="color" title="메모 색 바꾸기">🎨</button>
@@ -172,6 +173,12 @@ async function noteView(id: number) {
   const ta = document.querySelector<HTMLTextAreaElement>("#body")!;
   const rec = document.querySelector<HTMLSpanElement>("#rec")!;
   const dateEl = document.querySelector<HTMLSpanElement>("#date")!;
+  const whoEl = document.querySelector<HTMLSpanElement>("#who")!;
+  // 제목줄에 고객 이름 (고객 메모가 아니면 비움)
+  const showWho = (p: { isCustomer: boolean; name: string }) => {
+    whoEl.textContent = p.isCustomer ? p.name : "";
+    whoEl.title = whoEl.textContent;
+  };
   const boardSel = document.querySelector<HTMLSelectElement>("#board")!;
   ta.value = note.body;
 
@@ -181,6 +188,7 @@ async function noteView(id: number) {
   async function refreshRecognized() {
     const p = parseNote(ta.value);
     const c = note.customer_id ? await getCustomer(note.customer_id) : null;
+    showWho(p);
     rec.textContent = recognizedText(p, c);
     rec.title = rec.textContent;
     await win.setTitle(firstLine(ta.value).slice(0, 40) || "메모").catch(() => {});
@@ -207,6 +215,7 @@ async function noteView(id: number) {
     showDate(note.updated_at);
     rec.textContent = recognizedText(r.parsed, r.customer);
     rec.title = rec.textContent;
+    showWho(r.parsed);
     await win.setTitle(firstLine(ta.value).slice(0, 40) || "메모").catch(() => {});
     notifyChanged("note", id);
   }

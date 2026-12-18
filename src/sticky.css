@@ -47,6 +47,10 @@ body.sticky #app {
   color: #222;
   padding-left: 2px;
 }
+/* 고객 메모 제목줄의 고객 이름: 이름은 다 보이고 날짜가 먼저 줄어듦 */
+.sticky .bar .who {
+  flex: 0 1 auto;
+}
 .sticky .bar .title[contenteditable="true"] {
   background: #fff;
   outline: 1px solid rgba(0, 0, 0, 0.3);
