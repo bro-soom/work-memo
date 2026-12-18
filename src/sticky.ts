@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { openDb, getCustomer, updateCustomer, baseDir } from "./db";
+import { openDb, getCustomer, updateCustomer, baseDir, getSetting } from "./db";
 import {
   COLORS,
   colorOf,
@@ -44,6 +44,14 @@ function toast(msg: string) {
   el.textContent = msg;
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 2600);
+}
+
+/** 설정에서 고른 메모 글꼴·크기 적용 */
+async function applyFont() {
+  const font = (await getSetting("memo_font")) || "";
+  const size = Number(await getSetting("memo_font_size")) || 13;
+  document.body.style.fontFamily = font ? `"${font.replace(/"/g, "")}", "Malgun Gothic", sans-serif` : "";
+  document.body.style.fontSize = size + "px";
 }
 
 function applyColor(key: string) {
@@ -544,6 +552,10 @@ async function boardView(id: number) {
 export async function startSticky(params: URLSearchParams) {
   try {
     await openDb();
+    await applyFont();
+    await listen(CHANGED, (e) => {
+      if ((e.payload as { kind: string }).kind === "font") applyFont();
+    });
     if (params.get("note")) await noteView(Number(params.get("note")));
     else if (params.get("board")) await boardView(Number(params.get("board")));
   } catch (e) {

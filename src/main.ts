@@ -36,6 +36,7 @@ import {
 } from "./types";
 import type { Customer, Checklist } from "./types";
 import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   listBoards,
@@ -953,6 +954,18 @@ async function renderSettings() {
         </table>
       </div>
       <div class="card">
+        <h2>메모 글꼴</h2>
+        <p class="muted">바탕화면 메모와 목록 메모에 쓸 글꼴입니다. 이 PC에 설치된 글꼴 중에서 고르면 열려 있는 메모에 바로 적용됩니다.</p>
+        <div class="row font-row">
+          <input id="font-filter" placeholder="글꼴 이름 찾기 (예: 나눔, 맑은)" />
+          <select id="font-select" size="8"></select>
+          <label>크기 <select id="font-size">${[11, 12, 13, 14, 15, 16, 17, 18, 20]
+            .map((n) => `<option value="${n}">${n}</option>`)
+            .join("")}</select></label>
+        </div>
+        <div id="font-preview" class="font-preview">견] 홍길동 (소유자) 800101-1 단독소유 (거래처)<br/>▣ 대지권  □ 전입세대원  가나다 ABC 0123</div>
+      </div>
+      <div class="card">
         <h2>고객 서류 폴더 위치</h2>
         <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>이름_고객번호</code> 폴더(예: 홍길동_C-0001)가 만들어집니다.
         시험판에서는 실제 고객자료 폴더와 섞이지 않도록 별도 폴더를 씁니다.</p>
@@ -994,6 +1007,42 @@ async function renderSettings() {
     );
   };
   await drawRules();
+
+  // 메모 글꼴
+  const fontSel = $<HTMLSelectElement>("#font-select");
+  const sizeSel = $<HTMLSelectElement>("#font-size");
+  const preview = $("#font-preview");
+  let fonts: string[] = [];
+  try {
+    fonts = await invoke<string[]>("list_fonts");
+  } catch {
+    fonts = [];
+  }
+  const curFont = (await getSetting("memo_font")) || "";
+  sizeSel.value = (await getSetting("memo_font_size")) || "13";
+  const drawFonts = (q: string) => {
+    const list = fonts.filter((f) => !q || f.toLowerCase().includes(q.toLowerCase()));
+    fontSel.innerHTML =
+      `<option value="" ${curFont === "" ? "selected" : ""}>기본 글꼴 (맑은 고딕)</option>` +
+      list
+        .map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}'" ${f === curFont ? "selected" : ""}>${esc(f)}</option>`)
+        .join("");
+  };
+  drawFonts("");
+  const showPreview = () => {
+    preview.style.fontFamily = fontSel.value ? `"${fontSel.value}", "Malgun Gothic", sans-serif` : "";
+    preview.style.fontSize = sizeSel.value + "px";
+  };
+  showPreview();
+  $<HTMLInputElement>("#font-filter").addEventListener("input", (e) => drawFonts((e.target as HTMLInputElement).value.trim()));
+  const saveFont = async () => {
+    showPreview();
+    await setSetting("memo_font", fontSel.value);
+    await setSetting("memo_font_size", sizeSel.value);
+    notifyChanged("font");
+  };
+  fontSel.addEventListener("change", saveFont);
+  sizeSel.addEventListener("change", saveFont);
   const addRule = async () => {
     const a = $<HTMLInputElement>("#new-abbr");
     const r = $<HTMLInputElement>("#new-report");
@@ -1002,6 +1051,42 @@ async function renderSettings() {
     a.value = "";
     r.value = "";
     await drawRules();
+
+  // 메모 글꼴
+  const fontSel = $<HTMLSelectElement>("#font-select");
+  const sizeSel = $<HTMLSelectElement>("#font-size");
+  const preview = $("#font-preview");
+  let fonts: string[] = [];
+  try {
+    fonts = await invoke<string[]>("list_fonts");
+  } catch {
+    fonts = [];
+  }
+  const curFont = (await getSetting("memo_font")) || "";
+  sizeSel.value = (await getSetting("memo_font_size")) || "13";
+  const drawFonts = (q: string) => {
+    const list = fonts.filter((f) => !q || f.toLowerCase().includes(q.toLowerCase()));
+    fontSel.innerHTML =
+      `<option value="" ${curFont === "" ? "selected" : ""}>기본 글꼴 (맑은 고딕)</option>` +
+      list
+        .map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}'" ${f === curFont ? "selected" : ""}>${esc(f)}</option>`)
+        .join("");
+  };
+  drawFonts("");
+  const showPreview = () => {
+    preview.style.fontFamily = fontSel.value ? `"${fontSel.value}", "Malgun Gothic", sans-serif` : "";
+    preview.style.fontSize = sizeSel.value + "px";
+  };
+  showPreview();
+  $<HTMLInputElement>("#font-filter").addEventListener("input", (e) => drawFonts((e.target as HTMLInputElement).value.trim()));
+  const saveFont = async () => {
+    showPreview();
+    await setSetting("memo_font", fontSel.value);
+    await setSetting("memo_font_size", sizeSel.value);
+    notifyChanged("font");
+  };
+  fontSel.addEventListener("change", saveFont);
+  sizeSel.addEventListener("change", saveFont);
     a.focus();
   };
   $("#add-rule").addEventListener("click", addRule);
@@ -1048,7 +1133,7 @@ window.addEventListener("beforeunload", () => {
     await listen(CHANGED, () => {
       clearTimeout(rt);
       rt = window.setTimeout(() => {
-        if (state.view.kind !== "detail") go(state.view);
+        if (state.view.kind !== "detail" && state.view.kind !== "settings") go(state.view);
       }, 300);
     });
     await listen<{ id: number }>("wm-open-customer", async (e) => {
