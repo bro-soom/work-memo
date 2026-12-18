@@ -352,6 +352,13 @@ async function noteView(id: number) {
 
   await listen(CHANGED, async (e) => {
     const p = e.payload as { kind: string; id: number };
+    // 목록 메모에서 이 메모를 지웠으면 창도 닫음
+    if (p.kind === "note-deleted" && p.id === id) {
+      clearTimeout(t);
+      dirty = false;
+      await win.destroy();
+      return;
+    }
     if (p.kind === "board" || p.kind === "all") {
       note = ((await getNote(id)) as Note) ?? note;
       await fillBoards();
@@ -428,6 +435,18 @@ async function boardView(id: number) {
         label: "목록에서 빼기",
         run: async () => {
           await moveNote(nid, null);
+          notifyChanged("all");
+        },
+      },
+      "-",
+      {
+        label: "메모 삭제",
+        danger: true,
+        run: async () => {
+          const name = li.querySelector(".t")?.textContent?.trim() ?? "";
+          if (!(await confirmBar(`"${name}" 메모를 지울까요? 되돌릴 수 없습니다.\n(고객 정보는 고객 목록에 남습니다)`, "삭제"))) return;
+          await deleteNote(nid);
+          notifyChanged("note-deleted", nid);
           notifyChanged("all");
         },
       },

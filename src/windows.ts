@@ -7,7 +7,7 @@ import { getNote, updateNote, getBoard, updateBoard, firstLine } from "./notes-d
 export const CHANGED = "wm-changed";
 
 /** 다른 창들에게 "내용이 바뀌었으니 다시 그려라" 알림 */
-export function notifyChanged(kind: "note" | "board" | "all" | "font", id = 0): void {
+export function notifyChanged(kind: "note" | "board" | "all" | "font" | "note-deleted", id = 0): void {
   emit(CHANGED, { kind, id }).catch(() => {});
 }
 
