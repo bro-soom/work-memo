@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_sql::{Migration, MigrationKind};
 
 /// 같은 메모 창이 두 번 만들어지지 않도록 창 열기를 한 번에 하나씩 처리
@@ -207,6 +209,51 @@ fn migrations() -> Vec<Migration> {
     }]
 }
 
+/// 관리 창(main)을 다시 보이게
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// 작업 표시줄 오른쪽 아래(트레이) 아이콘. 왼쪽 클릭 = 관리 창, 오른쪽 클릭 = 메뉴
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "관리 창 열기", true, None::<&str>)?;
+    let stickies = MenuItem::with_id(app, "stickies", "스티커 모두 보이기", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", "프로그램 끝내기", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &stickies, &sep, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main-tray")
+        .tooltip("업무기록 메모")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main(app),
+            "stickies" => {
+                show_all_stickies(app.clone());
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -226,6 +273,25 @@ pub fn run() {
             show_all_stickies,
             list_fonts
         ])
-        .run(tauri::generate_context!())
-        .expect("프로그램을 시작하지 못했습니다");
+        .setup(|app| {
+            setup_tray(app)?;
+            Ok(())
+        })
+        // 관리 창의 ✕는 끄지 않고 숨김 (트레이에 남음)
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("프로그램을 시작하지 못했습니다")
+        .run(|_app, event| {
+            // 창이 모두 닫혀도 트레이에 남음. 트레이 메뉴 "프로그램 끝내기"로만 종료
+            if let RunEvent::ExitRequested { code: None, api, .. } = event {
+                api.prevent_exit();
+            }
+        });
 }
