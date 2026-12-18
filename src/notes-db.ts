@@ -176,9 +176,14 @@ export async function syncNote(noteId: number): Promise<{ parsed: Parsed; custom
 
   let cid = note.customer_id;
   if (cid && !(await getCustomer(cid))) cid = null;
-  // 주민번호 13자리가 같은 고객이 이미 있으면 같은 고객으로 묶음 (1차·2차 대출 메모)
-  if (!cid && /^\d{6}-\d{7}$/.test(parsed.rrn)) {
-    const r = await db().select<{ id: number }[]>("SELECT id FROM customers WHERE rrn = $1 ORDER BY id LIMIT 1", [parsed.rrn]);
+  // 휴대폰 번호가 같은 고객이 이미 있으면 같은 고객으로 묶음 (1차·2차 대출 메모)
+  // 010-1234-1234 / 01012341234 / 010 1234 1234 모두 같은 번호로 봄
+  const digits = parsed.phone.replace(/\D/g, "");
+  if (!cid && digits.length >= 10) {
+    const r = await db().select<{ id: number }[]>(
+      "SELECT id FROM customers WHERE REPLACE(REPLACE(REPLACE(phone,'-',''),' ',''),'.','') = $1 ORDER BY id LIMIT 1",
+      [digits],
+    );
     cid = r[0]?.id ?? null;
   }
   // 같은 고객에 더 새 메모가 있으면 이 메모는 연결만 하고 고객 정보는 새 메모 기준으로 둠

@@ -117,17 +117,23 @@ button:disabled { opacity: .5; cursor: default; }
 .t td, .t tbody th { padding: 11px 12px; border-bottom: 1px solid var(--line-soft); color: var(--ink); }
 .t tbody th { background: #fff; font-weight: 500; text-align: left; }
 .t tbody tr:last-child td, .t tbody tr:last-child th { border-bottom: 0; }
-/* 고객 목록 (촘촘하게: 줄 26px) */
-.t.list { font-size: 12px; background: #fff; min-width: 900px; }
-.t.list th { height: 26px; padding: 0 8px; font-weight: 400; background: #f7f8fa; border-bottom: 1px solid var(--line); white-space: nowrap; cursor: grab; user-select: none; position: sticky; top: 0; z-index: 1; }
-.t.list th.last { width: 100%; }
+/* 고객 목록 (촘촘하게: 줄 24px, 한 줄씩 옅은 배경으로 구분) */
+.t.list { font-size: 12px; background: #fff; min-width: 900px; border-collapse: separate; border-spacing: 0; }
+.t.list th { height: 26px; padding: 0 8px; font-weight: 700; color: var(--ink2); background: #eef0f4; border-bottom: 1px solid #d5d9e0; border-right: 1px solid #e3e6eb; white-space: nowrap; cursor: grab; user-select: none; position: sticky; top: 0; z-index: 1; }
+.t.list th.last { width: 100%; border-right: 0; }
 .t.list th.dragging { opacity: .45; }
 .t.list th.over { box-shadow: inset 3px 0 0 var(--blue); background: var(--blue-soft); }
-.t.list td { height: 26px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.t.list td { height: 24px; padding: 0 8px; border-bottom: 1px solid #edf0f3; border-right: 1px solid #f1f3f6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; color: var(--ink); }
+.t.list td:last-child { border-right: 0; }
+.t.list tbody tr:nth-child(even) td { background: #f8f9fb; }
+.t.list td.c-name b { font-size: 13px; }
+.t.list td.c-sub, .t.list td.c-addr { color: var(--ink2); }
+.t.list td.c-last { font-variant-numeric: tabular-nums; }
+.t.list .dots { font-size: 10px; letter-spacing: 0; }
 .t.list tbody tr { cursor: pointer; }
 .t.list tbody tr:hover td { background: var(--blue-soft); }
 .late { color: var(--red); font-weight: 700; }
-.filterbar { height: 34px; display: flex; align-items: center; gap: 4px; padding: 0 12px; background: #fff; border-bottom: 1px solid var(--line); position: sticky; left: 0; }
+.filterbar { height: 30px; display: flex; align-items: center; gap: 4px; padding: 0 12px; background: #fff; border-bottom: 1px solid var(--line); position: sticky; left: 0; }
 .filterbar .filter { height: 24px; padding: 0 8px; border-radius: 4px; font-size: 12px; }
 .filterbar .n { opacity: .7; }
 td.empty, p.empty { text-align: center; color: var(--muted); padding: 40px; }
@@ -256,8 +262,17 @@ ol.hist li > span:first-child { width: 64px; flex-shrink: 0; }
 .dash .kakao { white-space: pre-wrap; border-radius: 4px; padding: 6px 10px; font-size: 12px; line-height: 1.55; }
 .dash .btn-row { gap: 4px; align-items: center; }
 .b.xs { height: 20px; font-size: 11px; padding: 0 6px; }
-.dash-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex: 1; min-height: 180px; }
-.dash-3 .box { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.dash-2 { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1.3fr); gap: 8px; flex: 1; min-height: 200px; }
+.dash-2 .box { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.stages { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.stage { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line-soft); }
+.stage:last-child { border-right: 0; }
+.stage-h { height: 26px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: #f7f8fa; border-bottom: 1px solid var(--line-soft); }
+.sit { padding: 2px 0 4px; border-bottom: 1px solid var(--line-soft); }
+.sit-h { height: 22px; display: flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 11px; font-weight: 700; color: var(--ink2); }
+.sit-row { height: 22px; display: grid; grid-template-columns: 56px 1fr auto; gap: 6px; align-items: center; padding: 0 8px 0 16px; font-size: 12px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.sit-row span { overflow: hidden; text-overflow: ellipsis; }
+.sit-row:hover { background: var(--blue-soft); color: var(--ink); }
 .box-scroll { flex: 1; overflow: auto; min-height: 0; }
 
 /* 고객 상세: 스티커 메모(크게) + 메모 밖 정보 */

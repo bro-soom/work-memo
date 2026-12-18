@@ -21,9 +21,7 @@ import { reportStatus, myStatus, convert, isReportTarget, groupByWrapper, kakaoT
 import {
   STATUSES,
   ACTIVE,
-  CHECK_ITEMS,
   customerNo,
-  parseChecklist,
   today,
   shortDate,
   dateDow,
@@ -211,12 +209,8 @@ async function renderDash() {
     .map((c) => ({ c, why: callReason(c) }))
     .filter((x) => x.why)
     .sort((a, b) => (daysSince(b.c.last_contact) ?? 0) - (daysSince(a.c.last_contact) ?? 0));
-  const openChecks: { c: Customer; item: string }[] = [];
-  for (const c of all.filter((c) => ACTIVE.includes(c.status))) {
-    const ck = parseChecklist(c.checklist);
-    for (const k of CHECK_ITEMS) if (!ck[k]?.done) openChecks.push({ c, item: k });
-  }
-  const active = all.filter((c) => ACTIVE.includes(c.status)).length;
+  const activeList = all.filter((c) => ACTIVE.includes(c.status));
+  const active = activeList.length;
   const month = now.slice(0, 7);
   const monthDone = all.filter((c) => c.status === "기표" && (c.changed_at || c.updated_at).startsWith(month)).length;
 
@@ -228,20 +222,21 @@ async function renderDash() {
   const changedN = targets.filter((c) => c.changed_at === now).length;
   const kakao = sel ? kakaoText(sel[1], rules) : "보고할 고객이 없습니다.";
 
-  // 거래처별 진행 현황
-  const cols: [string, string[]][] = [
-    ["상담", ["상담"]],
-    ["접수", ["서류준비중", "접수"]],
-    ["승인", ["승인"]],
-    ["기표", ["기표"]],
-    ["부결·보류", ["부결", "보류"]],
-  ];
-  const byPartner = new Map<string, Customer[]>();
-  for (const c of all) {
-    const k = c.relation === "거래처" ? c.partner || "(거래처 미입력)" : c.relation || "(관계 미입력)";
-    if (!byPartner.has(k)) byPartner.set(k, []);
-    byPartner.get(k)!.push(c);
-  }
+  // 진행 중 고객: 진행 상태별 칸, 칸 안에서는 내 메모 상태(상황)별로 묶음
+  const stages = ACTIVE.map((st) => {
+    const cs = activeList.filter((c) => c.status === st);
+    const bySit = new Map<string, Customer[]>();
+    for (const c of cs.sort((a, b) => (daysSince(b.last_contact) ?? 0) - (daysSince(a.last_contact) ?? 0))) {
+      const k = c.sub_status.trim() || "상황 미입력";
+      if (!bySit.has(k)) bySit.set(k, []);
+      bySit.get(k)!.push(c);
+    }
+    return { st, n: cs.length, groups: [...bySit.entries()] };
+  });
+  const ago = (c: Customer) => {
+    const n = daysSince(c.last_contact);
+    return n === null ? "" : n === 0 ? "오늘" : `${n}일 전`;
+  };
 
   const ruleText = rules.length
     ? rules.map((r) => `<b>${esc(r.abbr)}</b> → ${esc(r.report)}`).join(", ")
@@ -253,7 +248,6 @@ async function renderDash() {
     `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${"일월화수목금토"[d.getDay()]})`,
     "",
     `<span class="stat-in">오늘 연락 <b class="blue">${callList.length}</b>명</span><span class="muted">·</span>
-    <span class="stat-in">미완료 체크 <b class="amber">${openChecks.length}</b>건</span><span class="muted">·</span>
     <span class="stat-in">진행 중 <b>${active}</b>명</span><span class="muted">·</span>
     <span class="stat-in">이번 달 기표 <b>${monthDone}</b>명</span>`,
   );
@@ -306,7 +300,28 @@ async function renderDash() {
         }
       </section>
 
-      <div class="dash-3">
+      <div class="dash-2">
+        <section class="box"><div class="bh">진행 중 고객 <span class="muted thin">${active}명</span></div>
+          <div class="stages">${stages
+            .map(
+              (g) => `<div class="stage"><div class="stage-h">${chip(g.st)} <span class="muted thin">${g.n}명</span></div>
+              <div class="box-scroll">${
+                g.groups.length
+                  ? g.groups
+                      .map(
+                        ([sit, cs]) => `<div class="sit"><div class="sit-h">${esc(sit)} <span class="muted thin">${cs.length}</span></div>${cs
+                          .map(
+                            (c) => `<a href="#" class="sit-row" data-open="${c.id}"><b>${esc(c.name)}</b><span class="muted">${esc(c.wrapper || c.referrer)}</span><span class="${
+                              (daysSince(c.last_contact) ?? 0) > 3 ? "late" : "muted"
+                            }">${ago(c)}</span></a>`,
+                          )
+                          .join("")}</div>`,
+                      )
+                      .join("")
+                  : `<div class="empty small">없음</div>`
+              }</div></div>`,
+            )
+            .join("")}</div></section>
         <section class="box"><div class="bh">연락할 고객 <span class="muted thin">${callList.length}명</span></div>
           <div class="box-scroll"><table class="t tight"><tbody>${
             callList.length
@@ -318,27 +333,6 @@ async function renderDash() {
                   .join("")
               : `<tr><td class="empty">없음</td></tr>`
           }</tbody></table></div></section>
-        <section class="box"><div class="bh">미완료 체크리스트 <span class="muted thin">${openChecks.length}건</span></div>
-          <div class="box-scroll"><table class="t tight"><tbody>${
-            openChecks.length
-              ? openChecks
-                  .map(
-                    ({ c, item }) => `<tr><td class="amber" style="width:14px">□</td><td><a href="#" data-open="${c.id}"><b>${esc(c.name)}</b></a></td><td>${esc(item)}</td></tr>`,
-                  )
-                  .join("")
-              : `<tr><td class="empty">없음</td></tr>`
-          }</tbody></table></div></section>
-        <section class="box"><div class="bh">거래처별 현황</div>
-          <div class="box-scroll"><table class="t tight">
-            <thead><tr><th>거래처</th>${cols.map(([l]) => `<th>${l}</th>`).join("")}</tr></thead>
-            <tbody>${[...byPartner.entries()]
-              .sort((a, b) => b[1].length - a[1].length)
-              .map(
-                ([p, cs]) =>
-                  `<tr><td>${esc(p)}</td>${cols.map(([, ss]) => `<td>${cs.filter((c) => ss.includes(c.status)).length}</td>`).join("")}</tr>`,
-              )
-              .join("")}</tbody>
-          </table></div></section>
       </div>
     </div>`;
 
@@ -425,7 +419,7 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
   },
   partner: { label: "접수자", cell: (c) => esc(partnerText(c)) },
   status: { label: "진행 상태", cell: (c) => chip(c.status) },
-  sub: { label: "내 메모 상태", cell: (c) => `<span class="muted">${esc(c.sub_status)}</span>` },
+  sub: { label: "내 메모 상태", cell: (c) => esc(c.sub_status) },
   reaction: { label: "반응도", cell: (c) => dots(c.reaction) },
   last: {
     label: "마지막 연락",
@@ -687,7 +681,7 @@ async function renderDetail(id: number) {
     const p = parseNote(n.body);
     const who = (p.name || c.name) + (p.tag ? ` · ${p.tag}` : "");
     const board = boards[i];
-    const foot = [board ? `목록: ${board.title}` : "목록 없음", i === 0 ? recs[0] : "같은 고객으로 묶임 (주민번호 일치)"].join(" · ");
+    const foot = [board ? `목록: ${board.title}` : "목록 없음", i === 0 ? recs[0] : "같은 고객으로 묶임 (전화번호 일치)"].join(" · ");
     return `<section class="dsticky" data-note="${n.id}" style="--bar:${col.bar};--body:${col.body}" aria-label="${esc(who)} 스티커 메모">
       <div class="dbar"><b class="who">${esc(who)}${board ? ` <span>(${esc(board.title)})</span>` : ""}</b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
         <button data-nfolder>폴더</button><button data-ncolor>색</button></div>
