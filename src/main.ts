@@ -196,8 +196,18 @@ async function go(v: View) {
 /* ================= 영업 대시보드 ================= */
 
 async function renderDash() {
-  const [all, rules, collapsed] = await Promise.all([allCustomers(), listRules(), getSetting("report_collapsed")]);
-  const repOpen = collapsed !== "1";
+  const [all, rules, foldRaw] = await Promise.all([allCustomers(), listRules(), getSetting("dash_fold")]);
+  // 접어 둔 카드 목록 (설정에 저장). 카드 이름: stages, bday, report
+  let folded: string[] = [];
+  try {
+    folded = JSON.parse(foldRaw || "[]");
+  } catch {
+    /* 깨졌으면 모두 펼침 */
+  }
+  const isOpen = (k: string) => !folded.includes(k);
+  const foldBtn = (k: string, title: string) =>
+    `<button class="fold" data-fold="${k}" aria-expanded="${isOpen(k)}">${isOpen(k) ? "▼" : "▶"} ${title}</button>`;
+  const repOpen = isOpen("report");
   const now = today();
 
   const month = now.slice(0, 7);
@@ -242,8 +252,8 @@ async function renderDash() {
   );
   $("#content").innerHTML = `
     <div class="dash">
-      <section class="box stages-box"><div class="bh">진행 중 고객 <span class="muted thin">${active}명 · 기표 완료는 이번 달만</span></div>
-          <div class="stages">${stages
+      <section class="box stages-box"><div class="bh">${foldBtn("stages", "진행 중 고객")} <span class="muted thin">${active}명 · 기표 완료는 이번 달만</span></div>
+          ${isOpen("stages") ? `<div class="stages">${stages
             .map(
               (g, i) => `<div class="stage"><div class="stage-h"><b>${i + 1}. ${g.label}</b> <span class="muted thin">${g.list.length}</span></div>
               <div class="stage-body">${
@@ -257,10 +267,12 @@ async function renderDash() {
                   : `<div class="empty small">없음</div>`
               }</div></div>`,
             )
-            .join("")}</div></section>
-      <section class="box"><div class="bh">오늘 생일 <span class="muted thin">${birthdays.length}명</span></div>
+            .join("")}</div>` : ""}</section>
+      <section class="box"><div class="bh">${foldBtn("bday", "오늘 생일")} <span class="muted thin">${birthdays.length}명</span></div>
         ${
-          birthdays.length
+          !isOpen("bday")
+            ? ""
+            : birthdays.length
             ? birthdays
                 .map((c) => {
                   const i = birthdayPick.get(c.id) ?? c.id % BIRTHDAY_MSGS.length;
@@ -275,7 +287,7 @@ async function renderDash() {
       </section>
       <div class="dash-2">
         <section class="box">
-        <div class="bh"><button class="fold" id="fold" aria-expanded="${repOpen}">${repOpen ? "▼" : "▶"} 아침 보고 · 소개자별</button>
+        <div class="bh">${foldBtn("report", "아침 보고 · 소개자별")}
           <span class="chip dark">BNK 직접 진행</span>
           <span class="muted thin">소개자 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span></div>
         ${
@@ -324,10 +336,13 @@ async function renderDash() {
     </div>`;
 
   const content = $("#content");
-  $("#fold").addEventListener("click", async () => {
-    await setSetting("report_collapsed", repOpen ? "1" : "0");
-    renderDash();
-  });
+  $$<HTMLButtonElement>("[data-fold]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const k = b.dataset.fold!;
+      await setSetting("dash_fold", JSON.stringify(isOpen(k) ? [...folded, k] : folded.filter((x) => x !== k)));
+      renderDash();
+    }),
+  );
   $$<HTMLElement>("[data-open]", content).forEach((a) =>
     a.addEventListener("click", (e) => {
       e.preventDefault();
