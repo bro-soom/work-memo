@@ -35,6 +35,8 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
         .inner_size(opts.w, opts.h)
         .min_inner_size(opts.min_w, opts.min_h)
         .decorations(false)
+        // 최대화 막기 (제목줄 두 번 누르기·윈도우 단축키로 커지지 않게)
+        .maximizable(false)
         .skip_taskbar(true)
         .disable_drag_drop_handler()
         .focused(true);

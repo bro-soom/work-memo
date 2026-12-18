@@ -549,6 +549,21 @@ async function boardView(id: number) {
   await listen(CHANGED, () => render());
 }
 
+/** ESC: 열린 확인 막대·메뉴·색 고르기·이름 바꾸기가 있으면 그것만 닫고, 없으면 이 스티커 창을 닫음(✕와 같음) */
+function escToClose() {
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.isComposing) return;
+    e.preventDefault();
+    const cancel = document.querySelector<HTMLButtonElement>(".s-confirm .no");
+    if (cancel) return cancel.click();
+    const pop = document.querySelector(".s-menu, .s-pop");
+    if (pop) return pop.remove();
+    const editing = document.querySelector<HTMLElement>('[contenteditable="true"]');
+    if (editing) return editing.blur();
+    document.querySelector<HTMLButtonElement>("#close")?.click();
+  });
+}
+
 export async function startSticky(params: URLSearchParams) {
   try {
     await openDb();
@@ -558,6 +573,7 @@ export async function startSticky(params: URLSearchParams) {
     });
     if (params.get("note")) await noteView(Number(params.get("note")));
     else if (params.get("board")) await boardView(Number(params.get("board")));
+    escToClose();
   } catch (e) {
     app.innerHTML = `<p class="s-empty">열지 못했습니다: ${esc(e)}</p>`;
   }
