@@ -25,6 +25,8 @@ import {
   today,
   shortDate,
   dateDow,
+  STAGES,
+  stageOf,
   daysSince,
 } from "./types";
 import type { Customer } from "./types";
@@ -209,9 +211,12 @@ async function renderDash() {
     .map((c) => ({ c, why: callReason(c) }))
     .filter((x) => x.why)
     .sort((a, b) => (daysSince(b.c.last_contact) ?? 0) - (daysSince(a.c.last_contact) ?? 0));
-  const activeList = all.filter((c) => ACTIVE.includes(c.status));
-  const active = activeList.length;
   const month = now.slice(0, 7);
+  // 진행 중 = 1~6단계. 기표 완료는 이번 달 것만 7단계에 보여 줌
+  const staged = all
+    .map((c) => ({ c, st: stageOf(c) }))
+    .filter((x) => x.st >= 0 && (x.st < 6 || (x.c.changed_at || x.c.updated_at).startsWith(month)));
+  const active = staged.filter((x) => x.st < 6).length;
   const monthDone = all.filter((c) => c.status === "기표" && (c.changed_at || c.updated_at).startsWith(month)).length;
 
   // 아침 보고
@@ -222,17 +227,13 @@ async function renderDash() {
   const changedN = targets.filter((c) => c.changed_at === now).length;
   const kakao = sel ? kakaoText(sel[1], rules) : "보고할 고객이 없습니다.";
 
-  // 진행 중 고객: 진행 상태별 칸, 칸 안에서는 내 메모 상태(상황)별로 묶음
-  const stages = ACTIVE.map((st) => {
-    const cs = activeList.filter((c) => c.status === st);
-    const bySit = new Map<string, Customer[]>();
-    for (const c of cs.sort((a, b) => (daysSince(b.last_contact) ?? 0) - (daysSince(a.last_contact) ?? 0))) {
-      const k = c.sub_status.trim() || "상황 미입력";
-      if (!bySit.has(k)) bySit.set(k, []);
-      bySit.get(k)!.push(c);
-    }
-    return { st, n: cs.length, groups: [...bySit.entries()] };
-  });
+  const stages = STAGES.map((label, i) => ({
+    label,
+    list: staged
+      .filter((x) => x.st === i)
+      .map((x) => x.c)
+      .sort((a, b) => (daysSince(b.last_contact) ?? 0) - (daysSince(a.last_contact) ?? 0)),
+  }));
   const ago = (c: Customer) => {
     const n = daysSince(c.last_contact);
     return n === null ? "" : n === 0 ? "오늘" : `${n}일 전`;
@@ -253,7 +254,27 @@ async function renderDash() {
   );
   $("#content").innerHTML = `
     <div class="dash">
-      <section class="box">
+      <section class="box stages-box"><div class="bh">진행 중 고객 <span class="muted thin">${active}명 · 기표 완료는 이번 달만</span></div>
+          <div class="stages">${stages
+            .map(
+              (g, i) => `<div class="stage"><div class="stage-h"><b>${i + 1}. ${g.label}</b> <span class="muted thin">${g.list.length}</span></div>
+              <div class="stage-body">${
+                g.list.length
+                  ? g.list
+                      .map((c) => {
+                        const sub = [c.wrapper || c.referrer, c.sub_status].filter(Boolean).join(" · ");
+                        const late = i < 6 && (daysSince(c.last_contact) ?? 0) > 3;
+                        return `<a href="#" class="sit-row" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><b>${esc(c.name)}</b><span class="${
+                          late ? "late" : "muted"
+                        }">${ago(c)}</span></span><span class="l2 muted">${esc(sub)}</span></a>`;
+                      })
+                      .join("")
+                  : `<div class="empty small">없음</div>`
+              }</div></div>`,
+            )
+            .join("")}</div></section>
+      <div class="dash-2">
+        <section class="box">
         <div class="bh"><button class="fold" id="fold" aria-expanded="${repOpen}">${repOpen ? "▼" : "▶"} 아침 보고 · 소개자별</button>
           <span class="chip dark">BNK 직접 진행</span>
           <span class="muted thin">소개자 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span></div>
@@ -299,29 +320,6 @@ async function renderDash() {
             : ""
         }
       </section>
-
-      <div class="dash-2">
-        <section class="box"><div class="bh">진행 중 고객 <span class="muted thin">${active}명</span></div>
-          <div class="stages">${stages
-            .map(
-              (g) => `<div class="stage"><div class="stage-h">${chip(g.st)} <span class="muted thin">${g.n}명</span></div>
-              <div class="box-scroll">${
-                g.groups.length
-                  ? g.groups
-                      .map(
-                        ([sit, cs]) => `<div class="sit"><div class="sit-h">${esc(sit)} <span class="muted thin">${cs.length}</span></div>${cs
-                          .map(
-                            (c) => `<a href="#" class="sit-row" data-open="${c.id}"><b>${esc(c.name)}</b><span class="muted">${esc(c.wrapper || c.referrer)}</span><span class="${
-                              (daysSince(c.last_contact) ?? 0) > 3 ? "late" : "muted"
-                            }">${ago(c)}</span></a>`,
-                          )
-                          .join("")}</div>`,
-                      )
-                      .join("")
-                  : `<div class="empty small">없음</div>`
-              }</div></div>`,
-            )
-            .join("")}</div></section>
         <section class="box"><div class="bh">연락할 고객 <span class="muted thin">${callList.length}명</span></div>
           <div class="box-scroll"><table class="t tight"><tbody>${
             callList.length

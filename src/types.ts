@@ -117,3 +117,21 @@ export function daysSince(s: string): number | null {
   const b = Date.UTC(t.getFullYear(), t.getMonth(), t.getDate());
   return Math.round((b - a) / 86400000);
 }
+
+/** 대출 절차 7단계 (대시보드 분류용) */
+export const STAGES = ["접수·신용조회", "신용조회 완료", "서류 준비중", "심사중", "자서 예정", "기표 예정", "기표 완료"] as const;
+
+/** 내 메모 상태(= 목록 메모 이름) 글자에서 단계를 읽고, 못 읽으면 진행 상태로 짐작. 해당 없으면 -1 */
+export function stageOf(c: { sub_status: string; status: string }): number {
+  const t = c.sub_status.replace(/\s/g, "");
+  if (c.status !== "부결" && c.status !== "보류") {
+    if (/기표예정/.test(t)) return 5;
+    if (/기표완료/.test(t)) return 6;
+    if (/자필|자서/.test(t)) return 4;
+    if (/심사/.test(t)) return 3;
+    if (/서류|직견/.test(t)) return 2;
+    if (/조회완료/.test(t)) return 1;
+    if (/신용조회|접수/.test(t)) return 0;
+  }
+  return ({ 서류준비중: 2, 접수: 3, 승인: 5, 기표: 6 } as Record<string, number>)[c.status] ?? -1;
+}
