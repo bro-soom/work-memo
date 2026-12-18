@@ -138,6 +138,7 @@ export function parseNote(body: string): Parsed {
   let lender = ""; // 지금 읽고 있는 "금융사>" 묶음
   let seenLender = false;
   let afterKb = false;
+  let phoneIdx = -1; // 전화 줄 위치 (바로 다음 줄이 소개자)
   const loans: string[] = [];
   const checkHits: Record<string, { done: boolean[]; notes: string[] }> = {};
 
@@ -209,6 +210,13 @@ export function parseNote(body: string): Parsed {
       p.carrier = line.match(/\b(SKT?|KT|LGU?\+?|LG|알뜰폰?)\b/i)?.[1]?.toUpperCase() ?? "";
       p.nice = line.match(/\bN\s?(\d{3,4})/)?.[1] ?? "";
       p.kcb = line.match(/\bK\s?(\d{3,4})/)?.[1] ?? "";
+      phoneIdx = i;
+      continue;
+    }
+
+    // 전화 바로 다음 줄에 이름만 쓴 줄 = 소개자 (예: "이래퍼 팀장")
+    if (i === phoneIdx + 1 && !p.referrer && /^[가-힣][가-힣A-Za-z ·]{0,19}$/.test(line) && !/소개/.test(line)) {
+      p.referrer = line;
       continue;
     }
 

@@ -46,6 +46,8 @@ export interface Customer {
   memo: string;
   folder_path: string;
   report_text: string;
+  /** 메모 밖 특이사항 */
+  remark: string;
   existing_loans: string;
   recent_trade: string;
   tag: string;
@@ -97,6 +99,13 @@ export function today(): string {
 /** 2026-12-10 → 26.12.10 */
 export function shortDate(s: string): string {
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(2, 10).replace(/-/g, ".") : s;
+}
+
+/** 2026-12-06 → 26.12.06(일) */
+export function dateDow(s: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return s;
+  const [y, m, d] = s.slice(0, 10).split("-").map(Number);
+  return `${shortDate(s)}(${"일월화수목금토"[new Date(y, m - 1, d).getDay()]})`;
 }
 
 /** 날짜로부터 지난 일수 (날짜가 없으면 null) */

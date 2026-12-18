@@ -390,6 +390,20 @@ async function noteView(id: number) {
       note = ((await getNote(id)) as Note) ?? note;
       await fillBoards();
     }
+    // 관리 창(고객 상세)에서 이 메모를 고쳤으면 내용·색을 다시 불러옴
+    if (p.kind === "note" && p.id === id && !dirty) {
+      const fresh = await getNote(id);
+      if (!fresh) return;
+      note = fresh;
+      applyColor(note.color);
+      if (fresh.body !== ta.value) {
+        const pos = ta.selectionStart;
+        ta.value = fresh.body;
+        ta.setSelectionRange(pos, pos);
+        showDate(note.updated_at);
+        await refreshRecognized();
+      }
+    }
   });
 
   ta.focus();

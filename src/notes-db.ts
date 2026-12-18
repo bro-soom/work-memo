@@ -116,8 +116,12 @@ export async function openNotes(): Promise<Note[]> {
 }
 
 export async function noteOfCustomer(customerId: number): Promise<Note | null> {
-  const r = await db().select<Note[]>("SELECT * FROM notes WHERE customer_id = $1 ORDER BY id LIMIT 1", [customerId]);
-  return r[0] ?? null;
+  return (await notesOfCustomer(customerId))[0] ?? null;
+}
+
+/** 한 고객의 메모 전부 (새 메모부터) */
+export async function notesOfCustomer(customerId: number): Promise<Note[]> {
+  return db().select<Note[]>("SELECT * FROM notes WHERE customer_id = $1 ORDER BY id DESC", [customerId]);
 }
 
 export async function createNote(o: { board_id?: number | null; body?: string; color?: string; customer_id?: number | null }): Promise<number> {
@@ -172,13 +176,18 @@ export async function syncNote(noteId: number): Promise<{ parsed: Parsed; custom
 
   let cid = note.customer_id;
   if (cid && !(await getCustomer(cid))) cid = null;
-  // 주민번호가 같은 고객이 이미 있고 아직 메모가 없으면 그 고객과 연결
-  if (!cid && parsed.rrn.length >= 8) {
-    const r = await db().select<{ id: number }[]>(
-      "SELECT id FROM customers WHERE rrn = $1 AND id NOT IN (SELECT customer_id FROM notes WHERE customer_id IS NOT NULL) LIMIT 1",
-      [parsed.rrn],
-    );
+  // 주민번호 13자리가 같은 고객이 이미 있으면 같은 고객으로 묶음 (1차·2차 대출 메모)
+  if (!cid && /^\d{6}-\d{7}$/.test(parsed.rrn)) {
+    const r = await db().select<{ id: number }[]>("SELECT id FROM customers WHERE rrn = $1 ORDER BY id LIMIT 1", [parsed.rrn]);
     cid = r[0]?.id ?? null;
+  }
+  // 같은 고객에 더 새 메모가 있으면 이 메모는 연결만 하고 고객 정보는 새 메모 기준으로 둠
+  if (cid) {
+    const newer = await db().select<{ n: number }[]>("SELECT COUNT(*) AS n FROM notes WHERE customer_id = $1 AND id > $2", [cid, noteId]);
+    if (newer[0].n) {
+      if (note.customer_id !== cid) await updateNote(noteId, { customer_id: cid });
+      return { parsed, customer: await getCustomer(cid) };
+    }
   }
   const old = cid ? await getCustomer(cid) : null;
 
@@ -193,6 +202,7 @@ export async function syncNote(noteId: number): Promise<{ parsed: Parsed; custom
   set("nice", parsed.nice);
   set("kcb", parsed.kcb);
   set("referrer", parsed.referrer);
+  set("wrapper", parsed.referrer); // 래퍼 = 소개자 (같은 사람)
   set("addr_jibun", parsed.addr_jibun);
   set("addr_road", parsed.addr_road);
   set("kb_price", parsed.kb_price);
@@ -273,7 +283,7 @@ export function sampleBody(c: Customer, quotes: Awaited<ReturnType<typeof listQu
   const lines: string[] = [];
   lines.push(`${c.tag ? c.tag + "] " : ""}${c.name} (소유자) ${c.rrn} ${c.ownership}${c.partner ? ` (${c.partner})` : ""}`);
   lines.push(`${c.phone} / ${c.carrier} / N${c.nice} K${c.kcb}`);
-  if (c.referrer) lines.push(`* ${c.referrer.replace(/\s*소개.*$/, "")} 소개`);
+  if (c.wrapper || c.referrer) lines.push(c.wrapper || c.referrer.replace(/\s*소개.*$/, ""));
   lines.push("", c.addr_jibun, c.addr_road, "", `KB ${c.kb_price} / ${c.area} / ${c.households}세대`);
   if (c.existing_loans) lines.push("", c.existing_loans.replace(/만/g, ""));
   const byLender = new Map<string, string[]>();

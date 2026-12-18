@@ -13,28 +13,23 @@ import {
   saveRule,
   deleteRule,
   listQuotes,
-  addQuote,
-  updateQuote,
-  deleteQuote,
   listHistory,
-  addHistory,
   addHistoryOnce,
-  deleteHistory,
 } from "./db";
 import type { Rule } from "./db";
 import { reportStatus, myStatus, convert, isReportTarget, groupByWrapper, kakaoText, summaryText } from "./report";
 import {
   STATUSES,
   ACTIVE,
-  RELATIONS,
   CHECK_ITEMS,
   customerNo,
   parseChecklist,
   today,
   shortDate,
+  dateDow,
   daysSince,
 } from "./types";
-import type { Customer, Checklist } from "./types";
+import type { Customer } from "./types";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -46,11 +41,19 @@ import {
   openNotes,
   createNote,
   noteOfCustomer,
+  notesOfCustomer,
+  getNote,
+  updateNote,
+  syncNote,
+  recognizedText,
+  getBoard,
+  COLORS,
   seedNotesOnce,
   sampleBody,
   firstLine,
   colorOf,
 } from "./notes-db";
+import { parseNote } from "./parse";
 import { openNoteWindow, openBoardWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
 
 type View = { kind: "dash" } | { kind: "list" } | { kind: "memos" } | { kind: "detail"; id: number } | { kind: "settings" };
@@ -123,14 +126,14 @@ function shell(): void {
       <button class="nav-new" id="new-btn" title="Ctrl + N">+ 새 고객 메모</button>
       <div class="grow"></div>
       <button class="nav" data-nav="settings">설정</button>
-      <div class="side-foot">시험판 · 이 PC에만 저장<br/>폰 동기화는 다음 단계</div>
+      <div class="side-foot">시험판 · 이 PC에만 저장</div>
     </nav>
     <main class="main">
-      <div class="top">
-        <label for="search">빠른 검색</label>
-        <input id="search" type="search" placeholder="이름, 전화 뒷자리, 주소, 거래처, 메모 내용" autocomplete="off" />
-        <span class="hint">Ctrl + K</span>
-        <span class="pill-warn">시험판 · 가짜 예시 데이터</span>
+      <div class="top" id="top">
+        <div class="top-slot" id="top-slot"></div>
+        <input id="search" type="search" aria-label="빠른 검색" placeholder="이름, 전화 뒷자리, 주소, 거래처, 메모 내용  (Ctrl+K)" autocomplete="off" />
+        <div class="grow top-gap"></div>
+        <span class="pill-warn">시험판 · 가짜 데이터</span>
       </div>
       <div id="content" class="content"></div>
     </main>`;
@@ -157,6 +160,14 @@ function shell(): void {
 }
 
 let flushCurrent: (() => Promise<void>) | null = null;
+/** 고객 상세에 보이는 메모를 다른 창에서 고쳤을 때 다시 불러오기 */
+let detailNoteChanged: ((noteId: number) => void) | null = null;
+
+/** 위 줄(40px): 화면 제목 + 개수. 고객 상세는 html로 통째로 채움 */
+function setTop(title: string, count = "", html = "") {
+  $("#top").classList.toggle("detail-mode", !!html);
+  $("#top-slot").innerHTML = html || `<h1>${esc(title)}</h1>${count ? `<span class="cnt">${esc(count)}</span>` : ""}`;
+}
 
 async function go(v: View) {
   // 고객 화면을 떠나기 전에 아직 안 저장된 내용을 먼저 저장
@@ -166,6 +177,7 @@ async function go(v: View) {
     await f();
   }
   state.view = v;
+  detailNoteChanged = null;
   $$<HTMLButtonElement>("[data-nav]").forEach((b) =>
     b.classList.toggle("on", b.dataset.nav === (v.kind === "detail" ? "list" : v.kind)),
   );
@@ -234,11 +246,9 @@ async function renderDash() {
     ? rules.map((r) => `<b>${esc(r.abbr)}</b> → ${esc(r.report)}`).join(", ")
     : "아직 없음";
 
+  setTop("영업 대시보드", dateDow(today()));
   $("#content").innerHTML = `
     <section class="page">
-      <div class="page-head"><h1>영업 대시보드</h1><span class="muted">${esc(
-        new Date().toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "short" }),
-      )}</span></div>
       <div class="stats">
         <div class="stat"><div>오늘 연락할 고객</div><b class="blue">${callList.length}명</b></div>
         <div class="stat"><div>미완료 체크리스트</div><b class="amber">${openChecks.length}건</b></div>
@@ -424,43 +434,66 @@ async function renderDash() {
 
 /* ================= 고객 목록 ================= */
 
+/** 고객 목록 열: 제목을 끌어서 순서를 바꾸고, 순서는 설정에 저장 */
+const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }> = {
+  name: {
+    label: "차주(담제)",
+    cell: (c) =>
+      `<b>${esc(c.name) || "(이름 없음)"}</b>${
+        c.provider && c.provider !== c.name ? ` <span class="muted">(${esc(c.provider)})</span>` : ""
+      }`,
+  },
+  partner: { label: "접수자", cell: (c) => esc(partnerText(c)) },
+  status: { label: "진행 상태", cell: (c) => chip(c.status) },
+  sub: { label: "내 메모 상태", cell: (c) => `<span class="muted">${esc(c.sub_status)}</span>` },
+  reaction: { label: "반응도", cell: (c) => dots(c.reaction) },
+  last: {
+    label: "마지막 연락",
+    cell: (c) => {
+      const d = daysSince(c.last_contact);
+      return `<span class="${d !== null && d > 30 ? "late" : ""}">${esc(shortDate(c.last_contact))}</span>`;
+    },
+  },
+  wrapper: { label: "소개자", cell: (c) => esc(c.wrapper || c.referrer) },
+  addr: { label: "담보물", cell: (c) => esc(c.addr_jibun || c.addr_road) },
+};
+
+async function listColOrder(): Promise<string[]> {
+  const keys = Object.keys(LIST_COLS);
+  let saved: string[] = [];
+  try {
+    saved = JSON.parse((await getSetting("list_cols")) || "[]");
+  } catch {
+    /* 저장값이 깨졌으면 기본 순서 */
+  }
+  const order = saved.filter((k) => keys.includes(k));
+  return [...order, ...keys.filter((k) => !order.includes(k))];
+}
+
 async function renderList() {
   const filter = state.filter === "전체" ? "" : state.filter;
   const rows = await listCustomers(state.query, filter);
-  const total = (await allCustomers()).length;
+  const all = await allCustomers();
+  const order = await listColOrder();
+  const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
+  setTop("고객 목록", `${all.length}명 중 ${rows.length}명${state.query ? ` · "${state.query}"` : ""}`);
   $("#content").innerHTML = `
-    <section class="page">
-      <div class="page-head"><h1>고객 목록</h1><span class="muted">전체 ${total}명 중 ${rows.length}명 표시${
-        state.query ? ` · 검색 "${esc(state.query)}"` : ""
-      }</span></div>
-      <div class="filters">${["전체", ...STATUSES]
-        .map((s) => `<button class="filter ${state.filter === s ? "on" : ""}" data-filter="${s}">${s}</button>`)
-        .join("")}</div>
-      <div class="card flush scroll-x">
-        <table class="t list">
-          <thead><tr><th style="width:10%">고객번호</th><th style="width:12%">이름</th><th style="width:17%">거래처 / 관계</th><th style="width:14%">진행 상태</th><th style="width:13%">반응도</th><th style="width:11%">마지막 연락</th><th>담보물</th></tr></thead>
-          <tbody>${
-            rows.length
-              ? rows
-                  .map((c) => {
-                    const d = daysSince(c.last_contact);
-                    return `<tr data-row="${c.id}">
-              <td class="muted">${customerNo(c.id)}</td>
-              <td><button class="rowlink" data-open="${c.id}">${esc(c.name) || "(이름 없음)"}</button></td>
-              <td>${esc(partnerText(c))}</td>
-              <td>${chip(c.status)}${c.sub_status ? ` <span class="muted small">${esc(c.sub_status)}</span>` : ""}</td>
-              <td>${dots(c.reaction)} <span class="muted small">${c.reaction || ""}</span></td>
-              <td class="${d !== null && d > 30 ? "late" : ""}">${esc(shortDate(c.last_contact))}</td>
-              <td class="ink2">${esc(c.addr_jibun || c.addr_road)}</td>
-            </tr>`;
-                  })
-                  .join("")
-              : `<tr><td colspan="7" class="empty">찾는 고객이 없습니다</td></tr>`
-          }</tbody>
-        </table>
-      </div>
-      <p class="muted small">같은 이름이 여러 명이어도 고객번호로 구분됩니다. 빨간 날짜는 마지막 연락이 30일 넘은 고객이에요.</p>
-    </section>`;
+    <div class="filterbar">${["전체", ...STATUSES]
+      .map(
+        (s) =>
+          `<button class="filter ${state.filter === s ? "on" : ""}" data-filter="${s}">${s} <span class="n">${countOf(s)}</span></button>`,
+      )
+      .join("")}</div>
+    <table class="t list">
+      <thead><tr>${order
+        .map((k, i) => `<th draggable="true" data-col="${k}" title="끌어서 순서 바꾸기"${i === order.length - 1 ? ' class="last"' : ""}>${LIST_COLS[k].label}</th>`)
+        .join("")}</tr></thead>
+      <tbody>${
+        rows.length
+          ? rows.map((c) => `<tr data-row="${c.id}">${order.map((k) => `<td class="c-${k}">${LIST_COLS[k].cell(c)}</td>`).join("")}</tr>`).join("")
+          : `<tr><td colspan="${order.length}" class="empty">찾는 고객이 없습니다</td></tr>`
+      }</tbody>
+    </table>`;
   $$<HTMLButtonElement>("[data-filter]").forEach((b) =>
     b.addEventListener("click", () => {
       state.filter = b.dataset.filter!;
@@ -471,6 +504,35 @@ async function renderList() {
   $$<HTMLTableRowElement>("[data-row]").forEach((tr) =>
     tr.addEventListener("click", () => go({ kind: "detail", id: Number(tr.dataset.row) })),
   );
+  // 열 제목 끌어서 순서 바꾸기
+  let drag = "";
+  $$<HTMLTableCellElement>("th[data-col]").forEach((th) => {
+    th.addEventListener("dragstart", (e) => {
+      drag = th.dataset.col!;
+      e.dataTransfer?.setData("text/plain", drag);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+      th.classList.add("dragging");
+    });
+    th.addEventListener("dragend", () => {
+      drag = "";
+      $$("th[data-col]").forEach((x) => x.classList.remove("dragging", "over"));
+    });
+    th.addEventListener("dragover", (e) => {
+      if (!drag || drag === th.dataset.col) return;
+      e.preventDefault();
+      $$("th[data-col]").forEach((x) => x.classList.toggle("over", x === th));
+    });
+    th.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      const to = th.dataset.col!;
+      if (!drag || drag === to) return;
+      const from = order.indexOf(drag);
+      const next = order.filter((k) => k !== drag);
+      next.splice(next.indexOf(to) + (from < order.indexOf(to) ? 1 : 0), 0, drag);
+      await setSetting("list_cols", JSON.stringify(next));
+      renderList();
+    });
+  });
 }
 
 /* ================= 스티커 메모 관리 ================= */
@@ -485,9 +547,9 @@ async function renderMemos() {
   const boards = await listBoards();
   const counts = await Promise.all(boards.map((b) => notesOfBoard(b.id)));
   const loose = await notesWithoutBoard();
+  setTop("스티커 메모", `목록 ${boards.length}개 · 목록 없는 메모 ${loose.length}개`);
   $("#content").innerHTML = `
     <section class="page">
-      <div class="page-head"><h1>스티커 메모</h1><span class="muted">목록 ${boards.length}개 · 목록 없는 메모 ${loose.length}개</span></div>
       <div class="card">
         <div class="memo-actions">
           <button class="btn-primary" id="m-new">+ 새 고객 메모</button>
@@ -580,177 +642,131 @@ async function restoreStickies() {
 
 
 /* ================= 고객 상세 ================= */
+/* 왼쪽: 이 고객의 스티커 메모(원본 그대로, 여러 개면 나란히) / 오른쪽: 메모 밖 정보 */
 
-type Field = { key: keyof Customer; label: string; type?: "date" | "select" | "rrn"; options?: readonly string[]; wide?: boolean };
-
-function fieldRow(c: Customer, f: Field): string {
-  const v = c[f.key] as string;
-  let input: string;
-  if (f.type === "select") {
-    input = `<select name="${f.key}">${f
-      .options!.map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(o || "-")}</option>`)
-      .join("")}</select>`;
-  } else if (f.type === "rrn") {
-    input = `<div class="rrn"><input name="${f.key}" type="password" value="${esc(
-      v,
-    )}" autocomplete="off" /><button type="button" class="mini" data-rrn-toggle>보기</button></div>`;
-  } else {
-    input = `<input name="${f.key}" type="${f.type ?? "text"}" value="${esc(v)}" autocomplete="off" />`;
-  }
-  return `<dt>${f.label}</dt><dd${f.wide ? ' class="wide"' : ""}>${input}</dd>`;
+/** 스티커 메모 줄 앞 표시 바꾸기 (스티커 창과 같은 규칙) */
+function toggleMark(ta: HTMLTextAreaElement, mode: "ctrl-enter" | "dblclick") {
+  const v = ta.value;
+  const pos = ta.selectionStart;
+  const start = v.lastIndexOf("\n", pos - 1) + 1;
+  const ch = v[start];
+  if (ch === "□" || ch === "☐") ta.value = v.slice(0, start) + "▣" + v.slice(start + 1);
+  else if (ch === "▣" || ch === "■") ta.value = v.slice(0, start) + "□" + v.slice(start + 1);
+  else if (mode === "ctrl-enter") {
+    ta.value = v.slice(0, start) + "□ " + v.slice(start);
+    ta.setSelectionRange(pos + 2, pos + 2);
+    ta.dispatchEvent(new Event("input"));
+    return;
+  } else return;
+  ta.setSelectionRange(pos, pos);
+  ta.dispatchEvent(new Event("input"));
 }
 
-const BASIC: Field[] = [
-  { key: "name", label: "차주" },
-  { key: "provider", label: "담보제공자" },
-  { key: "rrn", label: "주민번호", type: "rrn" },
-  { key: "phone", label: "전화" },
-  { key: "carrier", label: "통신사" },
-];
-const SALES: Field[] = [
-  { key: "relation", label: "관계", type: "select", options: RELATIONS },
-  { key: "partner", label: "거래처" },
-  { key: "wrapper", label: "래퍼" },
-  { key: "referrer", label: "소개자" },
-  { key: "lender", label: "기표금융사" },
-  { key: "received_at", label: "접수일", type: "date" },
-];
-const PROPERTY: Field[] = [
-  { key: "addr_jibun", label: "지번주소", wide: true },
-  { key: "addr_road", label: "도로명주소", wide: true },
-  { key: "kb_price", label: "KB시세(만)" },
-  { key: "area", label: "면적" },
-  { key: "households", label: "세대수" },
-  { key: "built_year", label: "연식" },
-  { key: "recent_trade", label: "최근 실거래" },
-  { key: "ownership", label: "소유형태" },
-  { key: "existing_loans", label: "기존 대출", wide: true },
-];
+function pickColor(anchor: HTMLElement, current: string, onPick: (k: string) => void) {
+  document.querySelector(".s-pop")?.remove();
+  const pop = document.createElement("div");
+  pop.className = "s-pop";
+  pop.innerHTML = Object.entries(COLORS)
+    .map(([k, c]) => `<button class="swatch ${k === current ? "on" : ""}" data-k="${k}" title="${c.name}" style="background:${c.bar}"></button>`)
+    .join("");
+  const r = anchor.getBoundingClientRect();
+  pop.style.top = r.bottom + 2 + "px";
+  pop.style.left = Math.max(4, r.left - 120) + "px";
+  document.body.appendChild(pop);
+  pop.addEventListener("click", (e) => {
+    const k = (e.target as HTMLElement).dataset.k;
+    if (k) {
+      onPick(k);
+      pop.remove();
+    }
+  });
+  setTimeout(() => document.addEventListener("click", () => pop.remove(), { once: true }), 0);
+}
 
 async function renderDetail(id: number) {
   const c = await getCustomer(id);
   const content = $("#content");
   if (!c) {
+    setTop("고객");
     content.innerHTML = `<p class="empty">고객을 찾을 수 없습니다.</p>`;
     return;
   }
-  const [rules, quotes, history] = await Promise.all([listRules(), listQuotes(id), listHistory(id)]);
-  const checklist: Checklist = parseChecklist(c.checklist);
-  const doneN = CHECK_ITEMS.filter((k) => checklist[k]?.done).length;
+  const [rules, notes, font, fontSize] = await Promise.all([
+    listRules(),
+    notesOfCustomer(id),
+    getSetting("memo_font"),
+    getSetting("memo_font_size"),
+  ]);
+  const boards = await Promise.all(notes.map((n) => (n.board_id ? getBoard(n.board_id) : Promise.resolve(null))));
+  const recs = notes.map((n, i) => (i === 0 ? recognizedText(parseNote(n.body), c) : ""));
+  const memoFont = `font-family:${font ? `'${font.replace(/'/g, "")}', ` : ""}'Malgun Gothic','맑은 고딕',sans-serif;font-size:${Number(fontSize) || 13}px`;
+  const finalText = () => c.status + (c.sub_status ? ` (${c.sub_status})` : "");
+
+  const stickyHtml = (n: (typeof notes)[number], i: number) => {
+    const col = colorOf(n.color);
+    const p = parseNote(n.body);
+    const who = (p.name || c.name) + (p.tag ? ` · ${p.tag}` : "");
+    const board = boards[i];
+    const foot = [board ? `목록: ${board.title}` : "목록 없음", i === 0 ? recs[0] : "같은 고객으로 묶임 (주민번호 일치)"].join(" · ");
+    return `<section class="dsticky" data-note="${n.id}" style="--bar:${col.bar};--body:${col.body}" aria-label="${esc(who)} 스티커 메모">
+      <div class="dbar"><b class="who">${esc(who)}${board ? ` <span>(${esc(board.title)})</span>` : ""}</b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
+        <button data-nfolder>폴더</button><button data-ncolor>색</button></div>
+      <textarea data-nbody spellcheck="false" style="${memoFont}">${esc(n.body)}</textarea>
+      <div class="dfoot" title="${esc(foot)}">${esc(foot)}</div>
+    </section>`;
+  };
+
+  setTop(
+    "",
+    "",
+    `<button class="b" id="back" title="목록으로 (Esc)">← 목록</button>
+    <h1 id="title-name">${esc(c.name) || "(이름 없음)"}</h1><span class="cnt">${customerNo(c.id)}</span>
+    <select name="status" class="status-select st-${esc(c.status)}" aria-label="진행 상태">${STATUSES.map(
+      (s) => `<option ${s === c.status ? "selected" : ""}>${s}</option>`,
+    ).join("")}</select>
+    <label class="lab">내 메모 상태 <input name="sub_status" class="in" style="width:130px" value="${esc(c.sub_status)}" /></label>
+    <span class="muted">→</span>
+    <label class="lab">보고 문구 <input name="report_text" class="in" style="width:110px" placeholder="${esc(
+      convert(myStatus(c), rules),
+    )}" value="${esc(c.report_text)}" /></label>
+    <span id="saved" class="saved">저장됨</span>
+    <div class="grow"></div>
+    <button class="b p" id="open-note">메모 열기</button>
+    <button class="b" id="folder" title="${esc(c.folder_path)}">서류 폴더</button>
+    <button class="b" id="called">오늘 연락함</button>
+    <button class="b danger" id="del" aria-label="고객 삭제">삭제</button>`,
+  );
 
   content.innerHTML = `
-    <section class="page">
-      <div class="card head-card">
-        <div class="head-main">
-          <div class="head-line">
-            <button class="mini" id="back" title="목록으로 (Esc)">← 목록</button>
-            <h1 id="title-name">${esc(c.name) || "(이름 없음)"}</h1>
-            <span class="muted">${customerNo(c.id)}</span>
-            <select name="status" class="status-select st-${esc(c.status)}">${STATUSES.map(
-              (s) => `<option ${s === c.status ? "selected" : ""}>${s}</option>`,
-            ).join("")}</select>
-            <input name="tag" class="tag-input" placeholder="태그" value="${esc(c.tag)}" />
-          </div>
-          <div class="muted head-sub">${esc(partnerText(c))} · 반응도 ${dots(c.reaction)} ${c.reaction || "-"} · 마지막 연락 <span id="last-contact">${esc(
-            shortDate(c.last_contact) || "-",
-          )}</span></div>
-          <div class="head-status">
-            <label>내 메모 상태 <input name="sub_status" placeholder="예: 직견, 18(금) 기표" value="${esc(c.sub_status)}" /></label>
-            <span aria-hidden="true">→</span>
-            <label>거래처 보고 문구 <input name="report_text" placeholder="${esc(
-              convert(myStatus(c), rules),
-            )}" value="${esc(c.report_text)}" title="비워 두면 변환 규칙대로 자동" /></label>
-            <span id="saved" class="saved">저장됨</span>
-          </div>
-        </div>
-        <button class="btn-primary" id="open-note" title="이 고객의 스티커 메모를 바탕화면에 띄웁니다">메모 열기</button>
-        <button class="btn" id="folder" title="${esc(c.folder_path || "처음 누르면 고객 폴더를 만듭니다")}">서류 폴더 열기</button>
-        <button class="btn" id="called">오늘 연락함 기록</button>
-        <button class="btn danger" id="del">삭제</button>
-      </div>
+    <div class="detail">
+      ${
+        notes.length
+          ? notes.map(stickyHtml).join("")
+          : `<section class="dsticky empty-sticky"><button class="b" id="make-note">+ 메모 만들기</button></section>`
+      }
+      <aside class="box outside">
+        <div class="bh">메모 밖 정보</div>
+        <dl class="kv">
+          <dt>반응도</dt><dd><span class="pick-dots" id="reaction">${[1, 2, 3, 4, 5]
+            .map((n) => `<button type="button" data-r="${n}" aria-label="반응도 ${n}">${n <= c.reaction ? "●" : "○"}</button>`)
+            .join("")}</span><span class="muted" id="reaction-n">${c.reaction || ""}</span></dd>
+          <dt>소통</dt><dd class="inline"><label><input type="checkbox" name="ch_sms" ${c.ch_sms ? "checked" : ""}/> 문자</label>
+            <label><input type="checkbox" name="ch_kakao" ${c.ch_kakao ? "checked" : ""}/> 카톡</label></dd>
+          <dt>접수일</dt><dd>${esc(notes.length ? dateDow(notes[0].created_at) : "")}</dd>
+          <dt>최종상태</dt><dd id="final">${esc(finalText())}</dd>
+          <dt>기표금융사</dt><dd><input name="lender" class="in" value="${esc(c.lender)}" /></dd>
+          <dt>서류 폴더</dt><dd id="folder-path" title="${esc(c.folder_path)}">${esc(c.folder_path || "아직 없음")}</dd>
+        </dl>
+        <div class="remark"><label for="remark" class="muted">특이사항</label>
+          <textarea id="remark" name="remark" spellcheck="false">${esc(c.remark)}</textarea></div>
+      </aside>
+    </div>`;
 
-      <div class="detail-body">
-        <div class="detail-left">
-          <div class="two-eq">
-            <div class="card">
-              <h2>기본 · 연락</h2>
-              <dl class="form">${BASIC.map((f) => fieldRow(c, f)).join("")}
-                <dt>소통</dt><dd class="inline">
-                  <label><input type="checkbox" name="ch_sms" ${c.ch_sms ? "checked" : ""}/> 문자</label>
-                  <label><input type="checkbox" name="ch_kakao" ${c.ch_kakao ? "checked" : ""}/> 카톡</label></dd>
-                ${fieldRow(c, { key: "nice", label: "NICE 점수" })}${fieldRow(c, { key: "kcb", label: "KCB 점수" })}
-              </dl>
-            </div>
-            <div class="card">
-              <h2>영업</h2>
-              <dl class="form">${SALES.map((f) => fieldRow(c, f)).join("")}
-                <dt>반응도</dt><dd><div class="stars" id="reaction">${[1, 2, 3, 4, 5]
-                  .map((n) => `<button type="button" data-r="${n}" class="${n <= c.reaction ? "on" : ""}">${n}</button>`)
-                  .join("")}</div></dd>
-                <dt>서류 폴더</dt><dd class="path" id="folder-path">${esc(c.folder_path || "아직 없음 (서류 폴더 열기를 누르면 생성)")}</dd>
-              </dl>
-            </div>
-          </div>
-          <div class="card">
-            <h2>담보물 · 기존 대출</h2>
-            <dl class="form pairs">${PROPERTY.map((f) => fieldRow(c, f)).join("")}</dl>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>상품 견적</h2><button class="mini" id="add-quote">+ 줄 추가</button></div>
-            <div class="scroll-x"><table class="t quotes">
-              <thead><tr><th style="width:22%">금융사</th><th>순위</th><th>LTV</th><th>한도</th><th>가용</th><th>금리</th><th style="width:36px"></th></tr></thead>
-              <tbody>${
-                quotes.length
-                  ? quotes
-                      .map(
-                        (q) => `<tr>${(["lender", "rank", "ltv", "limit_amt", "available", "rate"] as const)
-                          .map((k) => `<td><input data-q="${q.id}" data-col="${k}" value="${esc(q[k])}" /></td>`)
-                          .join("")}<td><button class="x" data-del-q="${q.id}" aria-label="견적 줄 삭제">×</button></td></tr>`,
-                      )
-                      .join("")
-                  : `<tr><td colspan="7" class="muted">견적이 없어요. "+ 줄 추가"를 누르세요.</td></tr>`
-              }</tbody>
-            </table></div>
-          </div>
-          <div class="card">
-            <h2>접수 이력</h2>
-            <div class="hist-add"><input type="date" id="h-date" value="${today()}" /><input id="h-text" placeholder="예: 접수 > BNK, 서류 보완 요청" /><button class="mini" id="h-add">추가</button></div>
-            <ol class="hist">${history
-              .map(
-                (h) => `<li><span class="muted">${esc(shortDate(h.date))}</span><span class="grow">${esc(
-                  h.text,
-                )}</span><button class="x" data-del-h="${h.id}" aria-label="이력 삭제">×</button></li>`,
-              )
-              .join("")}</ol>
-          </div>
-          <p class="muted small">등록 ${esc(c.created_at)} · 수정 ${esc(c.updated_at)}</p>
-        </div>
-
-        <div class="detail-right">
-          <div class="card">
-            <div class="card-head"><h2>체크리스트</h2><span class="muted small" id="done-text">${doneN} / ${CHECK_ITEMS.length} 완료 · 눌러서 바꾸기</span></div>
-            <div class="checks">${CHECK_ITEMS.map(
-              (k) => `<div class="check">
-                <button class="check-btn" data-check="${esc(k)}" aria-pressed="${!!checklist[k]?.done}">
-                  <span class="box ${checklist[k]?.done ? "on" : ""}">${checklist[k]?.done ? "▣" : "□"}</span><span>${esc(k)}</span></button>
-                <input data-check-note="${esc(k)}" placeholder="메모" value="${esc(checklist[k]?.note ?? "")}" />
-              </div>`,
-            ).join("")}</div>
-          </div>
-          <div class="card memo-card">
-            <label for="memo" class="h2">자유 메모</label>
-            <textarea id="memo" name="memo" spellcheck="false">${esc(c.memo)}</textarea>
-            <div class="muted small">지금처럼 자유롭게 쓰면 되고, 저장은 자동이에요. 메모 안 글자도 검색됩니다.</div>
-          </div>
-        </div>
-      </div>
-    </section>`;
-
-  /* --- 자동 저장 --- */
+  /* --- 고객 정보 자동 저장 (메모 밖 정보·상태) --- */
   const saved = $("#saved");
   const pending: Partial<Customer> = {};
   let timer: number | undefined;
-  const flush = async () => {
+  const flushCustomer = async () => {
     clearTimeout(timer);
     const patch = { ...pending };
     for (const k of Object.keys(pending)) delete (pending as Record<string, unknown>)[k];
@@ -769,11 +785,11 @@ async function renderDetail(id: number) {
     saved.textContent = "저장 중…";
     saved.classList.add("busy");
     clearTimeout(timer);
-    timer = window.setTimeout(flush, 500);
+    timer = window.setTimeout(flushCustomer, 500);
   };
-  flushCurrent = flush;
 
-  $$<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("[name]", content).forEach((el) => {
+  const fields = [...$$<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("[name]", $("#top-slot")), ...$$<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("[name]", content)];
+  fields.forEach((el) => {
     const isToggle = el.tagName === "SELECT" || (el as HTMLInputElement).type === "checkbox";
     el.addEventListener(isToggle ? "change" : "input", () => {
       const key = el.name as keyof Customer;
@@ -781,134 +797,133 @@ async function renderDetail(id: number) {
       const patch = { [key]: val } as Partial<Customer>;
       if (key === "status" || key === "sub_status" || key === "report_text") patch.changed_at = today();
       queue(patch);
-      if (key === "name") $("#title-name").textContent = String(val) || "(이름 없음)";
       if (key === "status") el.className = `status-select st-${val}`;
       if (key === "sub_status" || key === "status") {
         const tmp = { ...c, ...pending } as Customer;
         $<HTMLInputElement>('[name="report_text"]').placeholder = convert(myStatus(tmp), rules);
+        $("#final").textContent = tmp.status + (tmp.sub_status ? ` (${tmp.sub_status})` : "");
       }
     });
   });
 
-  /* --- 체크리스트 --- */
-  const saveChecklist = () => {
-    const next: Checklist = {};
-    for (const k of CHECK_ITEMS) {
-      const done = $(`[data-check="${k}"]`, content).getAttribute("aria-pressed") === "true";
-      const note = $<HTMLInputElement>(`[data-check-note="${k}"]`, content).value;
-      if (done || note) next[k] = { done, note };
-    }
-    $("#done-text").textContent = `${Object.values(next).filter((x) => x.done).length} / ${CHECK_ITEMS.length} 완료 · 눌러서 바꾸기`;
-    queue({ checklist: JSON.stringify(next) });
-  };
-  $$<HTMLButtonElement>("[data-check]", content).forEach((b) =>
-    b.addEventListener("click", () => {
-      const on = b.getAttribute("aria-pressed") !== "true";
-      b.setAttribute("aria-pressed", String(on));
-      const box = $(".box", b);
-      box.textContent = on ? "▣" : "□";
-      box.classList.toggle("on", on);
-      saveChecklist();
-    }),
-  );
-  $$("[data-check-note]", content).forEach((el) => el.addEventListener("input", saveChecklist));
-
-  /* --- 반응도 --- */
+  /* --- 반응도: 같은 점을 다시 누르면 0 --- */
   $$<HTMLButtonElement>("#reaction [data-r]", content).forEach((b) =>
     b.addEventListener("click", () => {
       const n = Number(b.dataset.r);
       const val = n === c.reaction ? 0 : n;
-      $$<HTMLButtonElement>("#reaction [data-r]", content).forEach((x) =>
-        x.classList.toggle("on", Number(x.dataset.r) <= val),
-      );
+      $$<HTMLButtonElement>("#reaction [data-r]", content).forEach((x) => (x.textContent = Number(x.dataset.r) <= val ? "●" : "○"));
+      $("#reaction-n").textContent = val ? String(val) : "";
       c.reaction = val;
       queue({ reaction: val });
     }),
   );
 
-  /* --- 주민번호 보기/가리기 --- */
-  $<HTMLButtonElement>("[data-rrn-toggle]", content).addEventListener("click", (e) => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    const input = btn.previousElementSibling as HTMLInputElement;
-    const show = input.type === "password";
-    input.type = show ? "text" : "password";
-    btn.textContent = show ? "가리기" : "보기";
-  });
-
-  /* --- 견적 --- */
-  $("#add-quote").addEventListener("click", async () => {
-    await flush();
-    await addQuote(c.id);
-    await renderDetail(c.id);
-  });
-  $$<HTMLInputElement>("[data-q]", content).forEach((inp) => {
+  /* --- 스티커 메모: 여기서 고쳐도 바탕화면 스티커와 같은 메모 --- */
+  const noteSavers: (() => Promise<void>)[] = [];
+  const dirtyNotes = new Set<number>();
+  $$<HTMLElement>(".dsticky[data-note]", content).forEach((sec, i) => {
+    const nid = Number(sec.dataset.note);
+    const ta = $<HTMLTextAreaElement>("[data-nbody]", sec);
+    const foot = $(".dfoot", sec);
     let t: number | undefined;
-    inp.addEventListener("input", () => {
+    const save = async () => {
       clearTimeout(t);
-      t = window.setTimeout(() => updateQuote(Number(inp.dataset.q), inp.dataset.col!, inp.value), 400);
+      if (!dirtyNotes.has(nid)) return;
+      dirtyNotes.delete(nid);
+      await updateNote(nid, { body: ta.value }, true);
+      const r = await syncNote(nid);
+      if (i === 0) {
+        const b = boards[0];
+        foot.textContent = (b ? `목록: ${b.title}` : "목록 없음") + " · " + recognizedText(r.parsed, r.customer);
+        foot.title = foot.textContent;
+        if (r.customer) {
+          Object.assign(c, r.customer);
+          $("#title-name").textContent = c.name || "(이름 없음)";
+          $("#final").textContent = finalText();
+        }
+      }
+      notifyChanged("note", nid);
+    };
+    noteSavers.push(save);
+    ta.addEventListener("input", () => {
+      dirtyNotes.add(nid);
+      foot.textContent = "저장 중…";
+      clearTimeout(t);
+      t = window.setTimeout(save, 600);
+    });
+    ta.addEventListener("blur", save);
+    ta.addEventListener("dblclick", () => toggleMark(ta, "dblclick"));
+    ta.addEventListener("keydown", (e) => {
+      if (e.ctrlKey && e.key === "Enter") {
+        e.preventDefault();
+        toggleMark(ta, "ctrl-enter");
+      } else if (e.ctrlKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        save();
+      } else if (e.key === "Escape") e.stopPropagation();
+    });
+    $("[data-nfolder]", sec).addEventListener("click", () => $("#folder").click());
+    $("[data-ncolor]", sec).addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const n = await getNote(nid);
+      pickColor(e.currentTarget as HTMLElement, n?.color ?? "yellow", async (k) => {
+        await updateNote(nid, { color: k });
+        sec.style.setProperty("--bar", colorOf(k).bar);
+        sec.style.setProperty("--body", colorOf(k).body);
+        notifyChanged("note", nid);
+      });
     });
   });
-  $$<HTMLButtonElement>("[data-del-q]", content).forEach((b) =>
-    b.addEventListener("click", async () => {
-      await flush();
-      await deleteQuote(Number(b.dataset.delQ));
-      await renderDetail(c.id);
-    }),
-  );
 
-  /* --- 접수 이력 --- */
-  const addH = async () => {
-    const text = $<HTMLInputElement>("#h-text").value.trim();
-    const date = $<HTMLInputElement>("#h-date").value || today();
-    if (!text) return toast("내용을 입력해 주세요", true);
-    await flush();
-    await addHistory(c.id, date, text);
-    await renderDetail(c.id);
+  // 바탕화면 스티커에서 같은 메모를 고치면 여기도 바꿈
+  detailNoteChanged = async (nid) => {
+    const sec = content.querySelector<HTMLElement>(`.dsticky[data-note="${nid}"]`);
+    if (!sec || dirtyNotes.has(nid)) return;
+    const n = await getNote(nid);
+    if (!n) return;
+    sec.style.setProperty("--bar", colorOf(n.color).bar);
+    sec.style.setProperty("--body", colorOf(n.color).body);
+    const ta = $<HTMLTextAreaElement>("[data-nbody]", sec);
+    if (ta.value !== n.body && document.activeElement !== ta) ta.value = n.body;
   };
-  $("#h-add").addEventListener("click", addH);
-  $("#h-text").addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && addH());
-  $$<HTMLButtonElement>("[data-del-h]", content).forEach((b) =>
-    b.addEventListener("click", async () => {
-      await flush();
-      await deleteHistory(Number(b.dataset.delH));
-      await renderDetail(c.id);
-    }),
-  );
+
+  flushCurrent = async () => {
+    await flushCustomer();
+    for (const f of noteSavers) await f();
+  };
 
   /* --- 버튼들 --- */
   $("#back").addEventListener("click", () => go({ kind: "list" }));
 
   $("#called").addEventListener("click", async () => {
-    await flush();
+    await flushCustomer();
     await updateCustomer(c.id, { last_contact: today() });
     c.last_contact = today();
-    $("#last-contact").textContent = shortDate(today());
-    toast("마지막 연락일을 오늘로 바꿨어요. 대시보드 연락 목록에서 빠집니다.");
+    toast("마지막 연락일을 오늘로 바꿨어요");
   });
 
-  $("#open-note").addEventListener("click", async () => {
-    await flush();
-    let n = await noteOfCustomer(c.id);
-    if (!n) {
-      const fresh = (await getCustomer(c.id))!;
-      const nid = await createNote({ customer_id: c.id, body: sampleBody(fresh, await listQuotes(c.id), await listHistory(c.id)) });
-      notifyChanged("all");
-      await openNoteWindow(nid);
-      toast("고객 정보로 새 메모를 만들어 띄웠습니다");
-      return;
-    }
-    await openNoteWindow(n.id);
-  });
+  const openOrMakeNote = async () => {
+    await flushCurrent?.();
+    const n = await noteOfCustomer(c.id);
+    if (n) return openNoteWindow(n.id);
+    const cur = (await getCustomer(c.id))!;
+    const nid = await createNote({ customer_id: c.id, body: sampleBody(cur, await listQuotes(c.id), await listHistory(c.id)) });
+    notifyChanged("all");
+    await openNoteWindow(nid);
+    await renderDetail(c.id);
+  };
+  $("#open-note").addEventListener("click", openOrMakeNote);
+  content.querySelector("#make-note")?.addEventListener("click", openOrMakeNote);
 
   $("#folder").addEventListener("click", async () => {
-    await flush();
+    await flushCustomer();
     try {
-      const fresh = (await getCustomer(c.id))!;
-      const path = await openCustomerFolder(fresh);
+      const cur = (await getCustomer(c.id))!;
+      const path = await openCustomerFolder(cur);
       c.folder_path = path;
       $("#folder").title = path;
       $("#folder-path").textContent = path;
-      toast("폴더를 열었습니다: " + path);
+      $("#folder-path").title = path;
     } catch (e) {
       toast(String(e), true);
     }
@@ -938,9 +953,9 @@ async function renderDetail(id: number) {
 async function renderSettings() {
   const content = $("#content");
   const dir = await baseDir();
+  setTop("설정");
   content.innerHTML = `
     <section class="page narrow">
-      <div class="page-head"><h1>설정</h1></div>
       <div class="card">
         <h2>줄임말 → 거래처 보고 문구</h2>
         <p class="muted">고객의 "내 메모 상태"에 왼쪽 말이 들어 있으면, 아침 보고 카톡 문구에서는 오른쪽 말로 바뀌어 들어갑니다.</p>
@@ -1105,6 +1120,7 @@ document.addEventListener("keydown", async (e) => {
   const k = e.key.toLowerCase();
   if (e.ctrlKey && (k === "k" || k === "f")) {
     e.preventDefault();
+    if (state.view.kind === "detail") await go({ kind: "list" });
     const s = $<HTMLInputElement>("#search");
     s.focus();
     s.select();
@@ -1130,7 +1146,8 @@ window.addEventListener("beforeunload", () => {
     await restoreStickies();
     // 메모가 바뀌면 지금 보고 있는 화면을 새로 그림 (고객 화면에서 입력 중일 때는 그대로)
     let rt: number | undefined;
-    await listen(CHANGED, () => {
+    await listen<{ kind: string; id: number }>(CHANGED, (e) => {
+      if (e.payload.kind === "note") detailNoteChanged?.(e.payload.id);
       clearTimeout(rt);
       rt = window.setTimeout(() => {
         if (state.view.kind !== "detail" && state.view.kind !== "settings") go(state.view);

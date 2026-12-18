@@ -206,6 +206,12 @@ fn migrations() -> Vec<Migration> {
         description: "sticky_notes",
         sql: include_str!("../migrations/004_notes.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 5,
+        description: "customer_remark",
+        sql: include_str!("../migrations/005_remark.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 
