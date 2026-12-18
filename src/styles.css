@@ -286,6 +286,18 @@ ol.hist li > span:first-child { width: 64px; flex-shrink: 0; }
 .bday-btn { display: flex; gap: 4px; }
 .bday-btn .b { height: 22px; font-size: 11px; padding: 0 8px; }
 
+.rep-l { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px; padding: 8px 10px; }
+.rg { flex: 1 1 210px; max-width: 320px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.rg.sel { border-color: var(--blue); background: var(--blue-soft); }
+.rg-h { height: 24px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+.rg-row { height: 22px; display: flex; align-items: center; gap: 8px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
+.rg-row a { width: 52px; flex: none; color: var(--ink); text-decoration: none; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.rg-row a:hover { color: var(--blue); text-decoration: underline; }
+.memo-edit { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink2); padding: 1px 4px; border-radius: 3px; outline: none; cursor: text; }
+.memo-edit:hover { background: rgba(0,0,0,.05); }
+.memo-edit:focus { background: #fff; outline: 2px solid var(--blue); text-overflow: clip; }
+.dot-new { color: #d9822b; font-size: 8px; }
+
 /* 고객 상세: 스티커 메모(크게) + 메모 밖 정보 */
 .top .status-select { font-size: 11px; height: 20px; padding: 0 4px; border-radius: 3px; border: 0; }
 .detail { display: flex; gap: 8px; padding: 8px; height: 100%; min-height: 0; box-sizing: border-box; align-items: stretch; }

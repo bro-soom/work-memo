@@ -293,31 +293,24 @@ async function renderDash() {
         ${
           repOpen
             ? `<div class="rep">
-          <div class="rep-l">
-            <table class="t tight">
-              <thead><tr><th style="width:96px">소개자</th><th style="width:70px">고객</th><th>내 메모 상태 (자세히)</th><th style="width:16px"></th><th>거래처 보고 문구 (간단히)</th><th style="width:64px"></th></tr></thead>
-              <tbody>${
-                groups.length
-                  ? groups
-                      .map(([w, cs]) =>
-                        cs
-                          .map(
-                            (c, i) => `<tr class="${w === state.selWrapper ? "sel" : ""}" data-pick="${esc(w)}">
-                  <td>${i === 0 ? `<b>${esc(w)}</b>` : ""}</td>
-                  <td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td>
-                  <td><input class="in cell" data-memo="${c.id}" aria-label="${esc(c.name)} 내 메모 상태" value="${esc(myStatus(c))}" /></td>
-                  <td class="muted">→</td>
-                  <td><input class="in cell" data-rep="${c.id}" aria-label="${esc(c.name)} 거래처 보고 문구" value="${esc(reportStatus(c, rules))}" /></td>
-                  <td>${c.changed_at === now ? `<span class="chip st-접수">오늘 바뀜</span>` : ""}</td>
-                </tr>`,
-                          )
-                          .join(""),
-                      )
-                      .join("")
-                  : `<tr><td colspan="6" class="empty">보고할 고객이 없습니다</td></tr>`
-              }</tbody>
-            </table>
-          </div>
+          <div class="rep-l">${
+            groups.length
+              ? groups
+                  .map(
+                    ([w, cs]) => `<div class="rg ${w === state.selWrapper ? "sel" : ""}" data-pick="${esc(w)}">
+              <div class="rg-h"><b>${esc(w)}</b><span class="muted thin">${cs.length}</span></div>
+              ${cs
+                .map(
+                  (c) => `<div class="rg-row"><a href="#" data-open="${c.id}">${esc(c.name)}</a>
+                <span class="memo-edit" contenteditable="plaintext-only" spellcheck="false" data-memo="${c.id}" title="눌러서 고치기">${esc(myStatus(c))}</span>${
+                    c.changed_at === now ? `<span class="dot-new" title="오늘 바뀜">●</span>` : ""
+                  }</div>`,
+                )
+                .join("")}</div>`,
+                  )
+                  .join("")
+              : `<div class="empty small" style="padding:8px">보고할 고객이 없습니다</div>`
+          }</div>
           <div class="rep-r">
             <div class="small"><b>${esc(state.selWrapper || "-")}</b> <span class="muted">에게 보낼 카톡</span></div>
             <div class="kakao" id="kakao">${esc(kakao)}</div>
@@ -352,7 +345,7 @@ async function renderDash() {
   // 줄을 누르면 그 소개자에게 보낼 카톡 문구를 오른쪽에 보여 줌
   $$<HTMLElement>("[data-pick]", content).forEach((tr) =>
     tr.addEventListener("click", (e) => {
-      if ((e.target as HTMLElement).closest("input, a")) return;
+      if ((e.target as HTMLElement).closest("input, a, [contenteditable]")) return;
       if (state.selWrapper === tr.dataset.pick) return;
       state.selWrapper = tr.dataset.pick!;
       renderDash();
@@ -381,30 +374,25 @@ async function renderDash() {
   const refreshKakao = () => {
     if (sel) $("#kakao").textContent = kakaoText(sel[1], rules);
   };
-  // 내 메모 상태를 바꾸면 보고 문구는 자동 변환으로 돌아감
-  $$<HTMLInputElement>("[data-memo]", content).forEach((inp) =>
-    inp.addEventListener("change", async () => {
-      const c = targets.find((x) => x.id === Number(inp.dataset.memo))!;
-      const v = inp.value.trim();
+  // 내 메모 상태를 고치면(Enter 또는 칸 밖을 누르면 저장) 보고 문구는 자동 변환으로 돌아감
+  $$<HTMLElement>("[data-memo]", content).forEach((el) => {
+    el.addEventListener("keydown", (e) => {
+      if ((e as KeyboardEvent).key === "Enter") {
+        e.preventDefault();
+        el.blur();
+      }
+    });
+    el.addEventListener("blur", async () => {
+      const c = targets.find((x) => x.id === Number(el.dataset.memo))!;
+      const v = (el.textContent ?? "").trim();
+      if (v === myStatus(c)) return;
       const patch: Partial<Customer> = { sub_status: v === c.status ? "" : v, report_text: "", changed_at: now };
       Object.assign(c, patch);
       await updateCustomer(c.id, patch);
-      $<HTMLInputElement>(`[data-rep="${c.id}"]`).value = reportStatus(c, rules);
       refreshKakao();
       renderDash();
-    }),
-  );
-  $$<HTMLInputElement>("[data-rep]", content).forEach((inp) =>
-    inp.addEventListener("change", async () => {
-      const c = targets.find((x) => x.id === Number(inp.dataset.rep))!;
-      const v = inp.value.trim();
-      // 자동 변환과 같으면 비워 둬서, 나중에 상태가 바뀌면 자동으로 따라가게 함
-      const patch: Partial<Customer> = { report_text: v === convert(myStatus(c), rules) ? "" : v, changed_at: now };
-      Object.assign(c, patch);
-      await updateCustomer(c.id, patch);
-      refreshKakao();
-    }),
-  );
+    });
+  });
   $<HTMLButtonElement>("#copy-one")?.addEventListener("click", async () => {
     if (!sel) return;
     await copyText(kakaoText(sel[1], rules));
