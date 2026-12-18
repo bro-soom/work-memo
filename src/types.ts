@@ -12,7 +12,6 @@ export const CHECK_ITEMS = [
   "지방세",
   "사업자·업종",
   "주택소유수",
-  "대출·연체",
 ] as const;
 
 export interface Customer {
