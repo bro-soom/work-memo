@@ -1,3 +1,10 @@
+@font-face {
+  font-family: "Pretendard Variable";
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/PretendardVariable.woff2") format("woff2-variations");
+}
 /* 확정 시안 색상: 짙은 남색 메뉴 + 파란 강조 */
 :root {
   --navy: #1b2230;
@@ -352,3 +359,134 @@ kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4p
 .font-row #font-filter { width: 220px; }
 .font-row #font-select { min-width: 280px; padding: 4px; border: 1px solid var(--input-line); border-radius: 6px; }
 .font-preview { margin-top: 12px; padding: 12px; background: #fffdf0; border: 1px solid #f0e2a0; border-radius: 6px; line-height: 1.6; font-family: "Malgun Gothic", sans-serif; font-size: 13px; }
+
+
+/* ===================== 다듬은 디자인 (12-18) =====================
+   남색·파랑(확정 색)은 그대로. 바탕은 차분한 회청색, 선은 가늘게, 그림자 없이.
+   눈에 띄는 곳은 하나: 대시보드의 대출 절차 7단계 띠. */
+:root {
+  --ink-900: #131a2b;
+  --ink-800: #1c2438;
+  --paper: #f3f5f8;
+  --line: #e4e7ec;
+  --line-soft: #eef0f4;
+  --ink: #1a2133;
+  --ink2: #3b4458;
+  --muted: #6a7286;
+  --memo: #f7d24a;
+  font-family: "Pretendard Variable", "Malgun Gothic", "맑은 고딕", system-ui, sans-serif;
+  font-feature-settings: "tnum" 1;
+  letter-spacing: -0.1px;
+  background: var(--paper);
+  -webkit-font-smoothing: antialiased;
+}
+body { background: var(--paper); }
+button, input, select, textarea { letter-spacing: inherit; }
+
+/* 왼쪽 메뉴 */
+.side { background: var(--ink-900); padding: 12px 8px; gap: 2px; }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; padding: 4px 8px 16px; letter-spacing: -0.3px; }
+.brand-mark { width: 14px; height: 14px; background: var(--memo); border-radius: 2px; box-shadow: inset 0 3px 0 rgba(0,0,0,.12); flex: none; }
+.nav, .nav-new { height: 32px; border-radius: 6px; font-size: 13px; color: #aeb5c4; position: relative; padding: 0 10px; }
+.nav:hover { background: var(--ink-800); color: #fff; }
+.nav.on { background: var(--ink-800); color: #fff; font-weight: 600; }
+.nav.on::before { content: ""; position: absolute; left: -8px; top: 7px; bottom: 7px; width: 3px; border-radius: 0 2px 2px 0; background: var(--blue); }
+.nav-new { border: 1px dashed #3a4459; color: #aeb5c4; margin-top: 2px; }
+.nav-new:hover { border-color: var(--memo); color: #fff; }
+.side-line { background: #252d42; margin: 8px 6px; }
+.side-foot { color: #6f788c; }
+
+/* 위 줄 */
+.top { height: 48px; padding: 0 16px; gap: 10px; border-bottom: 1px solid var(--line); }
+.top h1 { font-size: 16px; font-weight: 700; letter-spacing: -0.4px; }
+.cnt { color: var(--muted); }
+#search { height: 30px; border-radius: 6px; border-color: var(--line); background: var(--paper); padding: 0 10px; }
+#search:hover { border-color: #cfd4dd; }
+#search:focus { outline: 2px solid var(--blue); outline-offset: -1px; background: #fff; }
+.pill-warn { background: transparent; color: #9a5b00; border: 1px solid #efd9a8; border-radius: 4px; }
+.stat-in { color: var(--muted); }
+.stat-in b { color: var(--ink); font-weight: 700; font-size: 15px; margin: 0 1px; }
+
+/* 버튼 */
+.b { border-radius: 5px; border-color: #d6dae2; font-weight: 500; }
+.b:hover { border-color: #b9c0cc; color: var(--ink); background: #f7f8fa; }
+.b.p { background: var(--blue); border-color: var(--blue); }
+.b.p:hover { background: var(--blue-dark); border-color: var(--blue-dark); color: #fff; }
+.b:focus-visible, .fold:focus-visible, .nav:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.in { border-radius: 5px; border-color: var(--line); }
+
+/* 상태 칩: 점 + 글자 */
+.chip { border-radius: 4px; font-weight: 600; padding: 0 7px; line-height: 18px; }
+
+/* 카드 */
+.box { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.bh { height: 38px; padding: 0 14px; border-bottom: 1px solid var(--line-soft); font-size: 13px; font-weight: 700; letter-spacing: -0.3px; }
+.dash { gap: 12px; padding: 12px 16px 24px; }
+.dash .fold { font-size: 13px; font-weight: 700; color: var(--ink); display: inline-flex; align-items: center; gap: 6px; }
+.chip.dark { background: var(--ink-900); }
+.thin { color: var(--muted); }
+
+/* 대출 절차 7단계 띠 (대시보드의 중심) */
+.stages { gap: 0; background: #fff; }
+.stage { border-right: 1px solid var(--line-soft); }
+.stage-h { height: auto; flex-direction: row; gap: 6px; padding: 12px 12px 10px; background: #fff; border-bottom: 0; position: relative; font-size: 12px; }
+.stage-h::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: var(--seg); }
+.stage-no { width: 18px; height: 18px; border-radius: 50%; background: var(--seg); color: var(--seg-ink, #fff); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.stage-h b { font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage-n { margin-left: auto; font-size: 18px; font-weight: 700; color: var(--ink); letter-spacing: -0.5px; }
+.stage.s1 { --seg: #c9d6f6; --seg-ink: #1c3a8f; }
+.stage.s2 { --seg: #a9bff0; --seg-ink: #17317f; }
+.stage.s3 { --seg: #7f9ee6; }
+.stage.s4 { --seg: #567dd9; }
+.stage.s5 { --seg: #3a62c9; }
+.stage.s6 { --seg: #2448b8; }
+.stage.s7 { --seg: #1f8a5b; }
+.stage-body { min-height: 110px; max-height: 260px; padding: 0 8px 8px; }
+.sit-row { border: 0; border-radius: 6px; padding: 5px 6px; margin-bottom: 2px; }
+.sit-row:hover { background: var(--paper); }
+.sit-row b { font-weight: 600; }
+.stage-body .empty { padding: 6px; text-align: left; color: #a3aab8; }
+
+/* 생일 */
+.bday { height: 40px; padding: 0 14px; }
+.bday textarea { border-color: var(--line); background: #fffcef; height: 28px; line-height: 20px; }
+
+/* 아침 보고 카드 */
+.rep-grid { padding: 12px 14px 2px; gap: 10px; }
+.rep-col { gap: 10px; }
+.rg { border-color: var(--line); border-radius: 8px; }
+.rg.open { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue) inset; }
+.rg-h { height: 34px; padding: 0 6px 0 10px; font-size: 12.5px; }
+.rg-row { height: 26px; padding: 0 10px; }
+.rg-row a { font-weight: 600; }
+.memo-edit { color: var(--ink2); }
+.kk { border-radius: 6px; margin: 6px 8px 8px; }
+.rep-foot { padding: 8px 14px; }
+
+/* 고객 목록 */
+.filterbar { height: 40px; padding: 0 16px; gap: 6px; border-bottom: 1px solid var(--line); }
+.filterbar .filter { height: 26px; border-radius: 13px; padding: 0 10px; border-color: var(--line); color: var(--ink2); background: #fff; font-weight: 500; }
+.filterbar .filter:hover { border-color: #c5cbd6; }
+.filterbar .filter.on { background: var(--ink-900); border-color: var(--ink-900); color: #fff; }
+.t.list th { background: #f7f8fa; color: var(--muted); font-weight: 600; font-size: 11.5px; border-right: 0; border-bottom: 1px solid var(--line); height: 28px; padding: 0 12px; }
+.t.list td { height: 26px; padding: 0 12px; border-right: 0; border-bottom: 1px solid var(--line-soft); }
+.t.list tbody tr:nth-child(even) td { background: #fbfbfd; }
+.t.list tbody tr:hover td { background: #f1f5ff; }
+.t.list td.c-name b { font-size: 13px; font-weight: 700; }
+.t.list .dots { color: var(--blue); }
+
+/* 고객 상세 */
+.detail { gap: 12px; padding: 12px 16px; }
+.dsticky { border-radius: 2px; box-shadow: 0 1px 2px rgba(20,27,43,.08), 0 6px 18px -8px rgba(20,27,43,.18); border-color: rgba(0,0,0,.12); }
+.outside { border-radius: 8px; }
+dl.kv { padding: 6px 14px 10px; row-gap: 2px; }
+dl.kv dt, dl.kv dd { height: 28px; }
+.remark { padding: 0 14px 14px; }
+.remark textarea { border-color: var(--line); border-radius: 6px; }
+
+.chev { width: 7px; height: 7px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform .15s ease; display: inline-block; margin: 0 4px 0 2px; color: var(--muted); }
+.chev.on { transform: rotate(45deg) translate(-2px, -1px); }
+.chev.sm { width: 6px; height: 6px; margin: 0; }
+[data-rtoggle] { width: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

@@ -118,7 +118,7 @@ async function copyText(text: string) {
 function shell(): void {
   app.innerHTML = `
     <nav class="side" aria-label="주 메뉴">
-      <div class="brand">업무기록 메모</div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span>업무기록 메모</div>
       <button class="nav" data-nav="dash">영업 대시보드</button>
       <button class="nav" data-nav="list">고객 목록</button>
       <button class="nav" data-nav="memos">스티커 메모</button>
@@ -207,7 +207,7 @@ async function renderDash() {
   }
   const isOpen = (k: string) => !folded.includes(k);
   const foldBtn = (k: string, title: string) =>
-    `<button class="fold" data-fold="${k}" aria-expanded="${isOpen(k)}">${isOpen(k) ? "▼" : "▶"} ${title}</button>`;
+    `<button class="fold" data-fold="${k}" aria-expanded="${isOpen(k)}"><span class="chev${isOpen(k) ? " on" : ""}" aria-hidden="true"></span>${title}</button>`;
   const repOpen = isOpen("report");
   const now = today();
 
@@ -260,7 +260,7 @@ async function renderDash() {
       <section class="box stages-box"><div class="bh">${foldBtn("stages", "진행 중 고객")} <span class="muted thin">${active}명 · 기표 완료는 이번 달만</span></div>
           ${isOpen("stages") ? `<div class="stages">${stages
             .map(
-              (g, i) => `<div class="stage"><div class="stage-h"><b>${i + 1}. ${g.label}</b> <span class="muted thin">${g.list.length}</span></div>
+              (g, i) => `<div class="stage s${i + 1}"><div class="stage-h"><span class="stage-no">${i + 1}</span><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
               <div class="stage-body">${
                 g.list.length
                   ? g.list
@@ -309,7 +309,7 @@ async function renderDash() {
                         const open = reportOpenCard.has(w);
                         return `<div class="rg ${open ? "open" : ""}">
               <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b><span class="muted thin">${cs.length}</span>
-                <button class="b xs" data-rtoggle="${esc(w)}" title="보낼 카톡 문구 보기">${open ? "▴" : "▾"}</button>
+                <button class="b xs" data-rtoggle="${esc(w)}" title="보낼 카톡 문구 보기" aria-expanded="${open}"><span class="chev sm${open ? " on" : ""}" aria-hidden="true"></span></button>
                 <button class="b xs p" data-rcopy="${esc(w)}">카톡 복사</button></div>
               ${cs
                 .map(
@@ -326,7 +326,7 @@ async function renderDash() {
                       .join("")
                   : `<div class="empty small" style="padding:8px">보고할 고객이 없습니다</div>`
               }</div>
-          <div class="rep-foot"><span class="muted tiny">▾ 를 누르면 보낼 카톡 문구가 펼쳐져요 · 자동 변환: ${ruleText} · <a href="#" id="to-settings">규칙 설정</a></span>
+          <div class="rep-foot"><span class="muted tiny">자동 변환: ${ruleText} · <a href="#" id="to-settings">규칙 설정</a></span>
             <span class="grow"></span><span id="copy-msg" class="saved"></span></div>
         </div>`
             : ""
