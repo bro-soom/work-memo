@@ -286,10 +286,14 @@ ol.hist li > span:first-child { width: 64px; flex-shrink: 0; }
 .bday-btn { display: flex; gap: 4px; }
 .bday-btn .b { height: 22px; font-size: 11px; padding: 0 8px; }
 
-.rep-l { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px; padding: 8px 10px; }
-.rg { flex: 1 1 210px; max-width: 320px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
-.rg.sel { border-color: var(--blue); background: var(--blue-soft); }
-.rg-h { height: 24px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+.rep-grid { display: flex; gap: 8px; padding: 8px 10px 0; align-items: flex-start; }
+.rep-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.rg { border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+.rg.open { border-color: var(--blue); }
+.rg-h { height: 26px; display: flex; align-items: center; gap: 5px; padding: 0 4px 0 8px; border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+.rg-h b { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rep-foot { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--line-soft); }
+.kk { margin: 4px 6px 6px; white-space: pre-wrap; background: #fef6c7; border: 1px solid #f2e29a; border-radius: 4px; padding: 5px 8px; font-size: 12px; line-height: 1.5; }
 .rg-row { height: 22px; display: flex; align-items: center; gap: 8px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
 .rg-row a { width: 52px; flex: none; color: var(--ink); text-decoration: none; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
 .rg-row a:hover { color: var(--blue); text-decoration: underline; }

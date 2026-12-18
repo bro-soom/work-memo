@@ -63,7 +63,6 @@ const state = {
   view: { kind: "dash" } as View,
   query: "",
   filter: "전체",
-  selWrapper: "",
 };
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -160,6 +159,8 @@ function shell(): void {
   );
 }
 
+/** 아침 보고에서 카톡 문구를 펼쳐 둔 소개자 */
+const reportOpenCard = new Set<string>();
 /** 생일 문구: 고객별로 지금 고른 문구 번호 */
 const birthdayPick = new Map<number, number>();
 let flushCurrent: (() => Promise<void>) | null = null;
@@ -219,12 +220,16 @@ async function renderDash() {
   const monthDone = all.filter((c) => c.status === "기표" && (c.changed_at || c.updated_at).startsWith(month)).length;
 
   // 아침 보고
-  const targets = all.filter(isReportTarget).sort((a, b) => a.name.localeCompare(b.name, "ko"));
-  const groups = groupByWrapper(targets);
-  if (!groups.find(([w]) => w === state.selWrapper)) state.selWrapper = groups[0]?.[0] ?? "";
-  const sel = groups.find(([w]) => w === state.selWrapper);
+  // 정렬: 대출 절차 역순(기표 완료 → 접수·신용조회). 같은 단계는 이름순
+  const rank = (c: Customer) => stageOf(c);
+  const targets = all
+    .filter(isReportTarget)
+    .sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, "ko"));
+  // 소개자 카드도 가장 앞선 단계의 고객이 있는 순서로
+  const groups = groupByWrapper(targets).sort(
+    (a, b) => Math.max(...b[1].map(rank)) - Math.max(...a[1].map(rank)) || a[0].localeCompare(b[0], "ko"),
+  );
   const changedN = targets.filter((c) => c.changed_at === now).length;
-  const kakao = sel ? kakaoText(sel[1], rules) : "보고할 고객이 없습니다.";
 
   const birthdays = all.filter((c) => {
     const b = birthdayOf(c.rrn);
@@ -289,16 +294,23 @@ async function renderDash() {
         <section class="box">
         <div class="bh">${foldBtn("report", "아침 보고 · 소개자별")}
           <span class="chip dark">BNK 직접 진행</span>
-          <span class="muted thin">소개자 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span></div>
+          <span class="muted thin">소개자 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span>
+          <span class="grow"></span><button class="b xs" id="copy-all" ${groups.length ? "" : "disabled"}>전체 요약 복사</button></div>
         ${
           repOpen
-            ? `<div class="rep">
-          <div class="rep-l">${
-            groups.length
-              ? groups
-                  .map(
-                    ([w, cs]) => `<div class="rg ${w === state.selWrapper ? "sel" : ""}" data-pick="${esc(w)}">
-              <div class="rg-h"><b>${esc(w)}</b><span class="muted thin">${cs.length}</span></div>
+            ? `<div class="rep-grid">${
+                groups.length
+                  ? [0, 1, 2, 3, 4]
+                      .map(
+                        (col) =>
+                          `<div class="rep-col">${groups
+                            .filter((_, gi) => gi % 5 === col) // 왼쪽→오른쪽으로 차례로 놓고, 각 줄은 위에서 아래로 빈틈없이
+                            .map(([w, cs]) => {
+                        const open = reportOpenCard.has(w);
+                        return `<div class="rg ${open ? "open" : ""}">
+              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b><span class="muted thin">${cs.length}</span>
+                <button class="b xs" data-rtoggle="${esc(w)}" title="보낼 카톡 문구 보기">${open ? "▴" : "▾"}</button>
+                <button class="b xs p" data-rcopy="${esc(w)}">카톡 복사</button></div>
               ${cs
                 .map(
                   (c) => `<div class="rg-row"><a href="#" data-open="${c.id}">${esc(c.name)}</a>
@@ -306,21 +318,16 @@ async function renderDash() {
                     c.changed_at === now ? `<span class="dot-new" title="오늘 바뀜">●</span>` : ""
                   }</div>`,
                 )
-                .join("")}</div>`,
-                  )
-                  .join("")
-              : `<div class="empty small" style="padding:8px">보고할 고객이 없습니다</div>`
-          }</div>
-          <div class="rep-r">
-            <div class="small"><b>${esc(state.selWrapper || "-")}</b> <span class="muted">에게 보낼 카톡</span></div>
-            <div class="kakao" id="kakao">${esc(kakao)}</div>
-            <div class="btn-row">
-              <button class="b p" id="copy-one" ${sel ? "" : "disabled"}>이 문구 복사</button>
-              <button class="b" id="copy-all" ${groups.length ? "" : "disabled"}>전체 요약 복사</button>
-              <span id="copy-msg" class="saved"></span>
-            </div>
-            <div class="muted tiny">자동 변환: ${ruleText} · <a href="#" id="to-settings">규칙 설정</a></div>
-          </div>
+                .join("")}
+              ${open ? `<div class="kk">${esc(kakaoText(cs, rules))}</div>` : ""}</div>`;
+                            })
+                            .join("")}</div>`,
+                      )
+                      .join("")
+                  : `<div class="empty small" style="padding:8px">보고할 고객이 없습니다</div>`
+              }</div>
+          <div class="rep-foot"><span class="muted tiny">▾ 를 누르면 보낼 카톡 문구가 펼쳐져요 · 자동 변환: ${ruleText} · <a href="#" id="to-settings">규칙 설정</a></span>
+            <span class="grow"></span><span id="copy-msg" class="saved"></span></div>
         </div>`
             : ""
         }
@@ -342,13 +349,24 @@ async function renderDash() {
       go({ kind: "detail", id: Number(a.dataset.open) });
     }),
   );
-  // 줄을 누르면 그 소개자에게 보낼 카톡 문구를 오른쪽에 보여 줌
-  $$<HTMLElement>("[data-pick]", content).forEach((tr) =>
-    tr.addEventListener("click", (e) => {
-      if ((e.target as HTMLElement).closest("input, a, [contenteditable]")) return;
-      if (state.selWrapper === tr.dataset.pick) return;
-      state.selWrapper = tr.dataset.pick!;
+  // ▾ : 그 소개자 카드 안에 카톡 문구 펼치기/접기
+  $$<HTMLButtonElement>("[data-rtoggle]", content).forEach((b) =>
+    b.addEventListener("click", () => {
+      const w = b.dataset.rtoggle!;
+      if (reportOpenCard.has(w)) reportOpenCard.delete(w);
+      else reportOpenCard.add(w);
       renderDash();
+    }),
+  );
+  // 카톡 복사: 그 소개자에게 보낼 문구를 바로 복사 (접수 이력에도 기록)
+  $$<HTMLButtonElement>("[data-rcopy]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const g = groups.find(([w]) => w === b.dataset.rcopy);
+      if (!g) return;
+      await copyText(kakaoText(g[1], rules));
+      for (const c of g[1]) await addHistoryOnce(c.id, now, `아침 보고 (${g[0]}): ${reportStatus(c, rules)}`);
+      b.textContent = "복사됨";
+      setTimeout(() => (b.textContent = "카톡 복사"), 1500);
     }),
   );
   // 생일 안부 문구: 다른 문구로 바꾸기 / 복사
@@ -371,9 +389,6 @@ async function renderDash() {
     go({ kind: "settings" });
   });
 
-  const refreshKakao = () => {
-    if (sel) $("#kakao").textContent = kakaoText(sel[1], rules);
-  };
   // 내 메모 상태를 고치면(Enter 또는 칸 밖을 누르면 저장) 보고 문구는 자동 변환으로 돌아감
   $$<HTMLElement>("[data-memo]", content).forEach((el) => {
     el.addEventListener("keydown", (e) => {
@@ -389,15 +404,8 @@ async function renderDash() {
       const patch: Partial<Customer> = { sub_status: v === c.status ? "" : v, report_text: "", changed_at: now };
       Object.assign(c, patch);
       await updateCustomer(c.id, patch);
-      refreshKakao();
       renderDash();
     });
-  });
-  $<HTMLButtonElement>("#copy-one")?.addEventListener("click", async () => {
-    if (!sel) return;
-    await copyText(kakaoText(sel[1], rules));
-    for (const c of sel[1]) await addHistoryOnce(c.id, now, `아침 보고 (${sel[0]}): ${reportStatus(c, rules)}`);
-    $("#copy-msg").textContent = "복사됨";
   });
   $<HTMLButtonElement>("#copy-all")?.addEventListener("click", async () => {
     await copyText(summaryText(groups));
