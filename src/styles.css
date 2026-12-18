@@ -58,7 +58,10 @@ code { background: var(--blue-soft); padding: 1px 5px; border-radius: 4px; }
 .top { height: 40px; flex: none; display: flex; gap: 8px; align-items: center; padding: 0 12px; background: #fff; border-bottom: 1px solid var(--line); overflow: hidden; }
 .top-slot { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .top.detail-mode .top-slot { flex: 1; }
-.top.detail-mode #search, .top.detail-mode .top-gap, .top.detail-mode .pill-warn { display: none; }
+.top.detail-mode #search, .top.detail-mode .top-gap, .top.detail-mode .top-extra { display: none; }
+.top-extra { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.stat-in { font-size: 12px; }
+.stat-in b { font-size: 14px; }
 .cnt { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .lab { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .in { height: 26px; border: 1px solid var(--input-line); border-radius: 4px; padding: 0 8px; font-size: 12px; background: #fafbfc; color: var(--ink); min-width: 0; }
@@ -69,7 +72,7 @@ code { background: var(--blue-soft); padding: 1px 5px; border-radius: 4px; }
 .b.p:hover { background: var(--blue-dark); color: #fff; }
 .b.danger { color: var(--red); }
 .b.danger:hover { border-color: var(--red); }
-#search { flex: 1; max-width: 420px; min-width: 120px; height: 26px; border: 1px solid var(--input-line); border-radius: 4px; padding: 0 8px; font-size: 12px; background: #fafbfc; }
+#search { flex: 1; max-width: 420px; min-width: 180px; height: 26px; border: 1px solid var(--input-line); border-radius: 4px; padding: 0 8px; font-size: 12px; background: #fafbfc; }
 #search:focus { outline: 2px solid var(--blue); background: #fff; border-color: transparent; }
 .hint { font-size: 12px; color: var(--muted); }
 .pill-warn { font-size: 11px; line-height: 16px; background: #fff4e0; color: #8a4b00; padding: 0 6px; border-radius: 3px; white-space: nowrap; }
@@ -230,6 +233,32 @@ ol.hist li > span:first-child { width: 64px; flex-shrink: 0; }
 .memo-card { display: flex; flex-direction: column; gap: 8px; }
 .memo-card textarea { min-height: 320px; border: 1px solid var(--input-line); border-radius: 8px; padding: 12px; line-height: 1.7; resize: vertical; background: #fffdf7; }
 .memo-card textarea:focus { outline: 2px solid var(--blue); border-color: transparent; }
+
+/* 영업 대시보드 (촘촘하게) */
+.dash { display: flex; flex-direction: column; gap: 8px; padding: 8px; height: 100%; box-sizing: border-box; min-height: 0; }
+.dash .bh { gap: 6px; }
+.dash .fold { border: 0; background: none; padding: 0; font-weight: 700; font-size: 12px; color: var(--ink); }
+.chip.dark { background: var(--navy); color: #fff; }
+.thin { font-weight: 400; font-size: 11px; }
+.tiny { font-size: 11px; }
+.rep { display: flex; }
+.rep-l { flex: 3; min-width: 0; border-right: 1px solid var(--line-soft); }
+.rep-r { flex: 2; min-width: 0; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.t.tight { font-size: 12px; border-collapse: collapse; }
+.t.tight th { height: 26px; padding: 0 8px; font-weight: 400; background: #f7f8fa; white-space: nowrap; }
+.t.tight td { height: 26px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.t.tight td.r { text-align: right; }
+.t.tight a { color: var(--ink); text-decoration: none; }
+.t.tight a:hover { color: var(--blue); text-decoration: underline; }
+.t.tight tr.sel td { background: var(--blue-soft); }
+.t.tight tr[data-pick] { cursor: pointer; }
+.in.cell { height: 22px; width: 100%; }
+.dash .kakao { white-space: pre-wrap; border-radius: 4px; padding: 6px 10px; font-size: 12px; line-height: 1.55; }
+.dash .btn-row { gap: 4px; align-items: center; }
+.b.xs { height: 20px; font-size: 11px; padding: 0 6px; }
+.dash-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex: 1; min-height: 180px; }
+.dash-3 .box { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.box-scroll { flex: 1; overflow: auto; min-height: 0; }
 
 /* 고객 상세: 스티커 메모(크게) + 메모 밖 정보 */
 .top .status-select { font-size: 11px; height: 20px; padding: 0 4px; border-radius: 3px; border: 0; }

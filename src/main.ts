@@ -133,7 +133,7 @@ function shell(): void {
         <div class="top-slot" id="top-slot"></div>
         <input id="search" type="search" aria-label="빠른 검색" placeholder="이름, 전화 뒷자리, 주소, 거래처, 메모 내용  (Ctrl+K)" autocomplete="off" />
         <div class="grow top-gap"></div>
-        <span class="pill-warn">시험판 · 가짜 데이터</span>
+        <div class="top-extra" id="top-extra"></div>
       </div>
       <div id="content" class="content"></div>
     </main>`;
@@ -164,8 +164,9 @@ let flushCurrent: (() => Promise<void>) | null = null;
 let detailNoteChanged: ((noteId: number) => void) | null = null;
 
 /** 위 줄(40px): 화면 제목 + 개수. 고객 상세는 html로 통째로 채움 */
-function setTop(title: string, count = "", html = "") {
+function setTop(title: string, count = "", html = "", extra = "") {
   $("#top").classList.toggle("detail-mode", !!html);
+  $("#top-extra").innerHTML = extra || `<span class="pill-warn">시험판 · 가짜 데이터</span>`;
   $("#top-slot").innerHTML = html || `<h1>${esc(title)}</h1>${count ? `<span class="cnt">${esc(count)}</span>` : ""}`;
 }
 
@@ -246,130 +247,100 @@ async function renderDash() {
     ? rules.map((r) => `<b>${esc(r.abbr)}</b> → ${esc(r.report)}`).join(", ")
     : "아직 없음";
 
-  setTop("영업 대시보드", dateDow(today()));
+  const d = new Date();
+  setTop(
+    "영업 대시보드",
+    `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${"일월화수목금토"[d.getDay()]})`,
+    "",
+    `<span class="stat-in">오늘 연락 <b class="blue">${callList.length}</b>명</span><span class="muted">·</span>
+    <span class="stat-in">미완료 체크 <b class="amber">${openChecks.length}</b>건</span><span class="muted">·</span>
+    <span class="stat-in">진행 중 <b>${active}</b>명</span><span class="muted">·</span>
+    <span class="stat-in">이번 달 기표 <b>${monthDone}</b>명</span>`,
+  );
   $("#content").innerHTML = `
-    <section class="page">
-      <div class="stats">
-        <div class="stat"><div>오늘 연락할 고객</div><b class="blue">${callList.length}명</b></div>
-        <div class="stat"><div>미완료 체크리스트</div><b class="amber">${openChecks.length}건</b></div>
-        <div class="stat"><div>진행 중 (서류·접수·승인)</div><b>${active}명</b></div>
-        <div class="stat"><div>이번 달 기표</div><b>${monthDone}명</b></div>
-      </div>
-
-      <div class="card report">
-        <div class="report-head">
-          <button class="fold" id="fold" aria-expanded="${repOpen}"><span class="arrow">${repOpen ? "▼" : "▶"}</span>
-            <span>아침 보고 · 래퍼별 진행 상황</span></button>
-          <span class="pill-dark">BNK 직접 진행</span>
-          <span class="muted small">래퍼 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명${
-            repOpen ? "" : " (눌러서 펼치기)"
-          }</span>
-        </div>
+    <div class="dash">
+      <section class="box">
+        <div class="bh"><button class="fold" id="fold" aria-expanded="${repOpen}">${repOpen ? "▼" : "▶"} 아침 보고 · 소개자별</button>
+          <span class="chip dark">BNK 직접 진행</span>
+          <span class="muted thin">소개자 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span></div>
         ${
           repOpen
-            ? `<div class="report-body">
-          <div class="report-left">
-            <div class="rep-cols"><span class="c-name">고객</span><span class="c-in">내 메모 상태 (자세히)</span><span class="c-arrow"></span><span class="c-in">거래처 보고 문구 (간단히)</span></div>
-            <div class="rep-box">
-              ${
+            ? `<div class="rep">
+          <div class="rep-l">
+            <table class="t tight">
+              <thead><tr><th style="width:96px">소개자</th><th style="width:70px">고객</th><th>내 메모 상태 (자세히)</th><th style="width:16px"></th><th>거래처 보고 문구 (간단히)</th><th style="width:64px"></th></tr></thead>
+              <tbody>${
                 groups.length
                   ? groups
-                      .map(
-                        ([w, cs]) => `<div class="rep-group ${w === state.selWrapper ? "on" : ""}">
-                <button class="rep-pick" data-pick="${esc(w)}"><b>${esc(w)}</b><span class="muted small">고객 ${
-                  cs.length
-                }명</span><span class="rep-hint">${w === state.selWrapper ? "오른쪽에 표시 중" : "문구 보기"}</span></button>
-                ${cs
-                  .map(
-                    (c) => `<div class="rep-row">
-                  <a href="#" class="c-name" data-open="${c.id}">${esc(c.name)}</a>
-                  <input class="c-in" data-memo="${c.id}" aria-label="${esc(c.name)} 내 메모 상태" value="${esc(myStatus(c))}" />
-                  <span class="c-arrow" aria-hidden="true">→</span>
-                  <input class="c-in rep-out" data-rep="${c.id}" aria-label="${esc(c.name)} 거래처 보고 문구" value="${esc(
-                    reportStatus(c, rules),
-                  )}" />
-                  ${c.changed_at === now ? `<span class="pill-new">오늘 바뀜</span>` : ""}
-                </div>`,
-                  )
-                  .join("")}
-              </div>`,
+                      .map(([w, cs]) =>
+                        cs
+                          .map(
+                            (c, i) => `<tr class="${w === state.selWrapper ? "sel" : ""}" data-pick="${esc(w)}">
+                  <td>${i === 0 ? `<b>${esc(w)}</b>` : ""}</td>
+                  <td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td>
+                  <td><input class="in cell" data-memo="${c.id}" aria-label="${esc(c.name)} 내 메모 상태" value="${esc(myStatus(c))}" /></td>
+                  <td class="muted">→</td>
+                  <td><input class="in cell" data-rep="${c.id}" aria-label="${esc(c.name)} 거래처 보고 문구" value="${esc(reportStatus(c, rules))}" /></td>
+                  <td>${c.changed_at === now ? `<span class="chip st-접수">오늘 바뀜</span>` : ""}</td>
+                </tr>`,
+                          )
+                          .join(""),
                       )
                       .join("")
-                  : `<p class="muted pad">보고할 고객이 없습니다. 기표 금융사가 BNK이고 서류준비중~기표 상태인 고객이 여기 나와요.</p>`
-              }
-            </div>
+                  : `<tr><td colspan="6" class="empty">보고할 고객이 없습니다</td></tr>`
+              }</tbody>
+            </table>
           </div>
-          <div class="report-right">
-            <div class="muted"><b class="ink">${esc(state.selWrapper || "-")}</b>에게 보낼 카톡</div>
+          <div class="rep-r">
+            <div class="small"><b>${esc(state.selWrapper || "-")}</b> <span class="muted">에게 보낼 카톡</span></div>
             <div class="kakao" id="kakao">${esc(kakao)}</div>
             <div class="btn-row">
-              <button class="btn-primary" id="copy-one" ${sel ? "" : "disabled"}>이 문구 복사</button>
-              <button class="btn" id="copy-all" ${groups.length ? "" : "disabled"}>전체 요약 복사 (내 메모용)</button>
+              <button class="b p" id="copy-one" ${sel ? "" : "disabled"}>이 문구 복사</button>
+              <button class="b" id="copy-all" ${groups.length ? "" : "disabled"}>전체 요약 복사</button>
+              <span id="copy-msg" class="saved"></span>
             </div>
-            <div id="copy-msg"></div>
-            <div class="muted small">복사한 뒤 카톡 대화방에 붙여넣기(Ctrl+V)만 하면 돼요. 복사한 날짜는 고객 접수 이력에 자동으로 남아요.</div>
-            <div class="rule-note">자동 변환 규칙: ${ruleText}<br/>규칙은 <a href="#" id="to-settings">설정</a>에서 더 추가할 수 있어요. 변환된 문구도 직접 고칠 수 있어요.</div>
+            <div class="muted tiny">자동 변환: ${ruleText} · <a href="#" id="to-settings">규칙 설정</a></div>
           </div>
         </div>`
             : ""
         }
-      </div>
+      </section>
 
-      <div class="two">
-        <div class="card grow1">
-          <h2>연락할 고객</h2>
-          <p class="muted small">반응도 3 이상인데 마지막 연락이 14일 넘은 고객, 진행 중인데 3일 넘게 소식 없는 고객</p>
-          <div class="call-list">
-            ${
-              callList.length
-                ? callList
-                    .slice(0, 12)
-                    .map(
-                      ({ c, why }) => `<div class="call-row">
-              <button class="rowlink" data-open="${c.id}">${esc(c.name)}</button>
-              <span class="muted small">${customerNo(c.id)}</span>${chip(c.status)}
-              <span class="muted small push">${esc(why)}</span></div>`,
-                    )
-                    .join("") + (callList.length > 12 ? `<div class="muted small pad-top">외 ${callList.length - 12}명</div>` : "")
-                : `<p class="muted">지금 연락할 고객이 없어요.</p>`
-            }
-          </div>
-        </div>
-        <div class="card grow1">
-          <h2>미완료 체크리스트</h2>
-          <div class="todo">
-            ${
-              openChecks.length
-                ? openChecks
-                    .slice(0, 8)
-                    .map(
-                      ({ c, item }) => `<div class="todo-row"><span class="amber">□</span><span class="grow">${esc(item)}</span>
-                <a href="#" class="muted small" data-open="${c.id}">${esc(c.name)} ${customerNo(c.id)}</a></div>`,
-                    )
-                    .join("") +
-                  (openChecks.length > 8 ? `<div class="muted small pad-top">외 ${openChecks.length - 8}건 더 있음</div>` : "")
-                : `<p class="muted">진행 중 고객의 체크리스트가 모두 끝났어요.</p>`
-            }
-          </div>
-        </div>
+      <div class="dash-3">
+        <section class="box"><div class="bh">연락할 고객 <span class="muted thin">${callList.length}명</span></div>
+          <div class="box-scroll"><table class="t tight"><tbody>${
+            callList.length
+              ? callList
+                  .map(
+                    ({ c, why }) => `<tr><td><a href="#" data-open="${c.id}"><b>${esc(c.name)}</b></a></td><td class="muted">${esc(why)}</td>
+                <td class="r"><button class="b xs" data-called="${c.id}">연락함</button></td></tr>`,
+                  )
+                  .join("")
+              : `<tr><td class="empty">없음</td></tr>`
+          }</tbody></table></div></section>
+        <section class="box"><div class="bh">미완료 체크리스트 <span class="muted thin">${openChecks.length}건</span></div>
+          <div class="box-scroll"><table class="t tight"><tbody>${
+            openChecks.length
+              ? openChecks
+                  .map(
+                    ({ c, item }) => `<tr><td class="amber" style="width:14px">□</td><td><a href="#" data-open="${c.id}"><b>${esc(c.name)}</b></a></td><td>${esc(item)}</td></tr>`,
+                  )
+                  .join("")
+              : `<tr><td class="empty">없음</td></tr>`
+          }</tbody></table></div></section>
+        <section class="box"><div class="bh">거래처별 현황</div>
+          <div class="box-scroll"><table class="t tight">
+            <thead><tr><th>거래처</th>${cols.map(([l]) => `<th>${l}</th>`).join("")}</tr></thead>
+            <tbody>${[...byPartner.entries()]
+              .sort((a, b) => b[1].length - a[1].length)
+              .map(
+                ([p, cs]) =>
+                  `<tr><td>${esc(p)}</td>${cols.map(([, ss]) => `<td>${cs.filter((c) => ss.includes(c.status)).length}</td>`).join("")}</tr>`,
+              )
+              .join("")}</tbody>
+          </table></div></section>
       </div>
-
-      <div class="card">
-        <h2>거래처별 진행 현황</h2>
-        <div class="scroll-x"><table class="t">
-          <thead><tr><th>거래처 / 관계</th>${cols.map(([l]) => `<th>${l}</th>`).join("")}<th>합계</th></tr></thead>
-          <tbody>${[...byPartner.entries()]
-            .sort((a, b) => b[1].length - a[1].length)
-            .map(
-              ([p, cs]) =>
-                `<tr><th scope="row">${esc(p)}</th>${cols
-                  .map(([, ss]) => `<td>${cs.filter((c) => ss.includes(c.status)).length}</td>`)
-                  .join("")}<td><b>${cs.length}</b></td></tr>`,
-            )
-            .join("")}</tbody>
-        </table></div>
-      </div>
-    </section>`;
+    </div>`;
 
   const content = $("#content");
   $("#fold").addEventListener("click", async () => {
@@ -382,9 +353,18 @@ async function renderDash() {
       go({ kind: "detail", id: Number(a.dataset.open) });
     }),
   );
-  $$<HTMLButtonElement>("[data-pick]", content).forEach((b) =>
-    b.addEventListener("click", () => {
-      state.selWrapper = b.dataset.pick!;
+  // 줄을 누르면 그 소개자에게 보낼 카톡 문구를 오른쪽에 보여 줌
+  $$<HTMLElement>("[data-pick]", content).forEach((tr) =>
+    tr.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement).closest("input, a")) return;
+      if (state.selWrapper === tr.dataset.pick) return;
+      state.selWrapper = tr.dataset.pick!;
+      renderDash();
+    }),
+  );
+  $$<HTMLButtonElement>("[data-called]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      await updateCustomer(Number(b.dataset.called), { last_contact: today() });
       renderDash();
     }),
   );
@@ -424,11 +404,11 @@ async function renderDash() {
     if (!sel) return;
     await copyText(kakaoText(sel[1], rules));
     for (const c of sel[1]) await addHistoryOnce(c.id, now, `아침 보고 (${sel[0]}): ${reportStatus(c, rules)}`);
-    $("#copy-msg").innerHTML = `<div class="note-blue">${esc(sel[0])}에게 보낼 문구를 복사했어요.</div>`;
+    $("#copy-msg").textContent = "복사됨";
   });
   $<HTMLButtonElement>("#copy-all")?.addEventListener("click", async () => {
     await copyText(summaryText(groups));
-    $("#copy-msg").innerHTML = `<div class="note-blue">지금 쓰시는 형식(고객명 - 상태 / 래퍼)으로 전체 요약을 복사했어요.</div>`;
+    $("#copy-msg").textContent = "복사됨";
   });
 }
 
