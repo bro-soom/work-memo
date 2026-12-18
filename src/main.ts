@@ -681,7 +681,7 @@ async function renderDetail(id: number) {
     const p = parseNote(n.body);
     const who = (p.name || c.name) + (p.tag ? ` · ${p.tag}` : "");
     const board = boards[i];
-    const foot = [board ? `목록: ${board.title}` : "목록 없음", i === 0 ? recs[0] : "같은 고객으로 묶임 (전화번호 일치)"].join(" · ");
+    const foot = [board ? `목록: ${board.title}` : "목록 없음", i === 0 ? recs[0] : "같은 고객으로 묶임 (이름·전화번호 일치)"].join(" · ");
     return `<section class="dsticky" data-note="${n.id}" style="--bar:${col.bar};--body:${col.body}" aria-label="${esc(who)} 스티커 메모">
       <div class="dbar"><b class="who">${esc(who)}${board ? ` <span>(${esc(board.title)})</span>` : ""}</b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
         <button data-nfolder>폴더</button><button data-ncolor>색</button></div>

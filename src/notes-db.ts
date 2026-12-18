@@ -176,13 +176,13 @@ export async function syncNote(noteId: number): Promise<{ parsed: Parsed; custom
 
   let cid = note.customer_id;
   if (cid && !(await getCustomer(cid))) cid = null;
-  // 휴대폰 번호가 같은 고객이 이미 있으면 같은 고객으로 묶음 (1차·2차 대출 메모)
+  // 휴대폰 번호와 이름이 둘 다 같은 고객이 이미 있으면 같은 고객으로 묶음 (1차·2차 대출 메모)
   // 010-1234-1234 / 01012341234 / 010 1234 1234 모두 같은 번호로 봄
   const digits = parsed.phone.replace(/\D/g, "");
   if (!cid && digits.length >= 10) {
     const r = await db().select<{ id: number }[]>(
-      "SELECT id FROM customers WHERE REPLACE(REPLACE(REPLACE(phone,'-',''),' ',''),'.','') = $1 ORDER BY id LIMIT 1",
-      [digits],
+      "SELECT id FROM customers WHERE REPLACE(REPLACE(REPLACE(phone,'-',''),' ',''),'.','') = $1 AND name = $2 ORDER BY id LIMIT 1",
+      [digits, parsed.name],
     );
     cid = r[0]?.id ?? null;
   }
