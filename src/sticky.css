@@ -118,8 +118,14 @@ body.sticky.board {
   margin: 0;
   padding: 0;
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   background: var(--row);
+}
+.sticky .list li {
+  flex: none;
 }
 .sticky .list li[data-id] {
   display: flex;
@@ -144,8 +150,8 @@ body.sticky.board {
   box-shadow: inset 0 2px 0 #1a56db;
 }
 .sticky .list .drop-end {
-  min-height: 30px;
-  height: 100%;
+  /* 남은 빈칸만 채움 (꽉 차지 않으면 스크롤 바가 생기지 않게) */
+  flex: 1 0 12px;
 }
 
 /* 작은 판·메뉴·확인 막대 */
