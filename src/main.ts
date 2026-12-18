@@ -195,10 +195,10 @@ async function go(v: View) {
 function callReason(c: Customer): string | null {
   const d = daysSince(c.last_contact);
   if (d === null) return null;
-  if (ACTIVE.includes(c.status) && d > 3) return `${c.status} · ${d}일째 소식 없음`;
-  if (c.status === "보류" && d > 30) return `보류 · ${d}일째, 재상담 시점`;
+  if (ACTIVE.includes(c.status) && d > 3) return c.status;
+  if (c.status === "보류" && d > 30) return "보류 · 재상담 시점";
   if (!["부결", "기표", "보류"].includes(c.status) && c.reaction >= 3 && d > 14)
-    return `반응도 ${c.reaction} · ${d}일째 연락 없음`;
+    return `반응도 ${c.reaction}`;
   return null;
 }
 
@@ -234,11 +234,6 @@ async function renderDash() {
       .map((x) => x.c)
       .sort((a, b) => (daysSince(b.last_contact) ?? 0) - (daysSince(a.last_contact) ?? 0)),
   }));
-  const ago = (c: Customer) => {
-    const n = daysSince(c.last_contact);
-    return n === null ? "" : n === 0 ? "오늘" : `${n}일 전`;
-  };
-
   const ruleText = rules.length
     ? rules.map((r) => `<b>${esc(r.abbr)}</b> → ${esc(r.report)}`).join(", ")
     : "아직 없음";
@@ -263,10 +258,7 @@ async function renderDash() {
                   ? g.list
                       .map((c) => {
                         const sub = [c.wrapper || c.referrer, c.sub_status].filter(Boolean).join(" · ");
-                        const late = i < 6 && (daysSince(c.last_contact) ?? 0) > 3;
-                        return `<a href="#" class="sit-row" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><b>${esc(c.name)}</b><span class="${
-                          late ? "late" : "muted"
-                        }">${ago(c)}</span></span><span class="l2 muted">${esc(sub)}</span></a>`;
+                        return `<a href="#" class="sit-row" data-open="${c.id}" title="${esc(sub)}"><b>${esc(c.name)}</b><span class="l2 muted">${esc(sub)}</span></a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`
