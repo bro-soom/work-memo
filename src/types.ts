@@ -4,6 +4,7 @@ export const ACTIVE = ["서류준비중", "접수", "승인"];
 export const RELATIONS = ["", "거래처", "자건", "반자건"] as const;
 export const CHECK_ITEMS = [
   "대지권",
+  "별도등기",
   "전입세대원",
   "건보",
   "연금",
