@@ -20,13 +20,14 @@ import type { Rule } from "./db";
 import { reportStatus, myStatus, convert, isReportTarget, groupByWrapper, kakaoText, summaryText } from "./report";
 import {
   STATUSES,
-  ACTIVE,
   customerNo,
   today,
   shortDate,
   dateDow,
   STAGES,
   stageOf,
+  birthdayOf,
+  BIRTHDAY_MSGS,
   daysSince,
 } from "./types";
 import type { Customer } from "./types";
@@ -159,6 +160,8 @@ function shell(): void {
   );
 }
 
+/** 생일 문구: 고객별로 지금 고른 문구 번호 */
+const birthdayPick = new Map<number, number>();
 let flushCurrent: (() => Promise<void>) | null = null;
 /** 고객 상세에 보이는 메모를 다른 창에서 고쳤을 때 다시 불러오기 */
 let detailNoteChanged: ((noteId: number) => void) | null = null;
@@ -192,25 +195,11 @@ async function go(v: View) {
 
 /* ================= 영업 대시보드 ================= */
 
-function callReason(c: Customer): string | null {
-  const d = daysSince(c.last_contact);
-  if (d === null) return null;
-  if (ACTIVE.includes(c.status) && d > 3) return c.status;
-  if (c.status === "보류" && d > 30) return "보류 · 재상담 시점";
-  if (!["부결", "기표", "보류"].includes(c.status) && c.reaction >= 3 && d > 14)
-    return `반응도 ${c.reaction}`;
-  return null;
-}
-
 async function renderDash() {
   const [all, rules, collapsed] = await Promise.all([allCustomers(), listRules(), getSetting("report_collapsed")]);
   const repOpen = collapsed !== "1";
   const now = today();
 
-  const callList = all
-    .map((c) => ({ c, why: callReason(c) }))
-    .filter((x) => x.why)
-    .sort((a, b) => (daysSince(b.c.last_contact) ?? 0) - (daysSince(a.c.last_contact) ?? 0));
   const month = now.slice(0, 7);
   // 진행 중 = 1~6단계. 기표 완료는 이번 달 것만 7단계에 보여 줌
   const staged = all
@@ -227,6 +216,11 @@ async function renderDash() {
   const changedN = targets.filter((c) => c.changed_at === now).length;
   const kakao = sel ? kakaoText(sel[1], rules) : "보고할 고객이 없습니다.";
 
+  const birthdays = all.filter((c) => {
+    const b = birthdayOf(c.rrn);
+    const t = new Date();
+    return b && b.m === t.getMonth() + 1 && b.d === t.getDate();
+  });
   const stages = STAGES.map((label, i) => ({
     label,
     list: staged
@@ -243,8 +237,7 @@ async function renderDash() {
     "영업 대시보드",
     `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${"일월화수목금토"[d.getDay()]})`,
     "",
-    `<span class="stat-in">오늘 연락 <b class="blue">${callList.length}</b>명</span><span class="muted">·</span>
-    <span class="stat-in">진행 중 <b>${active}</b>명</span><span class="muted">·</span>
+    `<span class="stat-in">진행 중 <b>${active}</b>명</span><span class="muted">·</span>
     <span class="stat-in">이번 달 기표 <b>${monthDone}</b>명</span>`,
   );
   $("#content").innerHTML = `
@@ -265,6 +258,21 @@ async function renderDash() {
               }</div></div>`,
             )
             .join("")}</div></section>
+      <section class="box"><div class="bh">오늘 생일 <span class="muted thin">${birthdays.length}명</span></div>
+        ${
+          birthdays.length
+            ? birthdays
+                .map((c) => {
+                  const i = birthdayPick.get(c.id) ?? c.id % BIRTHDAY_MSGS.length;
+                  const text = BIRTHDAY_MSGS[i % BIRTHDAY_MSGS.length].replace("{이름}", c.name);
+                  return `<div class="bday"><div class="bday-who"><a href="#" data-open="${c.id}"><b>${esc(c.name)}</b></a><span class="muted">${esc(c.phone)}</span></div>
+                  <textarea data-btext="${c.id}" spellcheck="false" aria-label="${esc(c.name)} 생일 문자">${esc(text)}</textarea>
+                  <div class="bday-btn"><button class="b" data-bmsg="${c.id}">다른 문구</button><button class="b p" data-bcopy="${c.id}">복사</button></div></div>`;
+                })
+                .join("")
+            : `<div class="empty small" style="padding:8px">오늘 생일인 고객이 없습니다</div>`
+        }
+      </section>
       <div class="dash-2">
         <section class="box">
         <div class="bh"><button class="fold" id="fold" aria-expanded="${repOpen}">${repOpen ? "▼" : "▶"} 아침 보고 · 소개자별</button>
@@ -312,17 +320,6 @@ async function renderDash() {
             : ""
         }
       </section>
-        <section class="box"><div class="bh">연락할 고객 <span class="muted thin">${callList.length}명</span></div>
-          <div class="box-scroll"><table class="t tight"><tbody>${
-            callList.length
-              ? callList
-                  .map(
-                    ({ c, why }) => `<tr><td><a href="#" data-open="${c.id}"><b>${esc(c.name)}</b></a></td><td class="muted">${esc(why)}</td>
-                <td class="r"><button class="b xs" data-called="${c.id}">연락함</button></td></tr>`,
-                  )
-                  .join("")
-              : `<tr><td class="empty">없음</td></tr>`
-          }</tbody></table></div></section>
       </div>
     </div>`;
 
@@ -346,10 +343,19 @@ async function renderDash() {
       renderDash();
     }),
   );
-  $$<HTMLButtonElement>("[data-called]", content).forEach((b) =>
-    b.addEventListener("click", async () => {
-      await updateCustomer(Number(b.dataset.called), { last_contact: today() });
+  // 생일 안부 문구: 다른 문구로 바꾸기 / 복사
+  $$<HTMLButtonElement>("[data-bmsg]", content).forEach((b) =>
+    b.addEventListener("click", () => {
+      const id = Number(b.dataset.bmsg);
+      birthdayPick.set(id, ((birthdayPick.get(id) ?? id) + 1) % BIRTHDAY_MSGS.length);
       renderDash();
+    }),
+  );
+  $$<HTMLButtonElement>("[data-bcopy]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      await copyText($<HTMLTextAreaElement>(`[data-btext="${b.dataset.bcopy}"]`, content).value);
+      b.textContent = "복사됨";
+      setTimeout(() => (b.textContent = "복사"), 1500);
     }),
   );
   $<HTMLAnchorElement>("#to-settings")?.addEventListener("click", (e) => {
