@@ -1,10 +1,8 @@
 # 윈도우 설치 파일(.exe) 자동 빌드
-# main 브랜치에 올리거나 Actions 탭에서 "Run workflow"를 누르면 실행됩니다.
+# 사용자가 요청할 때만 실행합니다 (Actions 탭의 "Run workflow" 또는 API로 수동 실행).
 name: 윈도우 설치 파일 만들기
 
 on:
-  push:
-    branches: [main, "claude/**"]
   workflow_dispatch:
 
 permissions:
