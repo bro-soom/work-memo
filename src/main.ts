@@ -333,7 +333,11 @@ async function renderDash() {
   const eok = (n: number) => (n >= 10000 ? `${Math.floor(n / 10000)}억${n % 10000 ? ` ${won(n % 10000)}` : ""}` : won(n)) + "만";
   // 월 정산: 기표일(접수 이력 '기표' 줄 → 없으면 기표로 바뀐 날)로 달을 나눔
   const sm = settleMonth || month;
-  const gpOf = (c: Customer) => gpDate.get(c.id) || (c.changed_at || c.updated_at || "").slice(0, 10);
+  // 기표일: 접수 이력 '기표' 줄 → 내 메모 상태의 "18(금) 기표" → 기표로 바뀐 날
+  const gpOf = (c: Customer) =>
+    gpDate.get(c.id) ||
+    parseSchedule(c.sub_status || "", baseOf(c.changed_at || c.updated_at)).find((e) => e.kind === "기표")?.date ||
+    (c.changed_at || c.updated_at || "").slice(0, 10);
   const months: string[] = [];
   for (let k = 2; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
   const byMonth = months.map((m) => {
@@ -377,7 +381,7 @@ async function renderDash() {
                       .map((c) => {
                         const sub = [c.wrapper || c.referrer, c.sub_status].filter(Boolean).join(" · ");
                         const ev = evOf.get(c.id) ?? [];
-                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><b>${esc(c.name)}</b>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span>${
+                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span><b>${esc(c.name)}</b>${i === 6 && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span>${
                           ev.length ? `<span class="l3">${ev.map(evTag).join("")}</span>` : ""
                         }</a>`;
                       })
