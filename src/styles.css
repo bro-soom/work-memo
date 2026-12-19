@@ -613,3 +613,14 @@ b.ink { color: var(--ink); font-weight: 700; }
 .stage-rz:hover, .col-resizing .stage-rz:hover { background: linear-gradient(to right, transparent 3px, var(--blue) 3px, var(--blue) 5px, transparent 5px); }
 body.col-resizing { cursor: col-resize; user-select: none; }
 .stage-sum, .stage-sum b { white-space: nowrap; }
+/* 진행 칸 설정 */
+.stage-cfg-btn { margin-left: auto; }
+.stage-cfg-btn.on { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); }
+.stage-cfg { padding: 6px 10px 8px; background: #fafbfd; border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+.stage-cfg table { width: 100%; border-collapse: collapse; }
+.stage-cfg th { text-align: left; font-weight: 500; color: var(--muted); font-size: 11px; padding: 2px 4px; }
+.stage-cfg td { padding: 2px 4px; }
+.stage-cfg td .in { width: 100%; height: 24px; }
+.stage-cfg td.mvc { width: 52px; white-space: nowrap; }
+.stage-cfg td.mvc .b { width: 22px; padding: 0; }
+.stage-cfg-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
