@@ -539,7 +539,8 @@ a.ev:hover { border-color: var(--blue); }
 .evt.js { background: #e6ecfa; color: #2f55b8; }
 .evt.now.gp { background: #1f8a5b; color: #fff; }
 .evt.now.js { background: #3a62c9; color: #fff; }
-.sit-row.today { box-shadow: inset 3px 0 0 var(--blue); }
+.sit-row.today { background: #fff3b0; }
+.sit-row.today:hover { background: #ffec8a; }
 .ev-other { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line-soft); font-size: 12px; }
 .ev-o { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); text-decoration: none; }
 .ev-o:hover b { color: var(--blue); }
