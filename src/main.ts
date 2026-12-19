@@ -379,7 +379,7 @@ async function renderDash() {
                 g.list.length
                   ? g.list
                       .map((c) => {
-                        const sub = [c.wrapper || c.referrer, c.sub_status].filter(Boolean).join(" · ");
+                        const sub = [c.wrapper || c.referrer, i === 6 ? "" : c.sub_status].filter(Boolean).join(" · "); // 기표 완료 칸은 이름 옆에 기표일이 있으니 상태 글은 뺌
                         const ev = evOf.get(c.id) ?? [];
                         return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span><b>${esc(c.name)}</b>${i === 6 && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span>${
                           ev.length ? `<span class="l3">${ev.map(evTag).join("")}</span>` : ""
