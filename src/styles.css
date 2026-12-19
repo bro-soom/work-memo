@@ -602,3 +602,7 @@ b.ink { color: var(--ink); font-weight: 700; }
 .settle-nav .b { width: 22px; height: 22px; }
 .settle-nav { font-size: 12px; }
 .sit-row .gpd { margin-left: 5px; font-size: 11px; color: #1f7a50; font-weight: 600; }
+.sit-row .nm { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.sit-row .nm .evt { flex: none; }
+.sit-row .nm .evt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sit-row .nm b { flex: none; }

@@ -286,7 +286,7 @@ async function renderDash() {
   const evOf = new Map<number, (SchedEvent & { c: Customer })[]>();
   for (const e of events) evOf.set(e.c.id, [...(evOf.get(e.c.id) ?? []), e]);
   const whenText = (e: SchedEvent) =>
-    [e.date === now ? "오늘" : e.date === tomorrow ? "내일" : dayLabel(e.date), e.time, e.trip ? "출" : ""].filter(Boolean).join(" ");
+    [e.date === now ? "오늘" : e.date === tomorrow ? "내일" : dayLabel(e.date).replace("일(", "("), e.time.replace(":", ""), e.trip ? "출" : ""].filter(Boolean).join(" ");
   const evTag = (e: SchedEvent) =>
     `<span class="evt ${e.kind === "기표" ? "gp" : "js"}${e.date === now ? " now" : ""}" title="${esc(e.raw)}">${e.kind} ${esc(whenText(e))}</span>`;
   const stagedIds = new Set(staged.map((x) => x.c.id));
@@ -381,9 +381,7 @@ async function renderDash() {
                       .map((c) => {
                         const sub = [c.wrapper || c.referrer, i === 6 ? "" : c.sub_status].filter(Boolean).join(" · "); // 기표 완료 칸은 이름 옆에 기표일이 있으니 상태 글은 뺌
                         const ev = evOf.get(c.id) ?? [];
-                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span><b>${esc(c.name)}</b>${i === 6 && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span>${
-                          ev.length ? `<span class="l3">${ev.map(evTag).join("")}</span>` : ""
-                        }</a>`;
+                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === 6 && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}${ev.map(evTag).join("")}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`
