@@ -1,16 +1,26 @@
-# 윈도우 설치 파일(.exe) 자동 빌드
+# 윈도우 설치 파일(.exe) 자동 빌드 + 자동 업데이트용 릴리스 올리기
 # 사용자가 요청할 때만 실행합니다 (Actions 탭의 "Run workflow" 또는 API로 수동 실행).
+#
+# 빌드할 때마다 버전이 0.3.(실행 번호)로 저절로 올라가고, 릴리스(v0.3.N)에
+#   - 설치 파일, 서명 파일(.sig), latest.json(새 버전 안내)
+# 을 올립니다. 숨형 PC의 프로그램은 latest.json을 보고 새 버전을 알아서 받습니다.
+#
+# 필요한 저장소 비밀값(Settings → Secrets and variables → Actions):
+#   TAURI_SIGNING_PRIVATE_KEY : 업데이트 서명 키 (work-memo-update.key 파일 내용 전체)
 name: 윈도우 설치 파일 만들기
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -27,10 +37,58 @@ jobs:
 
       - run: npm ci
 
-      - run: npx tauri build
+      - name: 버전 올리기 (0.3.실행번호)
+        run: |
+          VER="0.3.${GITHUB_RUN_NUMBER}"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          node -e "const f='src-tauri/tauri.conf.json';const fs=require('fs');const c=JSON.parse(fs.readFileSync(f,'utf8'));c.version=process.argv[1];fs.writeFileSync(f,JSON.stringify(c,null,2)+'\n')" "$VER"
+
+      - name: 서명 키 확인
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::저장소 비밀값 TAURI_SIGNING_PRIVATE_KEY 가 없습니다. 업데이트 서명 키를 먼저 넣어 주세요."
+            exit 1
+          fi
+
+      - name: 빌드
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: npx tauri build
+
+      - name: 올릴 파일 정리 (영문 이름으로)
+        run: |
+          mkdir -p out
+          EXE=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n1)
+          cp "$EXE" "out/work-memo_${VER}_x64-setup.exe"
+          cp "$EXE.sig" "out/work-memo_${VER}_x64-setup.exe.sig"
+          ls -la out
 
       - uses: actions/upload-artifact@v4
         with:
           name: work-memo-windows-setup
-          path: src-tauri/target/release/bundle/nsis/*.exe
+          path: out/*-setup.exe
           retention-days: 30
+
+      - name: 릴리스 올리기 + latest.json 만들기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${VER}"
+          NOTES="$(git log -1 --format=%s)"
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes "$NOTES" --latest \
+            "out/work-memo_${VER}_x64-setup.exe" "out/work-memo_${VER}_x64-setup.exe.sig"
+          # 설치 파일의 API 주소 (비공개 저장소에서도 열쇠로 받을 수 있는 주소)
+          URL=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[] | select(.name | endswith("-setup.exe")) | .url')
+          if [ -z "$URL" ]; then echo "::error::설치 파일 주소를 찾지 못했습니다"; exit 1; fi
+          node -e "
+            const fs=require('fs');
+            const [ver,url,notes,sigFile]=process.argv.slice(1);
+            const sig=fs.readFileSync(sigFile,'utf8').trim();
+            const j={version:ver,notes,pub_date:new Date().toISOString().replace(/\.\d{3}Z$/,'Z'),platforms:{'windows-x86_64':{signature:sig,url}}};
+            fs.writeFileSync('out/latest.json',JSON.stringify(j,null,2));
+          " "$VER" "$URL" "$NOTES" "out/work-memo_${VER}_x64-setup.exe.sig"
+          cat out/latest.json
+          gh release upload "$TAG" out/latest.json
