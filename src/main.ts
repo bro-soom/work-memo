@@ -335,7 +335,7 @@ async function renderDash() {
   const sm = settleMonth || month;
   const gpOf = (c: Customer) => gpDate.get(c.id) || (c.changed_at || c.updated_at || "").slice(0, 10);
   const months: string[] = [];
-  for (let k = 5; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
+  for (let k = 2; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
   const byMonth = months.map((m) => {
     const list = executed.filter((c) => gpOf(c).startsWith(m));
     return { m, n: list.length, sum: list.reduce((t, c) => t + amtOf(c), 0) };
@@ -399,7 +399,7 @@ async function renderDash() {
             ? `<div class="settle">
           <div class="settle-left">
             <div class="settle-kpi"><div><small>${Number(sm.slice(5))}월 기표</small><b>${smList.length}<i>건</i></b></div><div><small>${Number(sm.slice(5))}월 기표 금액</small><b>${eok(smSum)}</b></div></div>
-            <div class="mchart" role="img" aria-label="최근 6개월 월별 기표 금액">${byMonth
+            <div class="mchart" role="img" aria-label="최근 3개월 월별 기표 금액">${byMonth
               .map(
                 (b) => `<div class="mcol${b.m === sm ? " on" : ""}" title="${Number(b.m.slice(5))}월 · ${b.n}건 · ${won(b.sum)}만"><span class="mtrack"><span class="mbar" style="height:${Math.round((b.sum / maxM) * 100)}%"><span class="mv">${b.sum ? eok(b.sum).replace("만", "") : ""}</span></span></span><span class="ml">${Number(b.m.slice(5))}월</span></div>`,
               )
