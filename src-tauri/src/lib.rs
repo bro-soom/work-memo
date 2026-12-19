@@ -140,6 +140,94 @@ fn safe_name(name: &str) -> String {
     if t.is_empty() { "이름없음".to_string() } else { t }
 }
 
+/// 받은 서류 자동 정리용: 이 PC의 다운로드 폴더
+#[tauri::command]
+fn default_downloads_dir() -> String {
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home).join("Downloads").to_string_lossy().to_string()
+}
+
+#[derive(serde::Serialize)]
+struct NewFile {
+    name: String,
+    path: String,
+    mtime: u64,
+}
+
+fn mtime_ms(p: &Path) -> u64 {
+    std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// 폴더 바로 안의 서류 파일(pdf·jpg·jpeg·png) 중 since(밀리초) 이후에 바뀐 것
+#[tauri::command]
+fn list_new_files(dir: String, since: u64) -> Result<Vec<NewFile>, String> {
+    let rd = std::fs::read_dir(&dir).map_err(|e| format!("폴더를 읽을 수 없습니다: {e}"))?;
+    let mut out = Vec::new();
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if !p.is_file() {
+            continue;
+        }
+        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !matches!(ext.as_str(), "pdf" | "jpg" | "jpeg" | "png") {
+            continue;
+        }
+        let m = mtime_ms(&p);
+        if m < since {
+            continue;
+        }
+        out.push(NewFile {
+            name: ent.file_name().to_string_lossy().to_string(),
+            path: p.to_string_lossy().to_string(),
+            mtime: m,
+        });
+    }
+    Ok(out)
+}
+
+/// 같은 이름 파일이 있으면 "이름 (2).pdf"처럼 비어 있는 이름을 찾음
+fn free_path(p: &Path) -> PathBuf {
+    if !p.exists() {
+        return p.to_path_buf();
+    }
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = p.extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
+    let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    for i in 2..1000 {
+        let c = dir.join(format!("{stem} ({i}){ext}"));
+        if !c.exists() {
+            return c;
+        }
+    }
+    p.to_path_buf()
+}
+
+/// 파일 옮기기 (드라이브가 달라도 됨). to = 옮길 파일 경로. 돌려주는 값: (실제 경로, 바뀐 시각)
+#[tauri::command]
+fn move_file(from: String, to: String) -> Result<(String, u64), String> {
+    let src = Path::new(&from);
+    if !src.is_file() {
+        return Err("파일이 없습니다 (이미 옮겼거나 지웠어요)".to_string());
+    }
+    let dest = free_path(Path::new(&to));
+    if let Some(d) = dest.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("폴더를 만들 수 없습니다: {e}"))?;
+    }
+    if std::fs::rename(src, &dest).is_err() {
+        // 다른 드라이브(C: → D:)면 복사 후 원본 삭제
+        std::fs::copy(src, &dest).map_err(|e| format!("파일을 옮길 수 없습니다: {e}"))?;
+        std::fs::remove_file(src).map_err(|e| format!("원본을 지우지 못했습니다(사용 중일 수 있어요): {e}"))?;
+    }
+    Ok((dest.to_string_lossy().to_string(), mtime_ms(&dest)))
+}
+
 /// 고객 폴더 경로를 만들고(없으면 생성) 그 경로를 돌려줍니다.
 #[tauri::command]
 fn ensure_customer_folder(base: String, name: String, number: String) -> Result<String, String> {
@@ -212,6 +300,12 @@ fn migrations() -> Vec<Migration> {
         description: "customer_remark",
         sql: include_str!("../migrations/005_remark.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 6,
+        description: "doc_files",
+        sql: include_str!("../migrations/006_docs.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 
@@ -277,7 +371,10 @@ pub fn run() {
             open_folder,
             open_sticky,
             show_all_stickies,
-            list_fonts
+            list_fonts,
+            default_downloads_dir,
+            list_new_files,
+            move_file
         ])
         .setup(|app| {
             setup_tray(app)?;

@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
+import { normalizeScheduleText } from "./schedule";
 import { openDb, getCustomer, updateCustomer, baseDir, getSetting } from "./db";
 import {
   COLORS,
@@ -225,7 +226,29 @@ async function noteView(id: number) {
     clearTimeout(t);
     t = window.setTimeout(save, 600);
   });
-  ta.addEventListener("blur", save);
+  // 일정 줄 글자 고치기 (예: "18(수) 자서 1400 출" → "18일(금) 자서 1400 출", "20 기표" → "20일(일) 기표")
+  // 쓰는 도중에는 바꾸지 않고, 메모에서 나가거나 Ctrl+S 할 때만. 이번에 새로 쓰거나 고친 줄만 고침
+  let fixedBody = note.body;
+  function fixSchedule() {
+    const nb = normalizeScheduleText(ta.value, fixedBody);
+    if (nb !== ta.value) {
+      // 커서는 같은 줄, 같은 위치(줄 길이가 바뀐 만큼 맞춤)에 둠
+      const before = ta.value.slice(0, ta.selectionStart).split("\n");
+      const row = before.length - 1;
+      const oldLines = ta.value.split("\n");
+      const newLines = nb.split("\n");
+      const col = Math.max(0, Math.min(newLines[row]?.length ?? 0, before[row].length + (newLines[row]?.length ?? 0) - (oldLines[row]?.length ?? 0)));
+      ta.value = nb;
+      const keep = newLines.slice(0, row).reduce((n, l) => n + l.length + 1, 0) + col;
+      ta.setSelectionRange(keep, keep);
+      dirty = true;
+    }
+    fixedBody = nb;
+  }
+  ta.addEventListener("blur", () => {
+    fixSchedule();
+    save();
+  });
   window.addEventListener("beforeunload", () => void save());
 
   // □ ↔ ▣ : 그 줄을 두 번 누르면 바뀜
@@ -246,6 +269,7 @@ async function noteView(id: number) {
     if (e.ctrlKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
       clearTimeout(t);
+      fixSchedule();
       save();
     } else if (e.ctrlKey && e.key === "Enter") {
       // Ctrl+Enter: 줄 앞 표시 없음 → □, □ → ▣(체크), ▣ → □
@@ -399,6 +423,7 @@ async function noteView(id: number) {
       if (fresh.body !== ta.value) {
         const pos = ta.selectionStart;
         ta.value = fresh.body;
+        fixedBody = fresh.body;
         ta.setSelectionRange(pos, pos);
         showDate(note.updated_at);
         await refreshRecognized();

@@ -1,0 +1,148 @@
+// 받은 서류 자동 정리: 다운로드 폴더에 새로 들어온 서류를 파일 이름 맨 앞의 고객 이름으로 찾아 고객 폴더로 옮김
+// 파일 이름 예: "김수민 부가세.pdf", "김수민 소금원.pdf", "김수민 사업자.pdf"
+import { invoke } from "@tauri-apps/api/core";
+import { getDb, getSetting, setSetting, baseDir, getCustomer, updateCustomer } from "./db";
+import type { Customer } from "./types";
+import { customerNo } from "./types";
+
+const db = () => getDb();
+
+export interface DocFile {
+  id: number;
+  name: string;
+  src_path: string;
+  dest_path: string;
+  file_key: string;
+  customer_id: number | null;
+  state: "moved" | "pending" | "undone" | "ignored";
+  reason: string;
+  at: string;
+}
+
+export async function docSettings(): Promise<{ on: boolean; dir: string; since: number }> {
+  const on = (await getSetting("doc_auto")) === "1";
+  const dir = (await getSetting("doc_dir")) || (await invoke<string>("default_downloads_dir"));
+  const since = Number((await getSetting("doc_since")) || "0");
+  return { on, dir, since };
+}
+
+/** 켜는 순간부터 들어온 서류만 옮김 (다운로드 폴더에 원래 있던 파일은 건드리지 않음) */
+export async function setDocAuto(on: boolean): Promise<void> {
+  await setSetting("doc_auto", on ? "1" : "0");
+  if (on) await setSetting("doc_since", String(Date.now()));
+}
+
+export async function setDocDir(dir: string): Promise<void> {
+  await setSetting("doc_dir", dir.trim());
+}
+
+/** 파일 이름 맨 앞 이름 */
+export function leadName(fileName: string): string {
+  const stem = fileName.replace(/\.[^.]+$/, "");
+  const tok = stem.split(/[\s_\-()[\].,]+/).find(Boolean) ?? "";
+  return /^[가-힣]{2,5}$/.test(tok) ? tok : "";
+}
+
+async function customerFolder(c: Customer): Promise<string> {
+  if (c.folder_path) return c.folder_path;
+  const [path] = await invoke<[string, boolean]>("customer_folder_info", {
+    base: await baseDir(),
+    name: c.name || "이름없음",
+    number: customerNo(c.id),
+  });
+  await updateCustomer(c.id, { folder_path: path });
+  return path;
+}
+
+function join(dir: string, name: string): string {
+  return dir.replace(/[\\/]+$/, "") + (dir.includes("/") && !dir.includes("\\") ? "/" : "\\") + name;
+}
+
+/** 한 서류를 고객 폴더로 옮기고 기록 */
+export async function moveDocTo(src: string, name: string, key: string, c: Customer, rowId?: number): Promise<void> {
+  const dir = await customerFolder(c);
+  const [dest] = await invoke<[string, number]>("move_file", { from: src, to: join(dir, name) });
+  if (rowId)
+    await db().execute("UPDATE doc_files SET state='moved', dest_path=$1, customer_id=$2, reason='', at=datetime('now','localtime') WHERE id=$3", [dest, c.id, rowId]);
+  else
+    await db().execute("INSERT INTO doc_files (name, src_path, dest_path, file_key, customer_id, state) VALUES ($1,$2,$3,$4,$5,'moved')", [
+      name,
+      src,
+      dest,
+      key,
+      c.id,
+    ]);
+}
+
+let busy = false;
+/** 다운로드 폴더 한 번 살펴보기. 돌려주는 값: 새로 처리한 파일 수 */
+export async function scanDownloads(): Promise<number> {
+  if (busy) return 0;
+  busy = true;
+  try {
+    const s = await docSettings();
+    if (!s.on || !s.dir) return 0;
+    const files = await invoke<{ name: string; path: string; mtime: number }[]>("list_new_files", { dir: s.dir, since: s.since });
+    let n = 0;
+    for (const f of files) {
+      const key = f.path + "|" + f.mtime;
+      const seen = await db().select<{ n: number }[]>("SELECT COUNT(*) AS n FROM doc_files WHERE file_key = $1", [key]);
+      if (seen[0].n) continue;
+      // 내려받는 중인 파일은 다음 번에 (2초 안에 바뀐 파일)
+      if (Date.now() - f.mtime < 2000) continue;
+      const nm = leadName(f.name);
+      const found = nm ? await db().select<Customer[]>("SELECT * FROM customers WHERE name = $1 ORDER BY id", [nm]) : [];
+      n++;
+      if (found.length === 1) {
+        try {
+          await moveDocTo(f.path, f.name, key, found[0]);
+        } catch (e) {
+          await db().execute("INSERT INTO doc_files (name, src_path, file_key, state, reason) VALUES ($1,$2,$3,'pending',$4)", [f.name, f.path, key, String(e)]);
+        }
+      } else {
+        const reason = !nm || !found.length ? "nomatch" : "dup:" + nm;
+        await db().execute("INSERT INTO doc_files (name, src_path, file_key, state, reason) VALUES ($1,$2,$3,'pending',$4)", [f.name, f.path, key, reason]);
+      }
+    }
+    return n;
+  } finally {
+    busy = false;
+  }
+}
+
+/** 대시보드용: 오늘 옮긴 서류 + 확인이 필요한 서류 */
+export async function docLists(): Promise<{ moved: DocFile[]; pending: DocFile[] }> {
+  const moved = await db().select<DocFile[]>("SELECT * FROM doc_files WHERE state='moved' AND date(at) = date('now','localtime') ORDER BY id DESC");
+  const pending = await db().select<DocFile[]>("SELECT * FROM doc_files WHERE state='pending' ORDER BY id DESC");
+  return { moved, pending };
+}
+
+/** 되돌리기: 다운로드 폴더(원래 자리)로 다시 옮기고, 확인이 필요한 서류로 남김 */
+export async function undoDoc(id: number): Promise<void> {
+  const r = (await db().select<DocFile[]>("SELECT * FROM doc_files WHERE id=$1", [id]))[0];
+  if (!r || r.state !== "moved") return;
+  const [back, mtime] = await invoke<[string, number]>("move_file", { from: r.dest_path, to: r.src_path });
+  await db().execute("UPDATE doc_files SET state='undone' WHERE id=$1", [id]);
+  // 되돌린 파일은 다시 자동으로 옮기지 않고, 직접 고르도록 남김
+  await db().execute("INSERT INTO doc_files (name, src_path, file_key, state, reason) VALUES ($1,$2,$3,'pending','undone')", [
+    r.name,
+    back,
+    back + "|" + mtime,
+  ]);
+}
+
+export async function moveDocManual(id: number, customerId: number): Promise<void> {
+  const r = (await db().select<DocFile[]>("SELECT * FROM doc_files WHERE id=$1", [id]))[0];
+  const c = await getCustomer(customerId);
+  if (!r || !c) return;
+  await moveDocTo(r.src_path, r.name, r.file_key, c, r.id);
+}
+
+export async function ignoreDoc(id: number): Promise<void> {
+  await db().execute("UPDATE doc_files SET state='ignored' WHERE id=$1", [id]);
+}
+
+/** 같은 이름 고객 (확인이 필요한 서류의 고르기 목록 맨 위에 보여 줌) */
+export async function customersNamed(name: string): Promise<Customer[]> {
+  return db().select<Customer[]>("SELECT * FROM customers WHERE name = $1 ORDER BY id", [name]);
+}
