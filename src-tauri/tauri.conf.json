@@ -43,6 +43,15 @@
         ],
         "installMode": "currentUser"
       }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBCQTYzNjZGNDA5MTNGNjgKUldSb1A1RkFiemFtQytYUHZZeVFXN25NdUxpZUFJRjlGNWNqUFZEL3JGTFE4b2NWcmlyNEFQU24K",
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

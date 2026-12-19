@@ -35,6 +35,7 @@ import type { Customer } from "./types";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { appVersion, checkOnStart, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
   createBoard,
@@ -1306,6 +1307,13 @@ async function renderSettings() {
         <div class="row"><span class="lbl">지켜볼 폴더</span><input id="doc-dir" value="${esc(ds.dir)}" /><button id="save-doc-dir" class="btn-primary">저장</button></div>
       </div>
       <div class="card">
+        <h2>프로그램 업데이트</h2>
+        <p class="muted">업데이트 열쇠를 넣어 두면 프로그램을 켤 때 새 버전이 있는지 확인하고, 있으면 위쪽에 알림이 뜹니다. [지금 설치]를 누르면 알아서 설치하고 다시 켜집니다. 고객 자료는 그대로 남습니다.</p>
+        <div class="row"><span class="lbl">지금 버전</span><b id="app-ver"></b></div>
+        <div class="row"><span class="lbl">업데이트 열쇠</span><input id="up-token" type="password" autocomplete="off" placeholder="github_pat_ 로 시작하는 열쇠를 붙여 넣기" /><button id="save-token" class="btn-primary">저장</button></div>
+        <div class="row"><button id="check-up" class="btn-primary small">업데이트 확인</button><span id="up-msg" class="muted"></span></div>
+      </div>
+      <div class="card">
         <h2>단축키</h2>
         <ul class="keys">
           <li><kbd>Ctrl</kbd> + <kbd>K</kbd> 빠른 검색</li>
@@ -1436,6 +1444,32 @@ async function renderSettings() {
   };
   $("#add-rule").addEventListener("click", addRule);
   $("#new-report").addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && addRule());
+  // 프로그램 업데이트
+  $("#app-ver").textContent = await appVersion().catch(() => "");
+  const tokenInp = $<HTMLInputElement>("#up-token");
+  tokenInp.value = await getUpdateToken();
+  $("#save-token").addEventListener("click", async () => {
+    await setUpdateToken(tokenInp.value);
+    toast(tokenInp.value.trim() ? "열쇠를 저장했습니다" : "열쇠를 지웠습니다");
+  });
+  $<HTMLButtonElement>("#check-up").addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const msg = $("#up-msg");
+    await setUpdateToken(tokenInp.value);
+    btn.disabled = true;
+    msg.textContent = "확인 중…";
+    try {
+      const info = await checkUpdate();
+      if (info.latest) {
+        msg.textContent = `새 버전 ${info.latest}이 있습니다`;
+        showUpdateBar(info, () => flushCurrent?.());
+      } else msg.textContent = "지금 버전이 가장 최신입니다";
+    } catch (err) {
+      msg.textContent = String(err);
+    } finally {
+      btn.disabled = false;
+    }
+  });
   $("#save-base").addEventListener("click", async () => {
     const v = $<HTMLInputElement>("#base").value.trim();
     if (!v) return toast("폴더 위치를 입력해 주세요", true);
@@ -1474,6 +1508,11 @@ window.addEventListener("beforeunload", () => {
     await openDb();
     await go({ kind: "dash" });
     await restoreStickies();
+    // 새 버전 확인 (켠 뒤 5초 뒤 한 번, 그 뒤 6시간마다). 업데이트 열쇠가 없으면 아무것도 안 함
+    window.setTimeout(() => void checkOnStart(() => flushCurrent?.()), 5000);
+    window.setInterval(() => {
+      if (!document.querySelector(".update-bar")) void checkOnStart(() => flushCurrent?.());
+    }, 6 * 60 * 60 * 1000);
     // 받은 서류 자동 정리: 10초마다 다운로드 폴더 확인. 새로 옮긴 게 있으면 대시보드 새로 그림 (입력 중이면 그대로)
     window.setInterval(async () => {
       const n = await scanDownloads().catch(() => 0);

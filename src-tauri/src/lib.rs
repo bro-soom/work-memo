@@ -5,6 +5,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_sql::{Migration, MigrationKind};
 
+mod update;
+
 /// 같은 메모 창이 두 번 만들어지지 않도록 창 열기를 한 번에 하나씩 처리
 struct OpenLock(Mutex<()>);
 
@@ -369,7 +371,10 @@ pub fn run() {
                 .add_migrations("sqlite:work-memo.db", migrations())
                 .build(),
         )
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            update::check_update,
+            update::install_update,
             default_base_dir,
             ensure_customer_folder,
             customer_folder_info,
