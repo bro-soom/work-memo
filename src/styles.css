@@ -544,3 +544,33 @@ a.ev:hover { border-color: var(--blue); }
 .ev-o { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); text-decoration: none; }
 .ev-o:hover b { color: var(--blue); }
 b.ink { color: var(--ink); font-weight: 700; }
+
+/* 금액: 단계별 합계 · 고객별 진행금액 · 월 정산 */
+.stage-sum { display: flex; justify-content: space-between; align-items: baseline; margin: -4px 14px 6px; padding: 3px 0 5px; border-bottom: 1px dashed var(--line); font-size: 11px; color: var(--muted); }
+.stage-sum b { font-size: 13px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.sit-row .l1 { display: flex; justify-content: space-between; gap: 6px; }
+.sit-row .amt { font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.settle-nav { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.settle-nav .b { width: 24px; height: 24px; padding: 0; }
+.settle { display: grid; grid-template-columns: 380px 1fr; gap: 0; }
+.settle-left { padding: 12px 16px; border-right: 1px solid var(--line-soft); }
+.settle-kpi { display: flex; gap: 28px; margin-bottom: 10px; }
+.settle-kpi small { display: block; font-size: 11px; color: var(--muted); }
+.settle-kpi b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.settle-kpi i { font-style: normal; font-size: 12px; font-weight: 400; margin-left: 2px; }
+.mchart { display: flex; gap: 10px; height: 150px; align-items: stretch; border-bottom: 1px solid var(--line); }
+.mcol { flex: 1; display: flex; flex-direction: column; align-items: center; position: relative; padding: 18px 0 18px; }
+.mtrack { flex: 1; width: 100%; position: relative; display: flex; justify-content: center; align-items: flex-end; }
+.mbar { width: 26px; background: #b7c5ea; border-radius: 4px 4px 0 0; position: relative; }
+.mcol.on .mbar { background: var(--blue); }
+.mv { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); padding-bottom: 3px; font-size: 10px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mcol.on .mv { color: var(--ink); font-weight: 700; }
+.ml { position: absolute; bottom: 0; font-size: 11px; color: var(--muted); }
+.mcol.on .ml { color: var(--ink); font-weight: 700; }
+.mcol:hover .mbar { filter: brightness(0.92); }
+.settle-right { padding: 6px 12px 10px; overflow: auto; max-height: 260px; }
+.settle-t { width: 100%; border-collapse: collapse; font-size: 12px; }
+.settle-t th { text-align: left; font-weight: 500; color: var(--muted); padding: 5px 6px; border-bottom: 1px solid var(--line); }
+.settle-t td { padding: 5px 6px; border-bottom: 1px solid var(--line-soft); }
+.settle-t .r { text-align: right; font-variant-numeric: tabular-nums; }
+.settle-t tfoot td { font-weight: 700; border-bottom: 0; border-top: 1px solid var(--line); }

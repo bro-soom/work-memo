@@ -170,6 +170,8 @@ const birthdayPick = new Map<number, number>();
 /** 사후관리 문구 고르기 (키: "고객id:6개월" 또는 "hol") */
 const afterPick = new Map<string, number>();
 let holListOpen = false;
+/** 월 정산 카드에서 보고 있는 달 (YYYY-MM, 비면 이번 달) */
+let settleMonth = "";
 let flushCurrent: (() => Promise<void>) | null = null;
 /** 고객 상세에 보이는 메모를 다른 창에서 고쳤을 때 다시 불러오기 */
 let detailNoteChanged: ((noteId: number) => void) | null = null;
@@ -319,6 +321,30 @@ async function renderDash() {
     return dd === 0 ? "오늘" : dd === -1 ? "내일" : dd < 0 ? `${-dd}일 뒤` : `${dd}일 지남`;
   };
 
+  // 금액 (만원): 메모에서 가장 먼저 나온 견적 금액 = 진행금액. 기표 고객은 이 금액을 기표금액으로 봄 (시안)
+  const qRows = await getDb().select<{ customer_id: number; limit_amt: string }[]>("SELECT customer_id, limit_amt FROM quotes ORDER BY id");
+  const amtMap = new Map<number, number>();
+  for (const q of qRows) {
+    const n = Number(String(q.limit_amt).replace(/[^\d]/g, ""));
+    if (!amtMap.has(q.customer_id) && n) amtMap.set(q.customer_id, n);
+  }
+  const amtOf = (c: Customer) => amtMap.get(c.id) ?? 0;
+  const won = (n: number) => n.toLocaleString("ko-KR");
+  const eok = (n: number) => (n >= 10000 ? `${Math.floor(n / 10000)}억${n % 10000 ? ` ${won(n % 10000)}` : ""}` : won(n)) + "만";
+  // 월 정산: 기표일(접수 이력 '기표' 줄 → 없으면 기표로 바뀐 날)로 달을 나눔
+  const sm = settleMonth || month;
+  const gpOf = (c: Customer) => gpDate.get(c.id) || (c.changed_at || c.updated_at || "").slice(0, 10);
+  const months: string[] = [];
+  for (let k = 5; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
+  const byMonth = months.map((m) => {
+    const list = executed.filter((c) => gpOf(c).startsWith(m));
+    return { m, n: list.length, sum: list.reduce((t, c) => t + amtOf(c), 0) };
+  });
+  const smList = executed.filter((c) => gpOf(c).startsWith(sm)).sort((a, b) => gpOf(a).localeCompare(gpOf(b)));
+  const smSum = smList.reduce((t, c) => t + amtOf(c), 0);
+  const activeSum = staged.filter((x) => x.st < 6).reduce((t, x) => t + amtOf(x.c), 0);
+  const maxM = Math.max(1, ...byMonth.map((b) => b.sum));
+
   // 받은 서류 자동 정리
   const ds = await docSettings();
   const docs = await docLists();
@@ -344,13 +370,14 @@ async function renderDash() {
           ${isOpen("stages") ? `<div class="stages">${stages
             .map(
               (g, i) => `<div class="stage s${i + 1}"><div class="stage-h"><span class="stage-no">${i + 1}</span><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
+              <div class="stage-sum"><span>${i === 6 ? "기표" : "진행"}</span><b>${((n) => (n ? eok(n) : "—"))(g.list.reduce((t, c) => t + amtOf(c), 0))}</b></div>
               <div class="stage-body">${
                 g.list.length
                   ? g.list
                       .map((c) => {
                         const sub = [c.wrapper || c.referrer, c.sub_status].filter(Boolean).join(" · ");
                         const ev = evOf.get(c.id) ?? [];
-                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><b>${esc(c.name)}</b><span class="l2 muted">${esc(sub)}</span>${
+                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><b>${esc(c.name)}</b>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span>${
                           ev.length ? `<span class="l3">${ev.map(evTag).join("")}</span>` : ""
                         }</a>`;
                       })
@@ -365,6 +392,32 @@ async function renderDash() {
                   .join("")}</div>`
               : ""
           }` : ""}</section>
+      <section class="box"><div class="bh">${foldBtn("settle", "월 정산 · 기표 금액")} <span class="muted thin">단위 만원 · 진행 중 합계 ${eok(activeSum)}</span>
+        <span class="settle-nav"><button class="b" data-sm="-1" aria-label="이전 달">‹</button><b>${Number(sm.slice(0, 4))}년 ${Number(sm.slice(5))}월</b><button class="b" data-sm="1" aria-label="다음 달"${sm >= month ? " disabled" : ""}>›</button></span></div>
+        ${
+          isOpen("settle")
+            ? `<div class="settle">
+          <div class="settle-left">
+            <div class="settle-kpi"><div><small>${Number(sm.slice(5))}월 기표</small><b>${smList.length}<i>건</i></b></div><div><small>${Number(sm.slice(5))}월 기표 금액</small><b>${eok(smSum)}</b></div></div>
+            <div class="mchart" role="img" aria-label="최근 6개월 월별 기표 금액">${byMonth
+              .map(
+                (b) => `<div class="mcol${b.m === sm ? " on" : ""}" title="${Number(b.m.slice(5))}월 · ${b.n}건 · ${won(b.sum)}만"><span class="mtrack"><span class="mbar" style="height:${Math.round((b.sum / maxM) * 100)}%"><span class="mv">${b.sum ? eok(b.sum).replace("만", "") : ""}</span></span></span><span class="ml">${Number(b.m.slice(5))}월</span></div>`,
+              )
+              .join("")}</div>
+          </div>
+          <div class="settle-right">
+            <table class="settle-t"><thead><tr><th>기표일</th><th>고객</th><th>금융사</th><th>소개자</th><th class="r">기표 금액</th></tr></thead><tbody>${
+              smList.length
+                ? smList
+                    .map(
+                      (c) => `<tr><td>${esc(mdLabel(gpOf(c)))}</td><td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td><td>${esc(c.lender)}</td><td>${esc(c.wrapper || c.referrer)}</td><td class="r">${amtOf(c) ? won(amtOf(c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
+                    )
+                    .join("")
+                : `<tr><td colspan="5" class="muted">이 달 기표 고객이 없습니다</td></tr>`
+            }</tbody>${smList.length ? `<tfoot><tr><td colspan="4">합계 ${smList.length}건</td><td class="r">${won(smSum)}</td></tr></tfoot>` : ""}</table>
+          </div></div>`
+            : ""
+        }</section>
       <section class="box"><div class="bh">${foldBtn("bday", "오늘 생일")} <span class="muted thin">${birthdays.length}명</span></div>
         ${
           !isOpen("bday")
@@ -491,6 +544,13 @@ async function renderDash() {
     </div>`;
 
   const content = $("#content");
+  $$<HTMLButtonElement>("[data-sm]", content).forEach((b) =>
+    b.addEventListener("click", () => {
+      settleMonth = addMonths((settleMonth || today().slice(0, 7)) + "-01", Number(b.dataset.sm)).slice(0, 7);
+      if (settleMonth >= today().slice(0, 7)) settleMonth = "";
+      renderDash();
+    }),
+  );
   $$<HTMLButtonElement>("[data-fold]", content).forEach((b) =>
     b.addEventListener("click", async () => {
       const k = b.dataset.fold!;
