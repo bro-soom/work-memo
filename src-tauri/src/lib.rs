@@ -131,6 +131,12 @@ fn default_base_dir() -> String {
 }
 
 /// 폴더 이름에 쓸 수 없는 문자(\ / : * ? " < > |)를 지웁니다.
+/// 고객 폴더 이름: 번호가 비어 있으면 이름 그대로, 있으면 "이름 번호" (동명이인 구분용)
+fn folder_name(name: &str, number: &str) -> String {
+    let n = safe_name(name);
+    if number.trim().is_empty() { n } else { format!("{} {}", n, number.trim()) }
+}
+
 fn safe_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
@@ -231,7 +237,7 @@ fn move_file(from: String, to: String) -> Result<(String, u64), String> {
 /// 고객 폴더 경로를 만들고(없으면 생성) 그 경로를 돌려줍니다.
 #[tauri::command]
 fn ensure_customer_folder(base: String, name: String, number: String) -> Result<String, String> {
-    let dir = Path::new(&base).join(format!("{}_{}", safe_name(&name), number));
+    let dir = Path::new(&base).join(folder_name(&name, &number));
     std::fs::create_dir_all(&dir).map_err(|e| format!("폴더를 만들 수 없습니다: {e}"))?;
     Ok(dir.to_string_lossy().to_string())
 }
@@ -239,7 +245,7 @@ fn ensure_customer_folder(base: String, name: String, number: String) -> Result<
 /// 고객 폴더 경로를 계산만 하고(만들지 않음), 이미 있는지 함께 돌려줍니다.
 #[tauri::command]
 fn customer_folder_info(base: String, name: String, number: String) -> (String, bool) {
-    let dir = Path::new(&base).join(format!("{}_{}", safe_name(&name), number));
+    let dir = Path::new(&base).join(folder_name(&name, &number));
     let exists = dir.is_dir();
     (dir.to_string_lossy().to_string(), exists)
 }

@@ -4,7 +4,7 @@ import { emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { normalizeScheduleText } from "./schedule";
-import { openDb, getCustomer, updateCustomer, baseDir, getSetting } from "./db";
+import { openDb, getCustomer, updateCustomer, baseDir, getSetting, folderNameArgs } from "./db";
 import {
   COLORS,
   colorOf,
@@ -25,7 +25,7 @@ import {
 import type { Note, Board } from "./notes-db";
 import { parseNote } from "./parse";
 import { openNoteWindow, notifyChanged, CHANGED } from "./windows";
-import { STATUSES, customerNo } from "./types";
+import { STATUSES } from "./types";
 
 const win = getCurrentWindow();
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -351,8 +351,7 @@ async function noteView(id: number) {
       }
       const [path, exists] = await invoke<[string, boolean]>("customer_folder_info", {
         base: await baseDir(),
-        name: c.name || "이름없음",
-        number: customerNo(c.id),
+        ...(await folderNameArgs(c)),
       });
       if (!exists && !(await confirmBar(`폴더가 없습니다. 새로 만들까요?\n${path}`, "만들고 열기"))) return;
       await updateCustomer(c.id, { folder_path: path });

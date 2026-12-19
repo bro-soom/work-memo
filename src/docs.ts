@@ -1,9 +1,8 @@
 // 받은 서류 자동 정리: 다운로드 폴더에 새로 들어온 서류를 파일 이름 맨 앞의 고객 이름으로 찾아 고객 폴더로 옮김
 // 파일 이름 예: "김수민 부가세.pdf", "김수민 소금원.pdf", "김수민 사업자.pdf"
 import { invoke } from "@tauri-apps/api/core";
-import { getDb, getSetting, setSetting, baseDir, getCustomer, updateCustomer } from "./db";
+import { getDb, getSetting, setSetting, baseDir, getCustomer, updateCustomer, folderNameArgs } from "./db";
 import type { Customer } from "./types";
-import { customerNo } from "./types";
 
 const db = () => getDb();
 
@@ -47,8 +46,7 @@ async function customerFolder(c: Customer): Promise<string> {
   if (c.folder_path) return c.folder_path;
   const [path] = await invoke<[string, boolean]>("customer_folder_info", {
     base: await baseDir(),
-    name: c.name || "이름없음",
-    number: customerNo(c.id),
+    ...(await folderNameArgs(c)),
   });
   await updateCustomer(c.id, { folder_path: path });
   return path;
