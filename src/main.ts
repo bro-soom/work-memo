@@ -205,7 +205,7 @@ async function go(v: View) {
 
 async function renderDash() {
   const [all, rules, foldRaw] = await Promise.all([allCustomers(), listRules(), getSetting("dash_fold")]);
-  // 접어 둔 카드 목록 (설정에 저장). 카드 이름: sched, stages, bday, after, docs, report
+  // 접어 둔 카드 목록 (설정에 저장). 카드 이름: stages(진행 중 고객·일정), bday, after, docs, report
   let folded: string[] = [];
   try {
     folded = JSON.parse(foldRaw || "[]");
@@ -243,12 +243,16 @@ async function renderDash() {
     const t = new Date();
     return b && b.m === t.getMonth() + 1 && b.d === t.getDate();
   });
-  const stages = STAGES.map((label, i) => ({
+  const stagesOf = (evFirst: (c: Customer) => string) => STAGES.map((label, i) => ({
     label,
     list: staged
       .filter((x) => x.st === i)
       .map((x) => x.c)
-      .sort((a, b) => (daysSince(b.last_contact) ?? 0) - (daysSince(a.last_contact) ?? 0)),
+      .sort(
+        (a, b) =>
+          (evFirst(a) || "9999").localeCompare(evFirst(b) || "9999") ||
+          (daysSince(b.last_contact) ?? 0) - (daysSince(a.last_contact) ?? 0),
+      ),
   }));
   const ruleText = rules.length
     ? rules.map((r) => `<b>${esc(r.abbr)}</b> → ${esc(r.report)}`).join(", ")
@@ -274,19 +278,19 @@ async function renderDash() {
   }
   events.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || a.c.name.localeCompare(b.c.name, "ko"));
   const tomorrow = addDays(now, 1);
-  const schedDays = [
-    { label: "오늘", sub: mdLabel(now), list: events.filter((e) => e.date === now), today: true },
-    { label: "내일", sub: mdLabel(tomorrow), list: events.filter((e) => e.date === tomorrow), today: false },
-    { label: "이후 7일", sub: `${mdLabel(addDays(now, 2))} ~ ${mdLabel(weekEnd)}`, list: events.filter((e) => e.date > tomorrow), today: false },
-  ];
   const todayGp = events.filter((e) => e.date === now && e.kind === "기표").length;
-  const evHtml = (e: SchedEvent & { c: Customer }, showDay: boolean) => {
-    const when = [showDay ? dayLabel(e.date) : "", e.time, e.trip ? "출장" : ""].filter(Boolean).join(" · ");
-    const src = [e.c.lender, e.c.wrapper || e.c.referrer].filter(Boolean).join(" · ");
-    return `<a href="#" class="ev" data-open="${e.c.id}" title="${esc(e.raw)}"><span class="k ${e.kind === "기표" ? "gp" : "js"}">${e.kind}</span><b>${esc(e.c.name)}</b>${
-      when ? `<span class="when">${esc(when)}</span>` : ""
-    }${src ? `<span class="src">${esc(src)}</span>` : ""}</a>`;
-  };
+  const todayJs = events.filter((e) => e.date === now && e.kind === "자서").length;
+  // 일정은 진행 중 고객 칸의 그 고객 줄에 붙여 보여 줌 (따로 칸 없음)
+  const evOf = new Map<number, (SchedEvent & { c: Customer })[]>();
+  for (const e of events) evOf.set(e.c.id, [...(evOf.get(e.c.id) ?? []), e]);
+  const whenText = (e: SchedEvent) =>
+    [e.date === now ? "오늘" : e.date === tomorrow ? "내일" : dayLabel(e.date), e.time, e.trip ? "출" : ""].filter(Boolean).join(" ");
+  const evTag = (e: SchedEvent) =>
+    `<span class="evt ${e.kind === "기표" ? "gp" : "js"}${e.date === now ? " now" : ""}" title="${esc(e.raw)}">${e.kind} ${esc(whenText(e))}</span>`;
+  const stagedIds = new Set(staged.map((x) => x.c.id));
+  // 진행 중 칸에 없는 고객의 일정(상담·보류 등)은 아래 한 줄로
+  const otherEv = events.filter((e) => !stagedIds.has(e.c.id));
+  const stages = stagesOf((c) => { const l = evOf.get(c.id); return l ? l[0].date + l[0].time : ""; });
 
   // 사후관리: 기표한 날(메모 접수 이력의 "기표" 줄 → 없으면 기표로 바뀐 날)에서 6개월·1년
   const gpRows = await getDb().select<{ customer_id: number; d: string }[]>(
@@ -334,18 +338,9 @@ async function renderDash() {
   );
   $("#content").innerHTML = `
     <div class="dash">
-      <section class="box"><div class="bh">${foldBtn("sched", "기표·자서 일정")} <span class="muted thin">오늘 ${schedDays[0].list.length}건 · 내일 ${schedDays[1].list.length}건 · 이후 7일 ${schedDays[2].list.length}건</span></div>
-        ${
-          isOpen("sched")
-            ? `<div class="sched">${schedDays
-                .map(
-                  (g, i) => `<div class="sched-day"><div class="sched-date${g.today ? " today" : ""}">${g.label}<small>${g.sub}</small></div>
-                <div class="sched-items">${g.list.length ? g.list.map((e) => evHtml(e, i === 2)).join("") : `<span class="muted small">없음</span>`}</div></div>`,
-                )
-                .join("")}</div>`
-            : ""
-        }</section>
-      <section class="box stages-box"><div class="bh">${foldBtn("stages", "진행 중 고객")} <span class="muted thin">${active}명 · 기표 완료는 이번 달만</span></div>
+      <section class="box stages-box"><div class="bh">${foldBtn("stages", "진행 중 고객 · 일정")} <span class="muted thin">${active}명${
+            todayGp || todayJs ? ` · <b class="ink">오늘 ${[todayGp ? `기표 ${todayGp}` : "", todayJs ? `자서 ${todayJs}` : ""].filter(Boolean).join(" · ")}</b>` : ""
+          } · 7일 안 일정 ${events.length}건 · 기표 완료는 이번 달만</span></div>
           ${isOpen("stages") ? `<div class="stages">${stages
             .map(
               (g, i) => `<div class="stage s${i + 1}"><div class="stage-h"><span class="stage-no">${i + 1}</span><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
@@ -354,13 +349,22 @@ async function renderDash() {
                   ? g.list
                       .map((c) => {
                         const sub = [c.wrapper || c.referrer, c.sub_status].filter(Boolean).join(" · ");
-                        return `<a href="#" class="sit-row" data-open="${c.id}" title="${esc(sub)}"><b>${esc(c.name)}</b><span class="l2 muted">${esc(sub)}</span></a>`;
+                        const ev = evOf.get(c.id) ?? [];
+                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><b>${esc(c.name)}</b><span class="l2 muted">${esc(sub)}</span>${
+                          ev.length ? `<span class="l3">${ev.map(evTag).join("")}</span>` : ""
+                        }</a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`
               }</div></div>`,
             )
-            .join("")}</div>` : ""}</section>
+            .join("")}</div>${
+            otherEv.length
+              ? `<div class="ev-other"><span class="muted">그 외 일정</span>${otherEv
+                  .map((e) => `<a href="#" class="ev-o" data-open="${e.c.id}"><b>${esc(e.c.name)}</b>${evTag(e)}</a>`)
+                  .join("")}</div>`
+              : ""
+          }` : ""}</section>
       <section class="box"><div class="bh">${foldBtn("bday", "오늘 생일")} <span class="muted thin">${birthdays.length}명</span></div>
         ${
           !isOpen("bday")

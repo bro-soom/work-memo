@@ -531,3 +531,16 @@ a.ev:hover { border-color: var(--blue); }
 .sw { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .row .lbl { white-space: nowrap; font-size: 12px; color: var(--ink2); }
 @media (max-width: 1000px) { .files { grid-template-columns: 1fr; } .files > div + div { border-left: 0; } }
+
+/* 진행 중 고객 · 일정 (일정 칸을 합침): 고객 줄 아래 일정 꼬리표 */
+.sit-row .l3 { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+.evt { display: inline-block; padding: 0 5px; border-radius: 3px; font-size: 11px; font-weight: 600; line-height: 17px; white-space: nowrap; }
+.evt.gp { background: #e3f3ea; color: #1f7a50; }
+.evt.js { background: #e6ecfa; color: #2f55b8; }
+.evt.now.gp { background: #1f8a5b; color: #fff; }
+.evt.now.js { background: #3a62c9; color: #fff; }
+.sit-row.today { box-shadow: inset 3px 0 0 var(--blue); }
+.ev-other { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line-soft); font-size: 12px; }
+.ev-o { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); text-decoration: none; }
+.ev-o:hover b { color: var(--blue); }
+b.ink { color: var(--ink); font-weight: 700; }
