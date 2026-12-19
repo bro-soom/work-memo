@@ -607,3 +607,9 @@ b.ink { color: var(--ink); font-weight: 700; }
 .sit-row .nm .evt { flex: none; }
 .sit-row .nm .evt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sit-row .nm b { flex: none; }
+/* 진행 단계 칸 너비 조절 손잡이 (칸 오른쪽 경계) */
+.stage { position: relative; }
+.stage-rz { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 2; }
+.stage-rz:hover, .col-resizing .stage-rz:hover { background: linear-gradient(to right, transparent 3px, var(--blue) 3px, var(--blue) 5px, transparent 5px); }
+body.col-resizing { cursor: col-resize; user-select: none; }
+.stage-sum, .stage-sum b { white-space: nowrap; }

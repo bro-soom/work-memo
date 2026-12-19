@@ -206,7 +206,16 @@ async function go(v: View) {
 /* ================= 영업 대시보드 ================= */
 
 async function renderDash() {
-  const [all, rules, foldRaw] = await Promise.all([allCustomers(), listRules(), getSetting("dash_fold")]);
+  const [all, rules, foldRaw, colRaw] = await Promise.all([allCustomers(), listRules(), getSetting("dash_fold"), getSetting("stage_cols")]);
+  // 진행 단계 칸 너비 (숨형이 경계를 끌어서 조정, 설정에 저장). 7칸 비율
+  let stageCols: number[] = [];
+  try {
+    stageCols = JSON.parse(colRaw || "[]");
+  } catch {
+    /* 깨졌으면 같은 너비 */
+  }
+  if (stageCols.length !== 7 || stageCols.some((n) => !(n > 0))) stageCols = [1, 1, 1, 1, 1, 1, 1];
+  const colTpl = (w: number[]) => w.map((n) => `minmax(90px, ${n}fr)`).join(" ");
   // 접어 둔 카드 목록 (설정에 저장). 카드 이름: stages(진행 중 고객·일정), bday, after, docs, report
   let folded: string[] = [];
   try {
@@ -371,9 +380,9 @@ async function renderDash() {
       <section class="box stages-box"><div class="bh">${foldBtn("stages", "진행 중 고객 · 일정")} <span class="muted thin">${active}명${
             todayGp || todayJs ? ` · <b class="ink">오늘 ${[todayGp ? `기표 ${todayGp}` : "", todayJs ? `자서 ${todayJs}` : ""].filter(Boolean).join(" · ")}</b>` : ""
           } · 7일 안 일정 ${events.length}건 · 기표 완료는 이번 달만</span></div>
-          ${isOpen("stages") ? `<div class="stages">${stages
+          ${isOpen("stages") ? `<div class="stages" style="grid-template-columns:${colTpl(stageCols)}">${stages
             .map(
-              (g, i) => `<div class="stage s${i + 1}"><div class="stage-h"><span class="stage-no">${i + 1}</span><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
+              (g, i) => `<div class="stage s${i + 1}">${i < 6 ? `<span class="stage-rz" data-rz="${i}" title="끌어서 칸 너비 조절 · 두 번 누르면 같은 너비로"></span>` : ""}<div class="stage-h"><span class="stage-no">${i + 1}</span><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
               <div class="stage-sum"><span>${i === 6 ? "기표" : "진행"}</span><b>${((n) => (n ? eok(n) : "—"))(g.list.reduce((t, c) => t + amtOf(c), 0))}</b></div>
               <div class="stage-body">${
                 g.list.length
@@ -546,6 +555,39 @@ async function renderDash() {
     </div>`;
 
   const content = $("#content");
+  // 진행 단계 칸 너비: 경계를 끌면 양옆 두 칸만 바뀜, 놓으면 저장. 두 번 누르면 모두 같은 너비
+  const stagesEl = $(".stages", content) as HTMLElement | null;
+  $$<HTMLElement>("[data-rz]", content).forEach((h) => {
+    h.addEventListener("dblclick", async () => {
+      await setSetting("stage_cols", "[1,1,1,1,1,1,1]");
+      if (stagesEl) stagesEl.style.gridTemplateColumns = colTpl([1, 1, 1, 1, 1, 1, 1]);
+    });
+    h.addEventListener("mousedown", (e) => {
+      if (!stagesEl) return;
+      e.preventDefault();
+      const i = Number(h.dataset.rz);
+      const px = [...stagesEl.children].map((c) => (c as HTMLElement).getBoundingClientRect().width);
+      const x0 = e.clientX;
+      const pair = px[i] + px[i + 1];
+      document.body.classList.add("col-resizing");
+      const move = (ev: MouseEvent) => {
+        const a = Math.min(pair - 90, Math.max(90, px[i] + ev.clientX - x0));
+        const w = [...px];
+        w[i] = a;
+        w[i + 1] = pair - a;
+        stageCols = w.map((n) => Math.round(n));
+        stagesEl.style.gridTemplateColumns = colTpl(stageCols);
+      };
+      const up = async () => {
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+        document.body.classList.remove("col-resizing");
+        await setSetting("stage_cols", JSON.stringify(stageCols));
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+    });
+  });
   $$<HTMLButtonElement>("[data-sm]", content).forEach((b) =>
     b.addEventListener("click", () => {
       settleMonth = addMonths((settleMonth || today().slice(0, 7)) + "-01", Number(b.dataset.sm)).slice(0, 7);
