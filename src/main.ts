@@ -65,7 +65,7 @@ import { parseNote } from "./parse";
 import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDays, addMonths, upcomingHoliday, AFTER_MSGS } from "./schedule";
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
-import { openNoteWindow, openBoardWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
+import { openNoteWindow, openKanbanWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
 
 type View = { kind: "dash" } | { kind: "list" } | { kind: "memos" } | { kind: "detail"; id: number } | { kind: "settings" };
 
@@ -1042,16 +1042,17 @@ async function renderMemos() {
           <input id="m-board-name" placeholder="새 목록 이름 (예: 신용조회 중)" />
           <button class="btn" id="m-new-board">+ 새 목록</button>
           <div class="grow"></div>
+          <button class="btn" id="m-kanban">진행 보드 열기</button>
           <button class="btn" id="m-front">열린 메모 모두 앞으로</button>
         </div>
         <p class="muted small" style="margin:10px 0 0">
           메모 첫 줄에 <b>태그] 이름 (소유자) 생년월일 단독소유 (거래처)</b> 순서로 쓰면 고객 목록·대시보드에 자동으로 정리됩니다.
-          □ 줄을 두 번 누르면 ▣ 로 바뀝니다. 목록 메모의 고객 줄을 다른 목록 창으로 끌거나, 오른쪽 클릭으로 옮기면 상태가 바뀝니다.
+          □ 줄을 두 번 누르면 ▣ 로 바뀝니다. 목록은 '진행 보드' 한 창에 칸으로 보입니다. 고객 줄을 한 번 누르면 내용, 두 번 누르면 그 자리에 스티커가 펼쳐집니다. 줄·칸은 끌어서 순서를 바꿉니다.
         </p>
       </div>
       <div class="card flush">
         <table class="t">
-          <thead><tr><th style="width:30%">목록</th><th style="width:16%">진행 상태</th><th style="width:12%">고객 수</th><th>바탕화면</th></tr></thead>
+          <thead><tr><th style="width:30%">목록</th><th style="width:16%">진행 상태</th><th>고객 수</th></tr></thead>
           <tbody>${
             boards.length
               ? boards
@@ -1060,11 +1061,10 @@ async function renderMemos() {
               <td><span class="swatch-dot" style="background:${colorOf(b.color).bar}"></span>${esc(b.title)}</td>
               <td>${b.status ? chip(b.status) : `<span class="muted small">지정 안 함</span>`}</td>
               <td>${counts[i].length}명</td>
-              <td><button class="mini" data-open-board="${b.id}">${b.is_open ? "앞으로 보이기" : "띄우기"}</button></td>
             </tr>`,
                   )
                   .join("")
-              : `<tr><td colspan="4" class="empty">목록이 없습니다. 위에서 새 목록을 만드세요.</td></tr>`
+              : `<tr><td colspan="3" class="empty">목록이 없습니다. 위에서 새 목록을 만드세요.</td></tr>`
           }</tbody>
         </table>
       </div>
@@ -1095,9 +1095,9 @@ async function renderMemos() {
       $<HTMLInputElement>("#m-board-name").focus();
       return;
     }
-    const id = await createBoard(name);
+    await createBoard(name);
     notifyChanged("all");
-    await openBoardWindow(id);
+    await openKanbanWindow();
     await renderMemos();
   };
   $("#m-new-board").addEventListener("click", addBoard);
@@ -1108,12 +1108,7 @@ async function renderMemos() {
     const n = await showAllStickies();
     toast(n ? `메모 ${n}개를 앞으로 가져왔습니다` : "열린 메모가 없습니다");
   });
-  $$<HTMLButtonElement>("[data-open-board]").forEach((b) =>
-    b.addEventListener("click", async () => {
-      await openBoardWindow(Number(b.dataset.openBoard));
-      setTimeout(renderMemos, 300);
-    }),
-  );
+  $("#m-kanban").addEventListener("click", () => openKanbanWindow());
   $$<HTMLButtonElement>("[data-open-note]").forEach((b) =>
     b.addEventListener("click", () => openNoteWindow(Number(b.dataset.openNote))),
   );
@@ -1121,8 +1116,9 @@ async function renderMemos() {
 
 /** 프로그램을 켤 때: 지난번에 띄워 둔 목록·메모를 같은 자리에 다시 띄움 */
 async function restoreStickies() {
-  const first = await seedNotesOnce(await allCustomers());
-  for (const b of await listBoards()) if (first || b.is_open) await openBoardWindow(b.id);
+  await seedNotesOnce(await allCustomers());
+  // 목록들은 따로 띄우지 않고 '진행 보드' 한 창에 칸으로 (닫아 두었으면 열지 않음)
+  if ((await getSetting("kanban_open")) !== "0") await openKanbanWindow();
   for (const n of await openNotes()) await openNoteWindow(n.id);
 }
 

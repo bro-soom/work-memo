@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "관리 창과 스티커 메모·목록 메모 창 권한",
-  "windows": ["main", "note-*", "board-*"],
+  "windows": ["main", "note-*", "board-*", "kanban"],
   "permissions": [
     "core:default",
     "sql:default",

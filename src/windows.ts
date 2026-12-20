@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { getNote, updateNote, getBoard, updateBoard, firstLine } from "./notes-db";
+import { getSetting, setSetting } from "./db";
 
 export const CHANGED = "wm-changed";
 
@@ -11,10 +12,15 @@ export function notifyChanged(kind: "note" | "board" | "all" | "font" | "note-de
   emit(CHANGED, { kind, id }).catch(() => {});
 }
 
-export async function openNoteWindow(id: number): Promise<void> {
+/** at: 이 자리(화면 좌표)에 펼침. 이미 열려 있어도 그 자리로 옮김 (진행 보드에서 두 번 누를 때) */
+export async function openNoteWindow(id: number, at?: { x: number; y: number }): Promise<void> {
   const n = await getNote(id);
   if (!n) return;
-  if (!n.is_open) await updateNote(id, { is_open: 1 });
+  if (at) {
+    n.x = at.x;
+    n.y = at.y;
+    await updateNote(id, { x: at.x, y: at.y, is_open: 1 });
+  } else if (!n.is_open) await updateNote(id, { is_open: 1 });
   await invoke("open_sticky", {
     opts: {
       label: `note-${id}`,
@@ -26,6 +32,7 @@ export async function openNoteWindow(id: number): Promise<void> {
       h: n.h,
       min_w: 220,
       min_h: 140,
+      reposition: !!at,
     },
   });
 }
@@ -45,6 +52,30 @@ export async function openBoardWindow(id: number): Promise<void> {
       h: b.h,
       min_w: 150,
       min_h: 80,
+    },
+  });
+}
+
+/** 진행 보드 창 (목록들을 한 창에 칸으로) */
+export async function openKanbanWindow(): Promise<void> {
+  await setSetting("kanban_open", "1");
+  let g: { x?: number; y?: number; w?: number; h?: number } = {};
+  try {
+    g = JSON.parse((await getSetting("kanban_geo")) || "{}");
+  } catch {
+    g = {};
+  }
+  await invoke("open_sticky", {
+    opts: {
+      label: "kanban",
+      url: "index.html?kanban=1",
+      title: "진행 보드",
+      x: g.x ?? null,
+      y: g.y ?? null,
+      w: g.w ?? 960,
+      h: g.h ?? 540,
+      min_w: 360,
+      min_h: 200,
     },
   });
 }
