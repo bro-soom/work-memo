@@ -5,8 +5,11 @@
 #   - 설치 파일, 서명 파일(.sig), latest.json(새 버전 안내)
 # 을 올립니다. 숨형 PC의 프로그램은 latest.json을 보고 새 버전을 알아서 받습니다.
 #
-# 필요한 저장소 비밀값(Settings → Secrets and variables → Actions):
-#   TAURI_SIGNING_PRIVATE_KEY : 업데이트 서명 키 (work-memo-update.key 파일 내용 전체)
+# 서명 방법 두 가지:
+#   A. 저장소 비밀값 TAURI_SIGNING_PRIVATE_KEY(서명 키 파일 내용)가 있으면 → 여기서 서명하고 릴리스 바로 공개
+#   B. 없으면 → 서명 안 된 설치 파일을 "임시(draft) 릴리스"로만 올림. 숨형 프로젝트의 Claude가
+#      서명 키(/mnt/project-files/updater-key/)로 서명해 .sig·latest.json을 올리고 공개함.
+#      임시 릴리스는 프로그램이 보지 않으므로, 공개 전까지는 업데이트 알림이 뜨지 않음
 name: 윈도우 설치 파일 만들기
 
 on:
@@ -43,27 +46,29 @@ jobs:
           echo "VER=$VER" >> "$GITHUB_ENV"
           node -e "const f='src-tauri/tauri.conf.json';const fs=require('fs');const c=JSON.parse(fs.readFileSync(f,'utf8'));c.version=process.argv[1];fs.writeFileSync(f,JSON.stringify(c,null,2)+'\n')" "$VER"
 
-      - name: 서명 키 확인
+      - name: 서명 키 있는지 확인
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error::저장소 비밀값 TAURI_SIGNING_PRIVATE_KEY 가 없습니다. 업데이트 서명 키를 먼저 넣어 주세요."
-            exit 1
-          fi
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "SIGN=1" >> "$GITHUB_ENV"; else echo "SIGN=0" >> "$GITHUB_ENV"; fi
 
-      - name: 빌드
+      - name: 빌드 (서명 포함)
+        if: env.SIGN == '1'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: npx tauri build
+
+      - name: 빌드 (서명은 나중에)
+        if: env.SIGN == '0'
+        run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
       - name: 올릴 파일 정리 (영문 이름으로)
         run: |
           mkdir -p out
           EXE=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n1)
           cp "$EXE" "out/work-memo_${VER}_x64-setup.exe"
-          cp "$EXE.sig" "out/work-memo_${VER}_x64-setup.exe.sig"
+          if [ "$SIGN" = "1" ]; then cp "$EXE.sig" "out/work-memo_${VER}_x64-setup.exe.sig"; fi
           ls -la out
 
       - uses: actions/upload-artifact@v4
@@ -72,7 +77,17 @@ jobs:
           path: out/*-setup.exe
           retention-days: 30
 
+      - name: 임시 릴리스 올리기 (서명은 나중에)
+        if: env.SIGN == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${VER}"
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" --notes "$(git log -1 --format=%s)" \
+            "out/work-memo_${VER}_x64-setup.exe"
+
       - name: 릴리스 올리기 + latest.json 만들기
+        if: env.SIGN == '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

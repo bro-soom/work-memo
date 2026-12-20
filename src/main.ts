@@ -1398,9 +1398,9 @@ async function renderSettings() {
       </div>
       <div class="card">
         <h2>프로그램 업데이트</h2>
-        <p class="muted">업데이트 열쇠를 넣어 두면 프로그램을 켤 때 새 버전이 있는지 확인하고, 있으면 위쪽에 알림이 뜹니다. [지금 설치]를 누르면 알아서 설치하고 다시 켜집니다. 고객 자료는 그대로 남습니다.</p>
+        <p class="muted">프로그램을 켤 때 새 버전이 있는지 확인하고, 있으면 위쪽에 알림이 뜹니다. [지금 설치]를 누르면 알아서 설치하고 다시 켜집니다. 고객 자료는 그대로 남습니다.</p>
         <div class="row"><span class="lbl">지금 버전</span><b id="app-ver"></b></div>
-        <div class="row"><span class="lbl">업데이트 열쇠</span><input id="up-token" type="password" autocomplete="off" placeholder="github_pat_ 로 시작하는 열쇠를 붙여 넣기" /><button id="save-token" class="btn-primary">저장</button></div>
+        <div class="row"><span class="lbl">업데이트 열쇠</span><input id="up-token" type="password" autocomplete="off" placeholder="지금은 비워 두세요 (저장소를 비공개로 바꿀 때만 필요)" /><button id="save-token" class="btn-primary">저장</button></div>
         <div class="row"><button id="check-up" class="btn-primary small">업데이트 확인</button><span id="up-msg" class="muted"></span></div>
       </div>
       <div class="card">
@@ -1598,7 +1598,7 @@ window.addEventListener("beforeunload", () => {
     await openDb();
     await go({ kind: "dash" });
     await restoreStickies();
-    // 새 버전 확인 (켠 뒤 5초 뒤 한 번, 그 뒤 6시간마다). 업데이트 열쇠가 없으면 아무것도 안 함
+    // 새 버전 확인 (켠 뒤 5초 뒤 한 번, 그 뒤 6시간마다)
     window.setTimeout(() => void checkOnStart(() => flushCurrent?.()), 5000);
     window.setInterval(() => {
       if (!document.querySelector(".update-bar")) void checkOnStart(() => flushCurrent?.());

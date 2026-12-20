@@ -66,9 +66,8 @@ export function showUpdateBar(info: UpdateInfo, beforeInstall?: () => void): voi
   document.body.appendChild(bar);
 }
 
-/** 프로그램을 켤 때 한 번 조용히 확인. 열쇠가 없거나 인터넷이 안 되면 아무것도 띄우지 않음 */
+/** 프로그램을 켤 때 조용히 확인. 인터넷이 안 되거나 문제가 있으면 아무것도 띄우지 않음 */
 export async function checkOnStart(beforeInstall?: () => void): Promise<void> {
-  if (!(await getUpdateToken())) return;
   try {
     const info = await checkUpdate();
     if (info.latest) showUpdateBar(info, beforeInstall);

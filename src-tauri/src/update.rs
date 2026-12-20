@@ -1,7 +1,7 @@
 //! 자동 업데이트 (비공개 저장소용)
 //!
 //! 비공개 GitHub 저장소의 "가장 최근 릴리스"에서 새 버전을 받아 설치합니다.
-//! 저장소를 읽으려면 숨형이 설정 화면에 넣은 "업데이트 열쇠"(GitHub 읽기 전용 토큰)가 필요합니다.
+//! 저장소가 공개면 열쇠 없이 되고, 비공개로 바꾸면 설정 화면에 "업데이트 열쇠"(GitHub 읽기 전용 토큰)를 넣어야 합니다.
 //! 열쇠는 프로그램 파일 안에 넣지 않고 이 PC의 데이터에만 저장합니다.
 //!
 //! 순서
@@ -37,11 +37,9 @@ struct Release {
     assets: Vec<Asset>,
 }
 
+/// 열쇠는 저장소가 비공개일 때만 필요. 비어 있으면 열쇠 없이(공개 저장소로) 확인
 fn clean_token(token: &str) -> Result<String, String> {
     let t = token.trim().to_string();
-    if t.is_empty() {
-        return Err("설정 화면에 업데이트 열쇠를 먼저 넣어 주세요".into());
-    }
     if !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err("업데이트 열쇠 모양이 이상합니다. 복사할 때 다른 글자가 섞였는지 확인해 주세요".into());
     }
@@ -57,9 +55,11 @@ async fn feed_url(token: &str) -> Result<Option<String>, String> {
         .user_agent(concat!("work-memo/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("인터넷 연결을 준비하지 못했습니다: {e}"))?;
-    let res = client
-        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
-        .bearer_auth(token)
+    let mut req = client.get(format!("https://api.github.com/repos/{REPO}/releases/latest"));
+    if !token.is_empty() {
+        req = req.bearer_auth(token);
+    }
+    let res = req
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", API_VERSION)
         .send()
@@ -68,6 +68,7 @@ async fn feed_url(token: &str) -> Result<Option<String>, String> {
     match res.status().as_u16() {
         200 => {}
         401 => return Err("업데이트 열쇠가 맞지 않거나 기간이 끝났습니다. 새 열쇠를 넣어 주세요".into()),
+        // 열쇠 없이 비공개 저장소를 보면 404 → 아래에서 Ok(None)
         // 릴리스가 하나도 없거나, 열쇠에 이 저장소 읽기 권한이 없을 때
         404 => return Ok(None),
         403 | 429 => return Err("잠시 뒤 다시 확인해 주세요 (업데이트 서버가 요청을 잠시 막았습니다)".into()),
@@ -83,12 +84,18 @@ async fn find_update(app: &AppHandle, token: &str) -> Result<Option<Update>, Str
         return Ok(None);
     };
     let url = url.parse().map_err(|e| format!("업데이트 주소가 이상합니다: {e}"))?;
-    let updater = app
+    let mut builder = app
         .updater_builder()
         .endpoints(vec![url])
-        .and_then(|b| b.header("Authorization", format!("Bearer {token}")))
+        .map_err(|e| format!("업데이트 준비 중 문제가 생겼습니다: {e}"))?;
+    if !token.is_empty() {
+        builder = builder
+            .header("Authorization", format!("Bearer {token}"))
+            .map_err(|e| format!("업데이트 준비 중 문제가 생겼습니다: {e}"))?;
+    }
+    let updater = builder
         // latest.json 과 설치 파일 둘 다 "파일 내용"으로 받기
-        .and_then(|b| b.header("Accept", "application/octet-stream"))
+        .header("Accept", "application/octet-stream")
         .and_then(|b| b.header("X-GitHub-Api-Version", API_VERSION))
         .and_then(|b| b.build())
         .map_err(|e| format!("업데이트 준비 중 문제가 생겼습니다: {e}"))?;
