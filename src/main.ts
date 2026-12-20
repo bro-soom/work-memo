@@ -371,7 +371,8 @@ async function renderDash() {
   }
   const amtOf = (c: Customer) => amtMap.get(c.id) ?? 0;
   const won = (n: number) => n.toLocaleString("ko-KR");
-  const eok = (n: number) => (n >= 10000 ? `${Math.floor(n / 10000)}억${n % 10000 ? ` ${won(n % 10000)}` : ""}` : won(n)) + "만";
+  // 만원 → "1억 4,000만" / "2억" / "9,800만" (딱 떨어지는 억은 "만"을 붙이지 않음)
+  const eok = (n: number) => (n >= 10000 ? `${Math.floor(n / 10000)}억${n % 10000 ? ` ${won(n % 10000)}만` : ""}` : `${won(n)}만`);
   // 월 정산: 기표일(접수 이력 '기표' 줄 → 없으면 기표로 바뀐 날)로 달을 나눔
   const sm = settleMonth || month;
   // 기표일: 접수 이력 '기표' 줄 → 내 메모 상태의 "18(금) 기표" → 기표로 바뀐 날
@@ -457,7 +458,7 @@ async function renderDash() {
             <div class="settle-kpi"><div><small>${Number(sm.slice(5))}월 기표</small><b>${smList.length}<i>건</i></b></div><div><small>${Number(sm.slice(5))}월 기표 금액</small><b>${eok(smSum)}</b></div></div>
             <div class="mchart" role="img" aria-label="최근 3개월 월별 기표 금액">${byMonth
               .map(
-                (b) => `<div class="mcol${b.m === sm ? " on" : ""}" title="${Number(b.m.slice(5))}월 · ${b.n}건 · ${won(b.sum)}만"><span class="mtrack"><span class="mbar" style="height:${Math.round((b.sum / maxM) * 100)}%"><span class="mv">${b.sum ? eok(b.sum).replace("만", "") : ""}</span></span></span><span class="ml">${Number(b.m.slice(5))}월</span></div>`,
+                (b) => `<div class="mcol${b.m === sm ? " on" : ""}" title="${Number(b.m.slice(5))}월 · ${b.n}건 · ${won(b.sum)}만"><span class="mtrack"><span class="mbar" style="height:${Math.round((b.sum / maxM) * 100)}%"><span class="mv">${b.sum ? eok(b.sum).replace(/만$/, "") : ""}</span></span></span><span class="ml">${Number(b.m.slice(5))}월</span></div>`,
               )
               .join("")}</div>
           </div>
