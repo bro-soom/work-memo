@@ -176,6 +176,8 @@ function shell(): void {
 
 /** 아침 보고에서 카톡 문구를 펼쳐 둔 소개자 */
 const reportOpenCard = new Set<string>();
+/** 중개 보고: 마지막으로 넣은 소개자 이름 */
+let brokerWho = "";
 /** 생일 문구: 고객별로 지금 고른 문구 번호 */
 const birthdayPick = new Map<number, number>();
 /** 사후관리 문구 고르기 (키: "고객id:6개월" 또는 "hol") */
@@ -385,6 +387,16 @@ async function renderDash() {
   }
   const amtOf = (c: Customer) => amtMap.get(c.id) ?? 0;
   const kindOf = (c: Customer) => dealKind(c.lender, aliases);
+  // 중개 보고: 진행 중(대시보드 진행 칸에 있는) 중개 건을 소개자 이름으로 골라 "고객 - 상태 (금융사)"로
+  const brokerAll = staged.map((x) => x.c).filter((c) => kindOf(c) === "중개");
+  const whoOf = (c: Customer) => (c.wrapper || c.referrer).trim() || "(소개자 없음)";
+  const brokerWhos = [...new Set(brokerAll.map(whoOf))].sort((a, b) => a.localeCompare(b, "ko"));
+  const brokerList = brokerWho.trim()
+    ? brokerAll
+        .filter((c) => whoOf(c).includes(brokerWho.trim()))
+        .sort((a, b) => stageOf(b) - stageOf(a) || a.name.localeCompare(b.name, "ko"))
+    : [];
+  const brokerText = brokerList.map((c) => `${c.name} - ${reportStatus(c, rules)} (${c.lender})`).join("\n");
   const won = (n: number) => n.toLocaleString("ko-KR");
   // 만원 → "1억 4,000만" / "2억" / "9,800만" (딱 떨어지는 억은 "만"을 붙이지 않음)
   const eok = (n: number) => (n >= 10000 ? `${Math.floor(n / 10000)}억${n % 10000 ? ` ${won(n % 10000)}만` : ""}` : `${won(n)}만`);
@@ -624,6 +636,21 @@ async function renderDash() {
                       .join("")
                   : `<div class="empty small" style="padding:8px">보고할 고객이 없습니다</div>`
               }</div>
+          <div class="broker">
+            <div class="broker-h"><b>중개 보고</b><span class="chip j-chip">중개</span>
+              <input id="broker-who" class="in" list="broker-whos" placeholder="소개자 이름 (예: 김래퍼)" value="${esc(brokerWho)}" autocomplete="off" />
+              <datalist id="broker-whos">${brokerWhos.map((w) => `<option value="${esc(w)}"></option>`).join("")}</datalist>
+              ${brokerWhos.map((w) => `<button class="b xs${w === brokerWho ? " on" : ""}" data-bwho="${esc(w)}">${esc(w)} <span class="muted">${brokerAll.filter((c) => whoOf(c) === w).length}</span></button>`).join("")}
+              ${brokerWhos.length ? "" : `<span class="muted tiny">진행 중인 중개 건이 없습니다</span>`}
+              <span class="grow"></span><button class="b xs p" id="broker-copy" ${brokerList.length ? "" : "disabled"}>카톡 복사</button></div>
+            ${
+              brokerWho.trim()
+                ? brokerList.length
+                  ? `<div class="kk">${esc(brokerText)}</div>`
+                  : `<div class="muted tiny" style="padding:4px 2px">"${esc(brokerWho)}" 소개자의 진행 중인 중개 건이 없습니다</div>`
+                : ""
+            }
+          </div>
           <div class="rep-foot"><span class="muted tiny">자동 변환: ${ruleText} · <a href="#" id="to-settings">규칙 설정</a></span>
             <span class="grow"></span><span id="copy-msg" class="saved"></span></div>
         </div>`
@@ -742,6 +769,31 @@ async function renderDash() {
       renderDash();
     }),
   );
+  // 중개 보고: 소개자 이름 넣기 / 이름 단추 / 복사 (접수 이력에도 기록)
+  const bw = $<HTMLInputElement>("#broker-who", content);
+  bw?.addEventListener("keydown", (e) => {
+    if ((e as KeyboardEvent).key === "Enter") {
+      brokerWho = bw.value;
+      renderDash();
+    }
+  });
+  bw?.addEventListener("change", () => {
+    brokerWho = bw.value;
+    renderDash();
+  });
+  $$<HTMLButtonElement>("[data-bwho]", content).forEach((b) =>
+    b.addEventListener("click", () => {
+      brokerWho = brokerWho === b.dataset.bwho ? "" : b.dataset.bwho!;
+      renderDash();
+    }),
+  );
+  $<HTMLButtonElement>("#broker-copy", content)?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    await copyText(brokerText);
+    for (const c of brokerList) await addHistoryOnce(c.id, now, `중개 보고 (${whoOf(c)}): ${reportStatus(c, rules)} (${c.lender})`);
+    btn.textContent = "복사됨";
+    setTimeout(() => (btn.textContent = "카톡 복사"), 1500);
+  });
   // 카톡 복사: 그 소개자에게 보낼 문구를 바로 복사 (접수 이력에도 기록)
   $$<HTMLButtonElement>("[data-rcopy]", content).forEach((b) =>
     b.addEventListener("click", async () => {
