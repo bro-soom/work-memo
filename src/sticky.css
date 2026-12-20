@@ -1,0 +1,265 @@
+/* 스티커 메모·목록 메모 창 */
+body.sticky {
+  --bar: #f7d24a;
+  --body: #fffdf0;
+  --row: #fce38a;
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--body);
+  font-family: "Malgun Gothic", "맑은 고딕", "Noto Sans KR", sans-serif;
+  font-size: 13px;
+  color: #222;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  box-sizing: border-box;
+}
+body.sticky #app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.sticky .bar {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 26px;
+  padding: 0 2px 0 4px;
+  background: var(--bar);
+  flex: none;
+  user-select: none;
+  cursor: default;
+}
+.sticky .bar .date,
+.sticky .bar .title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.55);
+  text-align: right;
+  padding-right: 6px;
+}
+.sticky .bar .title {
+  text-align: left;
+  font-weight: 700;
+  color: #222;
+  padding-left: 2px;
+}
+/* 고객 메모 제목줄의 고객 이름: 이름은 다 보이고 날짜가 먼저 줄어듦 */
+.sticky .bar .who {
+  flex: 0 1 auto;
+}
+.sticky .bar .title[contenteditable="true"] {
+  background: #fff;
+  outline: 1px solid rgba(0, 0, 0, 0.3);
+  cursor: text;
+}
+.sticky .ic {
+  border: 0;
+  background: transparent;
+  width: 24px;
+  height: 22px;
+  border-radius: 3px;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  color: rgba(0, 0, 0, 0.65);
+  padding: 0;
+  flex: none;
+}
+.sticky .ic:hover {
+  background: rgba(0, 0, 0, 0.12);
+}
+.sticky .ic.on {
+  background: rgba(0, 0, 0, 0.22);
+}
+.sticky textarea {
+  flex: 1;
+  border: 0;
+  resize: none;
+  outline: none;
+  background: var(--body);
+  font: inherit;
+  line-height: 1.55;
+  padding: 6px 8px;
+  color: #222;
+}
+.sticky .foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 6px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.55);
+  flex: none;
+}
+.sticky .foot select {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: #333;
+  max-width: 110px;
+  cursor: pointer;
+}
+.sticky .rec {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 목록 메모 */
+body.sticky.board {
+  background: #1d1d1d10;
+}
+.sticky .list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--row);
+}
+.sticky .list li {
+  flex: none;
+}
+.sticky .list li[data-id] {
+  display: flex;
+  align-items: center;
+  min-height: 21px;
+  padding: 2px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sticky .list li .t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sticky .list li[data-id]:hover {
+  background: rgba(255, 255, 255, 0.45);
+}
+.sticky .list li.dragging {
+  opacity: 0.4;
+}
+.sticky .list li.over {
+  box-shadow: inset 0 2px 0 #1a56db;
+}
+.sticky .list .drop-end {
+  /* 남은 빈칸만 채움 (꽉 차지 않으면 스크롤 바가 생기지 않게) */
+  flex: 1 0 12px;
+}
+
+/* 작은 판·메뉴·확인 막대 */
+.s-pop,
+.s-menu {
+  position: fixed;
+  z-index: 10;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  border-radius: 6px;
+  padding: 4px;
+}
+.s-pop {
+  display: flex;
+  gap: 4px;
+}
+.s-pop .swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+.s-pop .swatch.on {
+  border-color: #222;
+}
+.s-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+.s-menu button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 5px 10px;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.s-menu button:hover {
+  background: #eef2ff;
+}
+.s-menu button.danger {
+  color: #c0262d;
+}
+.s-menu .sep {
+  height: 1px;
+  background: #eee;
+  margin: 3px 0;
+}
+.s-confirm {
+  position: fixed;
+  left: 6px;
+  right: 6px;
+  top: 30px;
+  z-index: 11;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  border-radius: 6px;
+  padding: 10px;
+}
+.s-confirm .msg {
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin-bottom: 8px;
+}
+.s-confirm .btns {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.s-confirm button {
+  font: inherit;
+  padding: 4px 12px;
+  border-radius: 4px;
+  border: 1px solid #bbb;
+  background: #fff;
+  cursor: pointer;
+}
+.s-confirm button.ok {
+  background: #2448b8;
+  border-color: #2448b8;
+  color: #fff;
+}
+.s-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 30px;
+  transform: translateX(-50%);
+  background: rgba(30, 30, 30, 0.9);
+  color: #fff;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  z-index: 12;
+  max-width: 90%;
+}
+.s-empty {
+  padding: 16px;
+  color: #666;
+}

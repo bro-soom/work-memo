@@ -18,14 +18,14 @@ export function reportStatus(c: Customer, rules: Rule[]): string {
 
 /** 아침 보고 대상: 기표 금융사가 BNK이고 진행 중(서류준비중~기표)인 고객 */
 export function isReportTarget(c: Customer): boolean {
-  return c.lender.trim().toUpperCase() === "BNK" && ["서류준비중", "접수", "승인", "기표"].includes(c.status);
+  return c.lender.trim().toUpperCase().startsWith("BNK") && ["서류준비중", "접수", "승인", "기표"].includes(c.status);
 }
 
-/** 래퍼별로 묶기 */
+/** 소개자(래퍼)별로 묶기 */
 export function groupByWrapper(list: Customer[]): [string, Customer[]][] {
   const m = new Map<string, Customer[]>();
   for (const c of list) {
-    const k = c.wrapper.trim() || "(래퍼 없음)";
+    const k = c.wrapper.trim() || "(소개자 없음)";
     if (!m.has(k)) m.set(k, []);
     m.get(k)!.push(c);
   }

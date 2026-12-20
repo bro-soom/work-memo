@@ -1,18 +1,70 @@
-# 윈도우 설치 파일(.exe) 자동 빌드
-# main 브랜치에 올리거나 Actions 탭에서 "Run workflow"를 누르면 실행됩니다.
+# 윈도우 설치 파일(.exe) 자동 빌드 + 자동 업데이트용 릴리스 올리기
+# 사용자가 요청할 때만 실행합니다 (Actions 탭의 "Run workflow" 또는 API로 수동 실행).
+#
+# 빌드할 때마다 버전이 0.3.(실행 번호)로 저절로 올라가고, 릴리스(v0.3.N)에
+#   - 설치 파일, 서명 파일(.sig), latest.json(새 버전 안내)
+# 을 올립니다. 숨형 PC의 프로그램은 latest.json을 보고 새 버전을 알아서 받습니다.
+#
+# 서명 방법 두 가지:
+#   A. 저장소 비밀값 TAURI_SIGNING_PRIVATE_KEY(서명 키 파일 내용)가 있으면 → 여기서 서명하고 릴리스 바로 공개
+#   B. 없으면 → 서명 안 된 설치 파일을 "임시(draft) 릴리스"로만 올림. 숨형 프로젝트의 Claude가
+#      서명 키(/mnt/project-files/updater-key/)로 서명해 .sig·latest.json을 올리고 공개함.
+#      임시 릴리스는 프로그램이 보지 않으므로, 공개 전까지는 업데이트 알림이 뜨지 않음
 name: 윈도우 설치 파일 만들기
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: "(서명 공개 전용) 임시 릴리스 태그, 예: v0.3.3. 비우면 새로 빌드"
+        required: false
+        default: ""
+      signature:
+        description: "(서명 공개 전용) 설치 파일 .sig 내용"
+        required: false
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
+  # 클라우드 Claude가 서명한 뒤 실행: .sig·latest.json을 임시 릴리스에 올리고 공개
+  publish:
+    if: inputs.publish_tag != ''
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.publish_tag }}
+      SIG: ${{ inputs.signature }}
+    steps:
+      - name: 서명 올리고 릴리스 공개
+        run: |
+          set -e
+          R="$GITHUB_REPOSITORY"
+          REL=$(gh api "repos/$R/releases" --jq ".[] | select(.tag_name==\"$TAG\") | .id")
+          if [ -z "$REL" ]; then echo "::error::릴리스 $TAG 를 찾지 못했습니다"; exit 1; fi
+          EXE=$(gh api "repos/$R/releases/$REL" --jq '.assets[] | select(.name | endswith("-setup.exe")) | .name')
+          URL=$(gh api "repos/$R/releases/$REL" --jq '.assets[] | select(.name | endswith("-setup.exe")) | .url')
+          NOTES=$(gh api "repos/$R/releases/$REL" --jq '.body')
+          VER="${TAG#v}"
+          mkdir out
+          printf '%s' "$SIG" > "out/$EXE.sig"
+          node -e "
+            const fs=require('fs');
+            const [ver,url,notes,sig]=process.argv.slice(1);
+            const j={version:ver,notes,pub_date:new Date().toISOString().replace(/\.\d{3}Z$/,'Z'),platforms:{'windows-x86_64':{signature:sig.trim(),url}}};
+            fs.writeFileSync('out/latest.json',JSON.stringify(j,null,2));
+          " "$VER" "$URL" "$NOTES" "$SIG"
+          cat out/latest.json
+          gh release upload "$TAG" "out/$EXE.sig" out/latest.json --clobber -R "$R"
+          gh release edit "$TAG" --draft=false --latest -R "$R"
+
   build:
+    if: inputs.publish_tag == ''
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -29,10 +81,70 @@ jobs:
 
       - run: npm ci
 
-      - run: npx tauri build
+      - name: 버전 올리기 (0.3.실행번호)
+        run: |
+          VER="0.3.${GITHUB_RUN_NUMBER}"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          node -e "const f='src-tauri/tauri.conf.json';const fs=require('fs');const c=JSON.parse(fs.readFileSync(f,'utf8'));c.version=process.argv[1];fs.writeFileSync(f,JSON.stringify(c,null,2)+'\n')" "$VER"
+
+      - name: 서명 키 있는지 확인
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "SIGN=1" >> "$GITHUB_ENV"; else echo "SIGN=0" >> "$GITHUB_ENV"; fi
+
+      - name: 빌드 (서명 포함)
+        if: env.SIGN == '1'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: npx tauri build
+
+      - name: 빌드 (서명은 나중에)
+        if: env.SIGN == '0'
+        run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: 올릴 파일 정리 (영문 이름으로)
+        run: |
+          mkdir -p out
+          EXE=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n1)
+          cp "$EXE" "out/work-memo_${VER}_x64-setup.exe"
+          if [ "$SIGN" = "1" ]; then cp "$EXE.sig" "out/work-memo_${VER}_x64-setup.exe.sig"; fi
+          ls -la out
 
       - uses: actions/upload-artifact@v4
         with:
           name: work-memo-windows-setup
-          path: src-tauri/target/release/bundle/nsis/*.exe
+          path: out/*-setup.exe
           retention-days: 30
+
+      - name: 임시 릴리스 올리기 (서명은 나중에)
+        if: env.SIGN == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${VER}"
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" --notes "$(git log -1 --format=%s)" \
+            "out/work-memo_${VER}_x64-setup.exe"
+
+      - name: 릴리스 올리기 + latest.json 만들기
+        if: env.SIGN == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${VER}"
+          NOTES="$(git log -1 --format=%s)"
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes "$NOTES" --latest \
+            "out/work-memo_${VER}_x64-setup.exe" "out/work-memo_${VER}_x64-setup.exe.sig"
+          # 설치 파일의 API 주소 (비공개 저장소에서도 열쇠로 받을 수 있는 주소)
+          URL=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[] | select(.name | endswith("-setup.exe")) | .url')
+          if [ -z "$URL" ]; then echo "::error::설치 파일 주소를 찾지 못했습니다"; exit 1; fi
+          node -e "
+            const fs=require('fs');
+            const [ver,url,notes,sigFile]=process.argv.slice(1);
+            const sig=fs.readFileSync(sigFile,'utf8').trim();
+            const j={version:ver,notes,pub_date:new Date().toISOString().replace(/\.\d{3}Z$/,'Z'),platforms:{'windows-x86_64':{signature:sig,url}}};
+            fs.writeFileSync('out/latest.json',JSON.stringify(j,null,2));
+          " "$VER" "$URL" "$NOTES" "out/work-memo_${VER}_x64-setup.exe.sig"
+          cat out/latest.json
+          gh release upload "$TAG" out/latest.json

@@ -1,0 +1,664 @@
+/* 바탕화면에 띄우는 스티커 메모 창과 목록 메모 창 */
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { emitTo } from "@tauri-apps/api/event";
+import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import { normalizeScheduleText } from "./schedule";
+import { openDb, getCustomer, updateCustomer, baseDir, getSetting, folderNameArgs } from "./db";
+import {
+  COLORS,
+  colorOf,
+  getNote,
+  updateNote,
+  createNote,
+  deleteNote,
+  syncNote,
+  recognizedText,
+  listBoards,
+  getBoard,
+  updateBoard,
+  notesOfBoard,
+  moveNote,
+  deleteBoard,
+  firstLine,
+} from "./notes-db";
+import type { Note, Board } from "./notes-db";
+import { parseNote } from "./parse";
+import { openNoteWindow, notifyChanged, CHANGED } from "./windows";
+import { STATUSES } from "./types";
+
+const win = getCurrentWindow();
+const app = document.querySelector<HTMLDivElement>("#app")!;
+document.body.classList.add("sticky");
+
+function esc(s: unknown): string {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function toast(msg: string) {
+  const el = document.createElement("div");
+  el.className = "s-toast";
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+/** 설정에서 고른 메모 글꼴·크기 적용 */
+async function applyFont() {
+  const font = (await getSetting("memo_font")) || "";
+  const size = Number(await getSetting("memo_font_size")) || 13;
+  document.body.style.fontFamily = font ? `"${font.replace(/"/g, "")}", "Malgun Gothic", sans-serif` : "";
+  document.body.style.fontSize = size + "px";
+}
+
+function applyColor(key: string) {
+  const c = colorOf(key);
+  document.body.style.setProperty("--bar", c.bar);
+  document.body.style.setProperty("--body", c.body);
+  document.body.style.setProperty("--row", c.row);
+}
+
+/** 창을 옮기거나 크기를 바꾸면 위치를 저장 (다음에 같은 자리에 열림) */
+function rememberGeometry(save: (g: { x: number; y: number; w: number; h: number }) => Promise<void>) {
+  let t: number | undefined;
+  const run = () => {
+    clearTimeout(t);
+    t = window.setTimeout(async () => {
+      if (await win.isMinimized().catch(() => false)) return;
+      const f = await win.scaleFactor();
+      const p = (await win.outerPosition()).toLogical(f);
+      const s = (await win.innerSize()).toLogical(f);
+      await save({ x: Math.round(p.x), y: Math.round(p.y), w: Math.round(s.width), h: Math.round(s.height) });
+    }, 400);
+  };
+  win.onMoved(run);
+  win.onResized(run);
+}
+
+/** 색 고르기 작은 판 */
+function colorPicker(anchor: HTMLElement, current: string, onPick: (k: string) => void) {
+  document.querySelector(".s-pop")?.remove();
+  const pop = document.createElement("div");
+  pop.className = "s-pop";
+  pop.innerHTML = Object.entries(COLORS)
+    .map(
+      ([k, c]) =>
+        `<button class="swatch ${k === current ? "on" : ""}" data-k="${k}" title="${c.name}" style="background:${c.bar}"></button>`,
+    )
+    .join("");
+  const r = anchor.getBoundingClientRect();
+  pop.style.top = r.bottom + 2 + "px";
+  pop.style.right = Math.max(4, window.innerWidth - r.right) + "px";
+  document.body.appendChild(pop);
+  pop.addEventListener("click", (e) => {
+    const k = (e.target as HTMLElement).dataset.k;
+    if (k) {
+      onPick(k);
+      pop.remove();
+    }
+  });
+  setTimeout(() => document.addEventListener("click", () => pop.remove(), { once: true }), 0);
+}
+
+/** 간단한 메뉴 (오른쪽 클릭 등) */
+function menu(x: number, y: number, items: ({ label: string; run: () => void; danger?: boolean } | "-")[]) {
+  document.querySelector(".s-menu")?.remove();
+  const m = document.createElement("div");
+  m.className = "s-menu";
+  items.forEach((it) => {
+    if (it === "-") {
+      const hr = document.createElement("div");
+      hr.className = "sep";
+      m.appendChild(hr);
+      return;
+    }
+    const b = document.createElement("button");
+    b.textContent = it.label;
+    if (it.danger) b.className = "danger";
+    b.addEventListener("click", () => {
+      m.remove();
+      it.run();
+    });
+    m.appendChild(b);
+  });
+  document.body.appendChild(m);
+  const w = m.offsetWidth;
+  const h = m.offsetHeight;
+  m.style.left = Math.max(2, Math.min(x, window.innerWidth - w - 2)) + "px";
+  m.style.top = Math.max(2, Math.min(y, window.innerHeight - h - 2)) + "px";
+  setTimeout(() => document.addEventListener("click", () => m.remove(), { once: true }), 0);
+}
+
+/** 확인 막대 (창이 작아서 대화상자 대신 위에 띄움) */
+function confirmBar(text: string, okLabel: string): Promise<boolean> {
+  document.querySelector(".s-confirm")?.remove();
+  return new Promise((resolve) => {
+    const bar = document.createElement("div");
+    bar.className = "s-confirm";
+    bar.innerHTML = `<div class="msg">${esc(text)}</div><div class="btns"><button class="ok">${esc(okLabel)}</button><button class="no">취소</button></div>`;
+    document.body.appendChild(bar);
+    bar.querySelector(".ok")!.addEventListener("click", () => (bar.remove(), resolve(true)));
+    bar.querySelector(".no")!.addEventListener("click", () => (bar.remove(), resolve(false)));
+  });
+}
+
+/* ======================= 고객 메모 창 ======================= */
+
+async function noteView(id: number) {
+  let note = (await getNote(id)) as Note;
+  if (!note) {
+    app.innerHTML = `<p class="s-empty">메모를 찾을 수 없습니다.</p>`;
+    return;
+  }
+  applyColor(note.color);
+  app.innerHTML = `
+    <div class="bar" data-tauri-drag-region>
+      <button class="ic" id="new" title="새 메모">＋</button>
+      <span class="title who" data-tauri-drag-region id="who"></span>
+      <span class="date" data-tauri-drag-region id="date"></span>
+      <button class="ic" id="folder" title="고객 서류 폴더 열기">📁</button>
+      <button class="ic" id="color" title="메모 색 바꾸기">🎨</button>
+      <button class="ic" id="pin" title="항상 위에 두기">📌</button>
+      <button class="ic" id="more" title="더 보기">⋯</button>
+      <button class="ic" id="close" title="메모 닫기 (내용은 저장됨)">✕</button>
+    </div>
+    <textarea id="body" spellcheck="false" placeholder="카톡 내용을 붙여넣거나 바로 쓰세요.&#10;첫 줄 예) 견] 홍길동 (소유자) 800101-1 단독소유 (거래처)"></textarea>
+    <div class="foot">
+      <select id="board" title="이 메모가 들어갈 목록"></select>
+      <span id="rec" class="rec"></span>
+    </div>`;
+  const ta = document.querySelector<HTMLTextAreaElement>("#body")!;
+  const rec = document.querySelector<HTMLSpanElement>("#rec")!;
+  const dateEl = document.querySelector<HTMLSpanElement>("#date")!;
+  const whoEl = document.querySelector<HTMLSpanElement>("#who")!;
+  // 제목줄에 고객 이름 (고객 메모가 아니면 비움)
+  const showWho = (p: { isCustomer: boolean; name: string }) => {
+    whoEl.textContent = p.isCustomer ? p.name : "";
+    whoEl.title = whoEl.textContent;
+  };
+  const boardSel = document.querySelector<HTMLSelectElement>("#board")!;
+  ta.value = note.body;
+
+  const showDate = (s: string) => (dateEl.textContent = s.slice(0, 16));
+  showDate(note.updated_at);
+
+  async function refreshRecognized() {
+    const p = parseNote(ta.value);
+    const c = note.customer_id ? await getCustomer(note.customer_id) : null;
+    showWho(p);
+    rec.textContent = recognizedText(p, c);
+    rec.title = rec.textContent;
+    await win.setTitle(firstLine(ta.value).slice(0, 40) || "메모").catch(() => {});
+  }
+
+  async function fillBoards() {
+    const boards = await listBoards();
+    boardSel.innerHTML =
+      `<option value="">목록 없음</option>` +
+      boards.map((b) => `<option value="${b.id}" ${b.id === note.board_id ? "selected" : ""}>${esc(b.title)}</option>`).join("");
+  }
+  await fillBoards();
+  await refreshRecognized();
+
+  // 자동 저장: 글을 멈추고 0.6초 뒤
+  let t: number | undefined;
+  let dirty = false;
+  async function save() {
+    if (!dirty) return;
+    dirty = false;
+    await updateNote(id, { body: ta.value }, true);
+    const r = await syncNote(id);
+    note = (await getNote(id)) as Note;
+    showDate(note.updated_at);
+    rec.textContent = recognizedText(r.parsed, r.customer);
+    rec.title = rec.textContent;
+    showWho(r.parsed);
+    await win.setTitle(firstLine(ta.value).slice(0, 40) || "메모").catch(() => {});
+    notifyChanged("note", id);
+  }
+  ta.addEventListener("input", () => {
+    dirty = true;
+    rec.textContent = "저장 중…";
+    clearTimeout(t);
+    t = window.setTimeout(save, 600);
+  });
+  // 일정 줄 글자 고치기 (예: "18(수) 자서 1400 출" → "18일(금) 자서 1400 출", "20 기표" → "20일(일) 기표")
+  // 쓰는 도중에는 바꾸지 않고, 메모에서 나가거나 Ctrl+S 할 때만. 이번에 새로 쓰거나 고친 줄만 고침
+  let fixedBody = note.body;
+  function fixSchedule() {
+    const nb = normalizeScheduleText(ta.value, fixedBody);
+    if (nb !== ta.value) {
+      // 커서는 같은 줄, 같은 위치(줄 길이가 바뀐 만큼 맞춤)에 둠
+      const before = ta.value.slice(0, ta.selectionStart).split("\n");
+      const row = before.length - 1;
+      const oldLines = ta.value.split("\n");
+      const newLines = nb.split("\n");
+      const col = Math.max(0, Math.min(newLines[row]?.length ?? 0, before[row].length + (newLines[row]?.length ?? 0) - (oldLines[row]?.length ?? 0)));
+      ta.value = nb;
+      const keep = newLines.slice(0, row).reduce((n, l) => n + l.length + 1, 0) + col;
+      ta.setSelectionRange(keep, keep);
+      dirty = true;
+    }
+    fixedBody = nb;
+  }
+  ta.addEventListener("blur", () => {
+    fixSchedule();
+    save();
+  });
+  window.addEventListener("beforeunload", () => void save());
+
+  // □ ↔ ▣ : 그 줄을 두 번 누르면 바뀜
+  ta.addEventListener("dblclick", () => {
+    const v = ta.value;
+    const pos = ta.selectionStart;
+    const start = v.lastIndexOf("\n", pos - 1) + 1;
+    const ch = v[start];
+    const swap: Record<string, string> = { "□": "▣", "▣": "□", "☐": "▣", "■": "□" };
+    if (!swap[ch]) return;
+    ta.value = v.slice(0, start) + swap[ch] + v.slice(start + 1);
+    ta.setSelectionRange(pos, pos);
+    ta.dispatchEvent(new Event("input"));
+  });
+
+  // Ctrl+S: 바로 저장, Ctrl+B: 줄 앞에 □ 넣기
+  ta.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      clearTimeout(t);
+      fixSchedule();
+      save();
+    } else if (e.ctrlKey && e.key === "Enter") {
+      // Ctrl+Enter: 줄 앞 표시 없음 → □, □ → ▣(체크), ▣ → □
+      e.preventDefault();
+      const v = ta.value;
+      const pos = ta.selectionStart;
+      const start = v.lastIndexOf("\n", pos - 1) + 1;
+      const ch = v[start];
+      if (ch === "□" || ch === "☐") {
+        ta.value = v.slice(0, start) + "▣" + v.slice(start + 1);
+        ta.setSelectionRange(pos, pos);
+      } else if (ch === "▣" || ch === "■") {
+        ta.value = v.slice(0, start) + "□" + v.slice(start + 1);
+        ta.setSelectionRange(pos, pos);
+      } else {
+        ta.value = v.slice(0, start) + "□ " + v.slice(start);
+        ta.setSelectionRange(pos + 2, pos + 2);
+      }
+      ta.dispatchEvent(new Event("input"));
+    } else if (e.ctrlKey && e.key.toLowerCase() === "b") {
+      e.preventDefault();
+      const v = ta.value;
+      const pos = ta.selectionStart;
+      const start = v.lastIndexOf("\n", pos - 1) + 1;
+      ta.value = v.slice(0, start) + "□ " + v.slice(start);
+      ta.setSelectionRange(pos + 2, pos + 2);
+      ta.dispatchEvent(new Event("input"));
+    }
+  });
+
+  boardSel.addEventListener("change", async () => {
+    await save();
+    const b = boardSel.value ? Number(boardSel.value) : null;
+    await moveNote(id, b);
+    note = (await getNote(id)) as Note;
+    notifyChanged("all");
+    toast(b ? `"${boardSel.selectedOptions[0].text}" 목록으로 옮겼습니다` : "목록에서 뺐습니다");
+  });
+
+  document.querySelector("#new")!.addEventListener("click", async () => {
+    const nid = await createNote({ board_id: note.board_id, color: note.color });
+    const f = await win.scaleFactor();
+    const p = (await win.outerPosition()).toLogical(f);
+    await updateNote(nid, { x: p.x + 30, y: p.y + 30 });
+    notifyChanged("all");
+    await openNoteWindow(nid);
+  });
+
+  document.querySelector("#color")!.addEventListener("click", (e) => {
+    e.stopPropagation();
+    colorPicker(e.currentTarget as HTMLElement, note.color, async (k) => {
+      note.color = k;
+      applyColor(k);
+      await updateNote(id, { color: k });
+    });
+  });
+
+  let onTop = false;
+  const pinBtn = document.querySelector<HTMLButtonElement>("#pin")!;
+  pinBtn.addEventListener("click", async () => {
+    onTop = !onTop;
+    await win.setAlwaysOnTop(onTop);
+    pinBtn.classList.toggle("on", onTop);
+    toast(onTop ? "항상 위에 둡니다" : "항상 위 해제");
+  });
+
+  document.querySelector("#folder")!.addEventListener("click", async () => {
+    await save();
+    note = (await getNote(id)) as Note;
+    const c = note.customer_id ? await getCustomer(note.customer_id) : null;
+    if (!c) {
+      toast("첫 줄에 고객 이름을 먼저 써 주세요");
+      return;
+    }
+    try {
+      if (c.folder_path && (await invoke<boolean>("folder_exists", { path: c.folder_path }))) {
+        await invoke("open_folder", { path: c.folder_path });
+        return;
+      }
+      const [path, exists] = await invoke<[string, boolean]>("customer_folder_info", {
+        base: await baseDir(),
+        ...(await folderNameArgs(c)),
+      });
+      if (!exists && !(await confirmBar(`폴더가 없습니다. 새로 만들까요?\n${path}`, "만들고 열기"))) return;
+      await updateCustomer(c.id, { folder_path: path });
+      await invoke("open_folder", { path });
+    } catch (err) {
+      toast(String(err));
+    }
+  });
+
+  document.querySelector("#more")!.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menu(r.left, r.bottom, [
+      {
+        label: "고객 정보 화면에서 보기",
+        run: async () => {
+          await save();
+          note = (await getNote(id)) as Note;
+          if (!note.customer_id) return toast("아직 고객으로 인식되지 않았습니다");
+          await emitTo("main", "wm-open-customer", { id: note.customer_id });
+        },
+      },
+      "-",
+      {
+        label: "이 메모 삭제",
+        danger: true,
+        run: async () => {
+          if (!(await confirmBar("이 메모를 지울까요? 되돌릴 수 없습니다.\n(고객 정보는 고객 목록에 남습니다)", "삭제"))) return;
+          clearTimeout(t);
+          dirty = false;
+          await deleteNote(id);
+          notifyChanged("all");
+          await win.destroy();
+        },
+      },
+    ]);
+  });
+
+  document.querySelector("#close")!.addEventListener("click", async () => {
+    clearTimeout(t);
+    await save();
+    await updateNote(id, { is_open: 0 });
+    notifyChanged("note", id);
+    await win.destroy();
+  });
+
+  rememberGeometry((g) => updateNote(id, g));
+
+  await listen(CHANGED, async (e) => {
+    const p = e.payload as { kind: string; id: number };
+    // 목록 메모에서 이 메모를 지웠으면 창도 닫음
+    if (p.kind === "note-deleted" && p.id === id) {
+      clearTimeout(t);
+      dirty = false;
+      await win.destroy();
+      return;
+    }
+    if (p.kind === "board" || p.kind === "all") {
+      note = ((await getNote(id)) as Note) ?? note;
+      await fillBoards();
+    }
+    // 관리 창(고객 상세)에서 이 메모를 고쳤으면 내용·색을 다시 불러옴
+    if (p.kind === "note" && p.id === id && !dirty) {
+      const fresh = await getNote(id);
+      if (!fresh) return;
+      note = fresh;
+      applyColor(note.color);
+      if (fresh.body !== ta.value) {
+        const pos = ta.selectionStart;
+        ta.value = fresh.body;
+        fixedBody = fresh.body;
+        ta.setSelectionRange(pos, pos);
+        showDate(note.updated_at);
+        await refreshRecognized();
+      }
+    }
+  });
+
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  if (!ta.value) ta.setSelectionRange(0, 0);
+}
+
+/* ======================= 목록 메모 창 ======================= */
+
+async function boardView(id: number) {
+  let board = (await getBoard(id)) as Board;
+  if (!board) {
+    app.innerHTML = `<p class="s-empty">목록을 찾을 수 없습니다.</p>`;
+    return;
+  }
+  applyColor(board.color);
+  document.body.classList.add("board");
+  app.innerHTML = `
+    <div class="bar" data-tauri-drag-region>
+      <span class="title" data-tauri-drag-region id="title" title="두 번 눌러 이름 바꾸기"></span>
+      <button class="ic" id="add" title="이 목록에 새 고객 메모">＋</button>
+      <button class="ic" id="more" title="목록 설정">⋯</button>
+      <button class="ic" id="close" title="목록 닫기">✕</button>
+    </div>
+    <ul id="list" class="list"></ul>`;
+  const titleEl = document.querySelector<HTMLSpanElement>("#title")!;
+  const list = document.querySelector<HTMLUListElement>("#list")!;
+  titleEl.textContent = board.title;
+
+  async function render() {
+    board = ((await getBoard(id)) as Board) ?? board;
+    titleEl.textContent = board.title;
+    applyColor(board.color);
+    const notes = await notesOfBoard(id);
+    list.innerHTML =
+      notes
+        .map(
+          (n) =>
+            `<li draggable="true" data-id="${n.id}" title="${esc(firstLine(n.body))}"><span class="t">${esc(
+              firstLine(n.body) || "(빈 메모)",
+            )}</span></li>`,
+        )
+        .join("") + `<li class="drop-end" aria-hidden="true"></li>`;
+  }
+  await render();
+
+  list.addEventListener("click", (e) => {
+    const li = (e.target as HTMLElement).closest<HTMLLIElement>("li[data-id]");
+    if (li) openNoteWindow(Number(li.dataset.id));
+  });
+
+  list.addEventListener("contextmenu", async (e) => {
+    const li = (e.target as HTMLElement).closest<HTMLLIElement>("li[data-id]");
+    if (!li) return;
+    e.preventDefault();
+    const nid = Number(li.dataset.id);
+    const boards = (await listBoards()).filter((b) => b.id !== id);
+    menu(e.clientX, e.clientY, [
+      { label: "메모 열기", run: () => openNoteWindow(nid) },
+      "-",
+      ...boards.map((b) => ({
+        label: `→ ${b.title}(으)로 옮기기`,
+        run: async () => {
+          await moveNote(nid, b.id);
+          notifyChanged("all");
+        },
+      })),
+      ...(boards.length ? (["-"] as const) : []),
+      {
+        label: "목록에서 빼기",
+        run: async () => {
+          await moveNote(nid, null);
+          notifyChanged("all");
+        },
+      },
+      "-",
+      {
+        label: "메모 삭제",
+        danger: true,
+        run: async () => {
+          const name = li.querySelector(".t")?.textContent?.trim() ?? "";
+          if (!(await confirmBar(`"${name}" 메모를 지울까요? 되돌릴 수 없습니다.\n(고객 정보는 고객 목록에 남습니다)`, "삭제"))) return;
+          await deleteNote(nid);
+          notifyChanged("note-deleted", nid);
+          notifyChanged("all");
+        },
+      },
+    ]);
+  });
+
+  // 끌어서 옮기기 (같은 목록 안 순서 바꾸기, 다른 목록 창으로 옮기기)
+  list.addEventListener("dragstart", (e) => {
+    const li = (e.target as HTMLElement).closest<HTMLLIElement>("li[data-id]");
+    if (!li || !e.dataTransfer) return;
+    e.dataTransfer.setData("text/plain", `wm-note:${li.dataset.id}`);
+    e.dataTransfer.effectAllowed = "move";
+    li.classList.add("dragging");
+  });
+  list.addEventListener("dragend", () => list.querySelector(".dragging")?.classList.remove("dragging"));
+  list.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    list.querySelectorAll(".over").forEach((x) => x.classList.remove("over"));
+    ((e.target as HTMLElement).closest("li") ?? list.querySelector(".drop-end"))?.classList.add("over");
+  });
+  list.addEventListener("dragleave", () => list.querySelectorAll(".over").forEach((x) => x.classList.remove("over")));
+  list.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    list.querySelectorAll(".over").forEach((x) => x.classList.remove("over"));
+    const text = e.dataTransfer?.getData("text/plain") ?? "";
+    const before = (e.target as HTMLElement).closest<HTMLLIElement>("li[data-id]");
+    const beforeId = before ? Number(before.dataset.id) : null;
+    const m = text.match(/^wm-note:(\d+)$/);
+    if (m) {
+      const nid = Number(m[1]);
+      if (nid === beforeId) return;
+      await moveNote(nid, id, beforeId);
+      notifyChanged("all");
+    } else if (text.trim()) {
+      // 카톡 등에서 글을 끌어다 놓으면 새 고객 메모로
+      const nid = await createNote({ board_id: id, body: text.trim() });
+      if (beforeId) await moveNote(nid, id, beforeId);
+      await syncNote(nid);
+      notifyChanged("all");
+      await openNoteWindow(nid);
+    }
+  });
+
+  document.querySelector("#add")!.addEventListener("click", async () => {
+    const nid = await createNote({ board_id: id });
+    notifyChanged("all");
+    await openNoteWindow(nid);
+  });
+
+  titleEl.addEventListener("dblclick", () => renameBoard());
+  async function renameBoard() {
+    titleEl.contentEditable = "true";
+    titleEl.focus();
+    document.getSelection()?.selectAllChildren(titleEl);
+    const done = async () => {
+      titleEl.contentEditable = "false";
+      const v = (titleEl.textContent ?? "").trim() || board.title;
+      if (v !== board.title) {
+        await updateBoard(id, { title: v });
+        for (const n of await notesOfBoard(id)) await syncNote(n.id);
+        notifyChanged("board", id);
+      }
+      titleEl.textContent = v;
+    };
+    titleEl.addEventListener("blur", done, { once: true });
+    titleEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        titleEl.blur();
+      }
+    });
+  }
+
+  document.querySelector("#more")!.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menu(r.left - 120, r.bottom, [
+      { label: "이름 바꾸기", run: () => renameBoard() },
+      {
+        label: "색 바꾸기",
+        run: () =>
+          colorPicker(document.querySelector("#more")!, board.color, async (k) => {
+            await updateBoard(id, { color: k });
+            applyColor(k);
+            board.color = k;
+          }),
+      },
+      "-",
+      ...STATUSES.map((s) => ({
+        label: `${board.status === s ? "● " : "　"}진행 상태: ${s}`,
+        run: async () => {
+          await updateBoard(id, { status: s });
+          for (const n of await notesOfBoard(id)) await syncNote(n.id);
+          notifyChanged("board", id);
+          toast(`이 목록의 고객은 "${s}" 상태로 정리됩니다`);
+        },
+      })),
+      "-",
+      {
+        label: "목록 삭제 (메모는 남음)",
+        danger: true,
+        run: async () => {
+          if (!(await confirmBar(`"${board.title}" 목록을 지울까요?\n안의 고객 메모는 지워지지 않습니다.`, "삭제"))) return;
+          await deleteBoard(id);
+          notifyChanged("all");
+          await win.destroy();
+        },
+      },
+    ]);
+  });
+
+  document.querySelector("#close")!.addEventListener("click", async () => {
+    await updateBoard(id, { is_open: 0 });
+    notifyChanged("board", id);
+    await win.destroy();
+  });
+
+  rememberGeometry((g) => updateBoard(id, g));
+  await listen(CHANGED, () => render());
+}
+
+/** ESC: 열린 확인 막대·메뉴·색 고르기·이름 바꾸기가 있으면 그것만 닫고, 없으면 이 스티커 창을 닫음(✕와 같음) */
+function escToClose() {
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.isComposing) return;
+    e.preventDefault();
+    const cancel = document.querySelector<HTMLButtonElement>(".s-confirm .no");
+    if (cancel) return cancel.click();
+    const pop = document.querySelector(".s-menu, .s-pop");
+    if (pop) return pop.remove();
+    const editing = document.querySelector<HTMLElement>('[contenteditable="true"]');
+    if (editing) return editing.blur();
+    document.querySelector<HTMLButtonElement>("#close")?.click();
+  });
+}
+
+export async function startSticky(params: URLSearchParams) {
+  try {
+    await openDb();
+    await applyFont();
+    await listen(CHANGED, (e) => {
+      if ((e.payload as { kind: string }).kind === "font") applyFont();
+    });
+    if (params.get("note")) await noteView(Number(params.get("note")));
+    else if (params.get("board")) await boardView(Number(params.get("board")));
+    escToClose();
+  } catch (e) {
+    app.innerHTML = `<p class="s-empty">열지 못했습니다: ${esc(e)}</p>`;
+  }
+}

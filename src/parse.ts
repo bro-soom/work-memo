@@ -1,0 +1,271 @@
+/**
+ * 자유롭게 쓴 고객 메모에서 정보를 자동으로 읽어 냅니다.
+ * 형식이 조금 달라도 읽을 수 있는 것만 읽고, 못 읽은 칸은 비워 둡니다.
+ */
+
+export interface ParsedQuote {
+  lender: string;
+  rank: string;
+  ltv: string;
+  limit_amt: string;
+  available: string;
+  rate: string;
+}
+
+export interface ParsedHistory {
+  date: string; // YYYY-MM-DD
+  text: string;
+}
+
+export interface Parsed {
+  tag: string;
+  name: string;
+  role: string;
+  rrn: string;
+  ownership: string;
+  partner: string;
+  phone: string;
+  carrier: string;
+  nice: string;
+  kcb: string;
+  referrer: string;
+  addr_jibun: string;
+  addr_road: string;
+  kb_price: string;
+  area: string;
+  households: string;
+  existing_loans: string;
+  lender: string;
+  received_at: string;
+  quotes: ParsedQuote[];
+  history: ParsedHistory[];
+  checks: Record<string, { done: boolean; note: string }>;
+  todo: number; // □ 남은 개수
+  /** 고객 메모로 볼지: 첫 줄에 태그], (소유자), 생년월일, 거래처 괄호 중 하나라도 있거나 전화번호가 있으면 */
+  isCustomer: boolean;
+}
+
+const ROLES = ["소유자", "차주", "공유자", "담보제공자", "배우자", "남편", "아내", "부인", "채무자", "연대보증인", "공동명의"];
+
+/** 체크리스트 항목과 그 항목을 알아보는 낱말 */
+export const CHECK_KEYWORDS: [string, RegExp][] = [
+  ["대지권", /대지권/],
+  ["별도등기", /별도\s*등기/],
+  ["전입세대원", /전입/],
+  ["건보", /건보|건강보험/],
+  ["연금", /연금/],
+  ["국세", /국세/],
+  ["지방세", /지방세/],
+  ["사업자·업종", /사업자|업종|\d{3}-\d{2}-\d{5}|과세|소매|도매|제조/],
+  ["주택소유수", /주택\s*소유/],
+];
+
+const DONE_MARKS = "▣■☑✔✅";
+const TODO_MARKS = "□☐";
+
+function empty(): Parsed {
+  return {
+    tag: "",
+    name: "",
+    role: "",
+    rrn: "",
+    ownership: "",
+    partner: "",
+    phone: "",
+    carrier: "",
+    nice: "",
+    kcb: "",
+    referrer: "",
+    addr_jibun: "",
+    addr_road: "",
+    kb_price: "",
+    area: "",
+    households: "",
+    existing_loans: "",
+    lender: "",
+    received_at: "",
+    quotes: [],
+    history: [],
+    checks: {},
+    todo: 0,
+    isCustomer: false,
+  };
+}
+
+/** 26.12.17 / 2026.12.17 / 26-12-17 → 2026-12-17 */
+export function normDate(s: string): string {
+  const m = s.match(/^(\d{2}|\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})$/);
+  if (!m) return "";
+  const y = m[1].length === 2 ? "20" + m[1] : m[1];
+  return `${y}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+}
+
+/** 첫 줄(머리줄): "견, 소계약확인] 홍길동 (소유자) 660321-1234567 단독소유 (김래퍼)" */
+export function parseHeader(line: string, p: Parsed): void {
+  let rest = line.trim();
+  const tagM = rest.match(/^\[?([^\]]{1,30})\]\s*(.*)$/);
+  if (tagM) {
+    p.tag = tagM[1].trim();
+    rest = tagM[2];
+  }
+  const nameM = rest.match(/^[^가-힣]*([가-힣]{2,4})(?![가-힣])/);
+  if (nameM) p.name = nameM[1];
+
+  const parens = [...rest.matchAll(/\(([^)]*)\)/g)].map((m) => m[1].trim());
+  for (const x of parens) {
+    if (ROLES.includes(x)) {
+      if (!p.role) p.role = x;
+    } else if (/소개/.test(x)) {
+      p.referrer = x.replace(/\s*소개\s*/, "").trim();
+    } else if (/^[가-힣A-Za-z0-9 ,.·]{1,20}$/.test(x) && !/^\d+$/.test(x)) {
+      p.partner = x;
+    }
+  }
+  const rrnM = rest.match(/(\d{6})\s*-\s*([\d*]{1,7})/) ?? rest.match(/(?<!\d)(\d{6})(?!\d)/);
+  if (rrnM) p.rrn = rrnM[2] ? `${rrnM[1]}-${rrnM[2]}` : rrnM[1];
+  const ownM = rest.match(/(단독소유|공동소유|공동명의|단독|공동)/);
+  if (ownM) p.ownership = ownM[1];
+}
+
+export function parseNote(body: string): Parsed {
+  const p = empty();
+  const lines = body.replace(/\r/g, "").split("\n");
+  const firstIdx = lines.findIndex((l) => l.trim());
+  if (firstIdx < 0) return p;
+  parseHeader(lines[firstIdx], p);
+  if (lines.length === firstIdx + 1) p.isCustomer = !!p.name && !!(p.tag || p.role || p.rrn || p.partner || p.referrer);
+
+  let lender = ""; // 지금 읽고 있는 "금융사>" 묶음
+  let seenLender = false;
+  let afterKb = false;
+  let phoneIdx = -1; // 전화 줄 위치 (바로 다음 줄이 소개자)
+  const loans: string[] = [];
+  const checkHits: Record<string, { done: boolean[]; notes: string[] }> = {};
+
+  for (let i = firstIdx + 1; i < lines.length; i++) {
+    const raw = lines[i];
+    const line = raw.trim();
+    if (!line) {
+      lender = "";
+      continue;
+    }
+    if (/^[ㅡ\-─—=_@■]{5,}$/.test(line)) continue;
+
+    // 체크리스트 줄
+    const mark = line[0];
+    if (DONE_MARKS.includes(mark) || TODO_MARKS.includes(mark)) {
+      const done = DONE_MARKS.includes(mark);
+      const text = line.slice(1).trim();
+      if (!done) p.todo++;
+      for (const [item, re] of CHECK_KEYWORDS) {
+        if (re.test(text)) {
+          checkHits[item] ??= { done: [], notes: [] };
+          checkHits[item].done.push(done);
+          checkHits[item].notes.push(text);
+        }
+      }
+      continue;
+    }
+
+    // 날짜로 시작하는 줄 = 접수 이력
+    const dateM = line.match(/^(\d{2,4}[.\-/]\d{1,2}[.\-/]\d{1,2})\s*(.*)$/);
+    if (dateM && normDate(dateM[1])) {
+      const date = normDate(dateM[1]);
+      const text = dateM[2].replace(/\s*>\s*$/, "").trim();
+      p.history.push({ date, text });
+      if (/접수/.test(text) && date > p.received_at) p.received_at = date;
+      continue;
+    }
+
+    // 금융사 묶음 시작: "BNK캐피탈>"
+    const lenderM = line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>\s*$/);
+    if (lenderM) {
+      lender = lenderM[1].trim();
+      seenLender = true;
+      p.lender = lender;
+      continue;
+    }
+
+    // 견적 줄: "후순위 82% 36,900 / 가용 5,100 / 8.88%"
+    const pct = [...line.matchAll(/([\d.]+)\s*%/g)].map((m) => m[1]);
+    if (lender && pct.length) {
+      const rank = line.match(/(선순위|후순위|[1-9]\s*순위)/)?.[1] ?? "";
+      const limit = line.match(/%\s*([\d,]+)/)?.[1] ?? "";
+      const avail = line.match(/가용\s*([\d,]+)/)?.[1] ?? "";
+      p.quotes.push({
+        lender,
+        rank,
+        ltv: pct[0] + "%",
+        limit_amt: limit,
+        available: avail,
+        rate: pct.length > 1 ? pct[pct.length - 1] + "%" : "",
+      });
+      continue;
+    }
+
+    // 전화 / 통신사 / 신용점수
+    const phoneM = line.match(/01[016789][\s-]?\d{3,4}[\s-]?\d{4}/);
+    if (phoneM && !p.phone) {
+      p.phone = phoneM[0].replace(/[\s-]/g, "").replace(/^(\d{3})(\d{3,4})(\d{4})$/, "$1-$2-$3");
+      p.carrier = line.match(/\b(SKT?|KT|LGU?\+?|LG|알뜰폰?)\b/i)?.[1]?.toUpperCase() ?? "";
+      p.nice = line.match(/\bN\s?(\d{3,4})/)?.[1] ?? "";
+      p.kcb = line.match(/\bK\s?(\d{3,4})/)?.[1] ?? "";
+      phoneIdx = i;
+      continue;
+    }
+
+    // 전화 바로 다음 줄에 이름만 쓴 줄 = 소개자 (예: "이래퍼 팀장")
+    if (i === phoneIdx + 1 && !p.referrer && /^[가-힣][가-힣A-Za-z ·]{0,19}$/.test(line) && !/소개/.test(line)) {
+      p.referrer = line;
+      continue;
+    }
+
+    // 소개자
+    if (/소개/.test(line) && !p.referrer) {
+      p.referrer = line.replace(/^[*\-·\s]+/, "").replace(/\s*소개.*$/, "").trim();
+      continue;
+    }
+
+    // KB 시세 / 면적 / 세대수
+    if (/^KB/i.test(line)) {
+      p.kb_price = line.match(/^KB\S*\s*([\d,]+)/i)?.[1] ?? "";
+      p.area = line.match(/([\d.]+)\s*(㎡|m2|평)/)?.[0]?.replace(/\s/g, "") ?? "";
+      p.households = line.match(/([\d,]+)\s*세대/)?.[1] ?? "";
+      afterKb = true;
+      continue;
+    }
+
+    // 주소
+    if (!p.addr_jibun && /(특별시|광역시|특별자치|[가-힣]+도\s|[가-힣]+시\s)/.test(line) && /(구|군|시|읍|면|동)\s/.test(line)) {
+      p.addr_jibun = line;
+      const next = (lines[i + 1] ?? "").trim();
+      if (/[가-힣0-9]+(로|길)\s*\d+/.test(next)) {
+        p.addr_road = next;
+        i++;
+      }
+      continue;
+    }
+    if (p.addr_jibun && !p.addr_road && /^[가-힣0-9]+(로|길)\s*\d+/.test(line)) {
+      p.addr_road = line;
+      continue;
+    }
+
+    // 기존 대출: KB줄 뒤, 금융사 묶음 앞에서 "금융사 금액" 모양
+    if (afterKb && !seenLender && /^[가-힣A-Za-z][가-힣A-Za-z0-9]*\s+[\d,]{3,}/.test(line)) {
+      loans.push(line);
+      continue;
+    }
+  }
+
+  p.existing_loans = loans.join("\n");
+  p.isCustomer = !!p.name && !!(p.tag || p.role || p.rrn || p.partner || p.referrer || p.phone);
+  for (const [item, h] of Object.entries(checkHits)) {
+    p.checks[item] = { done: h.done.every(Boolean), note: h.notes.join(" / ") };
+  }
+  return p;
+}
+
+/** 메모 첫 줄 (목록에 보여 줄 제목) */
+export function firstLine(body: string): string {
+  return (body.replace(/\r/g, "").split("\n").find((l) => l.trim()) ?? "").trim();
+}

@@ -3,7 +3,6 @@ import {
   allCustomers,
   listCustomers,
   getCustomer,
-  insertCustomer,
   updateCustomer,
   deleteCustomer,
   openCustomerFolder,
@@ -14,36 +13,63 @@ import {
   saveRule,
   deleteRule,
   listQuotes,
-  addQuote,
-  updateQuote,
-  deleteQuote,
   listHistory,
-  addHistory,
   addHistoryOnce,
-  deleteHistory,
+  getDb,
 } from "./db";
 import type { Rule } from "./db";
 import { reportStatus, myStatus, convert, isReportTarget, groupByWrapper, kakaoText, summaryText } from "./report";
 import {
   STATUSES,
-  ACTIVE,
-  RELATIONS,
-  CHECK_ITEMS,
   customerNo,
-  parseChecklist,
   today,
   shortDate,
+  dateDow,
+  getStages,
+  setStages,
+  DEFAULT_STAGES,
+  stageOf,
+  birthdayOf,
+  BIRTHDAY_MSGS,
   daysSince,
 } from "./types";
-import type { Customer, Checklist } from "./types";
+import type { Customer, StageDef } from "./types";
+import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { appVersion, checkOnStart, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
+import {
+  listBoards,
+  createBoard,
+  notesOfBoard,
+  notesWithoutBoard,
+  openNotes,
+  createNote,
+  noteOfCustomer,
+  notesOfCustomer,
+  getNote,
+  updateNote,
+  syncNote,
+  recognizedText,
+  getBoard,
+  COLORS,
+  seedNotesOnce,
+  sampleBody,
+  firstLine,
+  colorOf,
+} from "./notes-db";
+import { parseNote } from "./parse";
+import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDays, addMonths, upcomingHoliday, AFTER_MSGS } from "./schedule";
+import type { SchedEvent } from "./schedule";
+import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
+import { openNoteWindow, openBoardWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
 
-type View = { kind: "dash" } | { kind: "list" } | { kind: "detail"; id: number } | { kind: "settings" };
+type View = { kind: "dash" } | { kind: "list" } | { kind: "memos" } | { kind: "detail"; id: number } | { kind: "settings" };
 
 const state = {
   view: { kind: "dash" } as View,
   query: "",
   filter: "전체",
-  selWrapper: "",
 };
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -99,21 +125,22 @@ async function copyText(text: string) {
 function shell(): void {
   app.innerHTML = `
     <nav class="side" aria-label="주 메뉴">
-      <div class="brand">업무기록 메모</div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span>업무기록 메모</div>
       <button class="nav" data-nav="dash">영업 대시보드</button>
       <button class="nav" data-nav="list">고객 목록</button>
+      <button class="nav" data-nav="memos">스티커 메모</button>
       <div class="side-line"></div>
-      <button class="nav-new" id="new-btn">+ 새 고객 등록</button>
+      <button class="nav-new" id="new-btn" title="Ctrl + N">+ 새 고객 메모</button>
       <div class="grow"></div>
       <button class="nav" data-nav="settings">설정</button>
-      <div class="side-foot">시험판 · 이 PC에만 저장<br/>폰 동기화는 다음 단계</div>
+      <div class="side-foot">시험판 · 이 PC에만 저장</div>
     </nav>
     <main class="main">
-      <div class="top">
-        <label for="search">빠른 검색</label>
-        <input id="search" type="search" placeholder="이름, 전화 뒷자리, 주소, 거래처, 메모 내용" autocomplete="off" />
-        <span class="hint">Ctrl + K</span>
-        <span class="pill-warn">시험판 · 가짜 예시 데이터</span>
+      <div class="top" id="top">
+        <div class="top-slot" id="top-slot"></div>
+        <input id="search" type="search" aria-label="빠른 검색" placeholder="이름, 전화 뒷자리, 주소, 거래처, 메모 내용  (Ctrl+K)" autocomplete="off" />
+        <div class="grow top-gap"></div>
+        <div class="top-extra" id="top-extra"></div>
       </div>
       <div id="content" class="content"></div>
     </main>`;
@@ -127,19 +154,62 @@ function shell(): void {
       go({ kind: "list" });
     }, 150);
   });
-  $("#new-btn").addEventListener("click", newCustomer);
+  $("#new-btn").addEventListener("click", newStickyNote);
   $$<HTMLButtonElement>("[data-nav]").forEach((b) =>
     b.addEventListener("click", () => {
       if (b.dataset.nav === "list") {
         state.query = "";
         search.value = "";
       }
-      go({ kind: b.dataset.nav as "dash" | "list" | "settings" });
+      go({ kind: b.dataset.nav as "dash" | "list" | "memos" | "settings" });
     }),
   );
 }
 
+/** 아침 보고에서 카톡 문구를 펼쳐 둔 소개자 */
+const reportOpenCard = new Set<string>();
+/** 생일 문구: 고객별로 지금 고른 문구 번호 */
+const birthdayPick = new Map<number, number>();
+/** 사후관리 문구 고르기 (키: "고객id:6개월" 또는 "hol") */
+const afterPick = new Map<string, number>();
+let holListOpen = false;
+/** 지우기처럼 되돌리기 어려운 버튼: 첫 번째 누름은 글자만 바꾸고(3초), 한 번 더 누르면 true */
+function armTwice(btn: HTMLButtonElement, armedText: string): boolean {
+  if (btn.dataset.armed === "1") return true;
+  const orig = btn.textContent;
+  btn.dataset.armed = "1";
+  btn.textContent = armedText;
+  setTimeout(() => {
+    btn.dataset.armed = "";
+    btn.textContent = orig;
+  }, 3000);
+  return false;
+}
+
+/** 대시보드 '칸 설정' 열림 */
+let stageEdit = false;
+
+/** 진행 칸 색: 앞 칸일수록 연한 파랑 → 진한 파랑, 맨 끝(기표 완료)은 초록 */
+function segStyle(i: number, last: number): string {
+  if (i === last) return "--seg:#1f8a5b";
+  const t = last <= 1 ? 1 : i / (last - 1);
+  const mix = (a: number, b: number) => Math.round(a + (b - a) * t);
+  const [r, g, b] = [mix(0xc9, 0x24), mix(0xd6, 0x48), mix(0xf6, 0xb8)];
+  return `--seg:rgb(${r},${g},${b})${t < 0.3 ? ";--seg-ink:#17317f" : ""}`;
+}
+
+/** 월 정산 카드에서 보고 있는 달 (YYYY-MM, 비면 이번 달) */
+let settleMonth = "";
 let flushCurrent: (() => Promise<void>) | null = null;
+/** 고객 상세에 보이는 메모를 다른 창에서 고쳤을 때 다시 불러오기 */
+let detailNoteChanged: ((noteId: number) => void) | null = null;
+
+/** 위 줄(40px): 화면 제목 + 개수. 고객 상세는 html로 통째로 채움 */
+function setTop(title: string, count = "", html = "", extra = "") {
+  $("#top").classList.toggle("detail-mode", !!html);
+  $("#top-extra").innerHTML = extra || `<span class="pill-warn">시험판 · 가짜 데이터</span>`;
+  $("#top-slot").innerHTML = html || `<h1>${esc(title)}</h1>${count ? `<span class="cnt">${esc(count)}</span>` : ""}`;
+}
 
 async function go(v: View) {
   // 고객 화면을 떠나기 전에 아직 안 저장된 내용을 먼저 저장
@@ -149,215 +219,575 @@ async function go(v: View) {
     await f();
   }
   state.view = v;
+  detailNoteChanged = null;
   $$<HTMLButtonElement>("[data-nav]").forEach((b) =>
     b.classList.toggle("on", b.dataset.nav === (v.kind === "detail" ? "list" : v.kind)),
   );
   $("#content").scrollTop = 0;
   if (v.kind === "dash") await renderDash();
   else if (v.kind === "list") await renderList();
+  else if (v.kind === "memos") await renderMemos();
   else if (v.kind === "detail") await renderDetail(v.id);
   else await renderSettings();
 }
 
 /* ================= 영업 대시보드 ================= */
 
-function callReason(c: Customer): string | null {
-  const d = daysSince(c.last_contact);
-  if (d === null) return null;
-  if (ACTIVE.includes(c.status) && d > 3) return `${c.status} · ${d}일째 소식 없음`;
-  if (c.status === "보류" && d > 30) return `보류 · ${d}일째, 재상담 시점`;
-  if (!["부결", "기표", "보류"].includes(c.status) && c.reaction >= 3 && d > 14)
-    return `반응도 ${c.reaction} · ${d}일째 연락 없음`;
-  return null;
-}
-
 async function renderDash() {
-  const [all, rules, collapsed] = await Promise.all([allCustomers(), listRules(), getSetting("report_collapsed")]);
-  const repOpen = collapsed !== "1";
+  const [all, rules, foldRaw, colRaw, stagesRaw] = await Promise.all([allCustomers(), listRules(), getSetting("dash_fold"), getSetting("stage_cols"), getSetting("stages")]);
+  setStages(stagesRaw);
+  const SD = getStages();
+  const LAST = SD.length - 1; // 맨 끝 칸 = 기표 완료 칸
+  const ones = SD.map(() => 1);
+  // 진행 단계 칸 너비 (숨형이 경계를 끌어서 조정, 설정에 저장). 칸 비율
+  let stageCols: number[] = [];
+  try {
+    stageCols = JSON.parse(colRaw || "[]");
+  } catch {
+    /* 깨졌으면 같은 너비 */
+  }
+  if (stageCols.length !== SD.length || stageCols.some((n) => !(n > 0))) stageCols = ones;
+  const colTpl = (w: number[]) => w.map((n) => `minmax(90px, ${n}fr)`).join(" ");
+  // 접어 둔 카드 목록 (설정에 저장). 카드 이름: stages(진행 중 고객·일정), bday, after, docs, report
+  let folded: string[] = [];
+  try {
+    folded = JSON.parse(foldRaw || "[]");
+  } catch {
+    /* 깨졌으면 모두 펼침 */
+  }
+  const isOpen = (k: string) => !folded.includes(k);
+  const foldBtn = (k: string, title: string) =>
+    `<button class="fold" data-fold="${k}" aria-expanded="${isOpen(k)}"><span class="chev${isOpen(k) ? " on" : ""}" aria-hidden="true"></span>${title}</button>`;
+  const repOpen = isOpen("report");
   const now = today();
 
-  const callList = all
-    .map((c) => ({ c, why: callReason(c) }))
-    .filter((x) => x.why)
-    .sort((a, b) => (daysSince(b.c.last_contact) ?? 0) - (daysSince(a.c.last_contact) ?? 0));
-  const openChecks: { c: Customer; item: string }[] = [];
-  for (const c of all.filter((c) => ACTIVE.includes(c.status))) {
-    const ck = parseChecklist(c.checklist);
-    for (const k of CHECK_ITEMS) if (!ck[k]?.done) openChecks.push({ c, item: k });
-  }
-  const active = all.filter((c) => ACTIVE.includes(c.status)).length;
   const month = now.slice(0, 7);
+  // 진행 중 = 맨 끝 칸 앞까지. 기표 완료(맨 끝 칸)는 이번 달 것만 보여 줌
+  const staged = all
+    .map((c) => ({ c, st: stageOf(c) }))
+    .filter((x) => x.st >= 0 && (x.st < LAST || (x.c.changed_at || x.c.updated_at).startsWith(month)));
+  const active = staged.filter((x) => x.st < LAST).length;
   const monthDone = all.filter((c) => c.status === "기표" && (c.changed_at || c.updated_at).startsWith(month)).length;
 
   // 아침 보고
-  const targets = all.filter(isReportTarget).sort((a, b) => a.name.localeCompare(b.name, "ko"));
-  const groups = groupByWrapper(targets);
-  if (!groups.find(([w]) => w === state.selWrapper)) state.selWrapper = groups[0]?.[0] ?? "";
-  const sel = groups.find(([w]) => w === state.selWrapper);
+  // 정렬: 대출 절차 역순(기표 완료 → 접수·신용조회). 같은 단계는 이름순
+  const rank = (c: Customer) => stageOf(c);
+  const targets = all
+    .filter(isReportTarget)
+    .sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, "ko"));
+  // 소개자 카드도 가장 앞선 단계의 고객이 있는 순서로
+  const groups = groupByWrapper(targets).sort(
+    (a, b) => Math.max(...b[1].map(rank)) - Math.max(...a[1].map(rank)) || a[0].localeCompare(b[0], "ko"),
+  );
   const changedN = targets.filter((c) => c.changed_at === now).length;
-  const kakao = sel ? kakaoText(sel[1], rules) : "보고할 고객이 없습니다.";
 
-  // 거래처별 진행 현황
-  const cols: [string, string[]][] = [
-    ["상담", ["상담"]],
-    ["접수", ["서류준비중", "접수"]],
-    ["승인", ["승인"]],
-    ["기표", ["기표"]],
-    ["부결·보류", ["부결", "보류"]],
-  ];
-  const byPartner = new Map<string, Customer[]>();
-  for (const c of all) {
-    const k = c.relation === "거래처" ? c.partner || "(거래처 미입력)" : c.relation || "(관계 미입력)";
-    if (!byPartner.has(k)) byPartner.set(k, []);
-    byPartner.get(k)!.push(c);
-  }
-
+  const birthdays = all.filter((c) => {
+    const b = birthdayOf(c.rrn);
+    const t = new Date();
+    return b && b.m === t.getMonth() + 1 && b.d === t.getDate();
+  });
+  const stagesOf = (evFirst: (c: Customer) => string) => SD.map((d, i) => ({
+    label: d.name,
+    list: staged
+      .filter((x) => x.st === i)
+      .map((x) => x.c)
+      .sort(
+        (a, b) =>
+          (evFirst(a) || "9999").localeCompare(evFirst(b) || "9999") ||
+          (daysSince(b.last_contact) ?? 0) - (daysSince(a.last_contact) ?? 0),
+      ),
+  }));
   const ruleText = rules.length
     ? rules.map((r) => `<b>${esc(r.abbr)}</b> → ${esc(r.report)}`).join(", ")
     : "아직 없음";
 
-  $("#content").innerHTML = `
-    <section class="page">
-      <div class="page-head"><h1>영업 대시보드</h1><span class="muted">${esc(
-        new Date().toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "short" }),
-      )}</span></div>
-      <div class="stats">
-        <div class="stat"><div>오늘 연락할 고객</div><b class="blue">${callList.length}명</b></div>
-        <div class="stat"><div>미완료 체크리스트</div><b class="amber">${openChecks.length}건</b></div>
-        <div class="stat"><div>진행 중 (서류·접수·승인)</div><b>${active}명</b></div>
-        <div class="stat"><div>이번 달 기표</div><b>${monthDone}명</b></div>
-      </div>
+  // 기표·자서 일정: 고객 메모에서 읽음 (오늘부터 7일 뒤까지)
+  const byId = new Map(all.map((c) => [c.id, c]));
+  const noteRows = await getDb().select<{ customer_id: number; body: string; updated_at: string }[]>(
+    "SELECT customer_id, body, updated_at FROM notes WHERE customer_id IS NOT NULL",
+  );
+  const weekEnd = addDays(now, 7);
+  const evSeen = new Set<string>();
+  const events: (SchedEvent & { c: Customer })[] = [];
+  for (const n of noteRows) {
+    const c = byId.get(n.customer_id);
+    if (!c) continue;
+    for (const e of parseSchedule(n.body, baseOf(n.updated_at))) {
+      const k = `${c.id}|${e.kind}|${e.date}|${e.time}`;
+      if (e.date < now || e.date > weekEnd || evSeen.has(k)) continue;
+      evSeen.add(k);
+      events.push({ ...e, c });
+    }
+  }
+  events.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || a.c.name.localeCompare(b.c.name, "ko"));
+  const tomorrow = addDays(now, 1);
+  const todayGp = events.filter((e) => e.date === now && e.kind === "기표").length;
+  const todayJs = events.filter((e) => e.date === now && e.kind === "자서").length;
+  // 일정은 진행 중 고객 칸의 그 고객 줄에 붙여 보여 줌 (따로 칸 없음)
+  const evOf = new Map<number, (SchedEvent & { c: Customer })[]>();
+  for (const e of events) evOf.set(e.c.id, [...(evOf.get(e.c.id) ?? []), e]);
+  const whenText = (e: SchedEvent) =>
+    [e.date === now ? "오늘" : e.date === tomorrow ? "내일" : dayLabel(e.date).replace("일(", "("), e.time.replace(":", ""), e.trip ? "출" : ""].filter(Boolean).join(" ");
+  const evTag = (e: SchedEvent) =>
+    `<span class="evt ${e.kind === "기표" ? "gp" : "js"}${e.date === now ? " now" : ""}" title="${esc(e.raw)}">${e.kind} ${esc(whenText(e))}</span>`;
+  const stagedIds = new Set(staged.map((x) => x.c.id));
+  // 진행 중 칸에 없는 고객의 일정(상담·보류 등)은 아래 한 줄로
+  const otherEv = events.filter((e) => !stagedIds.has(e.c.id));
+  const stages = stagesOf((c) => { const l = evOf.get(c.id); return l ? l[0].date + l[0].time : ""; });
 
-      <div class="card report">
-        <div class="report-head">
-          <button class="fold" id="fold" aria-expanded="${repOpen}"><span class="arrow">${repOpen ? "▼" : "▶"}</span>
-            <span>아침 보고 · 래퍼별 진행 상황</span></button>
-          <span class="pill-dark">BNK 직접 진행</span>
-          <span class="muted small">래퍼 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명${
-            repOpen ? "" : " (눌러서 펼치기)"
-          }</span>
-        </div>
+  // 사후관리: 기표한 날(메모 접수 이력의 "기표" 줄 → 없으면 기표로 바뀐 날)에서 6개월·1년
+  const gpRows = await getDb().select<{ customer_id: number; d: string }[]>(
+    "SELECT customer_id, MAX(date) AS d FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '사후관리%' GROUP BY customer_id",
+  );
+  const doneRows = await getDb().select<{ customer_id: number; text: string }[]>("SELECT customer_id, text FROM history WHERE text LIKE '사후관리%'");
+  const contacted = new Set(doneRows.map((r) => `${r.customer_id}|${r.text}`));
+  const gpDate = new Map(gpRows.map((r) => [r.customer_id, r.d]));
+  const executed = all.filter((c) => c.status === "기표");
+  const afters: { c: Customer; label: string; gp: string; ann: string }[] = [];
+  for (const c of executed) {
+    const gp = gpDate.get(c.id) || (c.changed_at || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(gp)) continue;
+    for (const [label, m] of [["6개월", 6], ["1년", 12]] as const) {
+      const ann = addMonths(gp, m);
+      if (ann >= addDays(now, -14) && ann <= addDays(now, 3) && !contacted.has(`${c.id}|사후관리 ${label} 연락`)) afters.push({ c, label, gp, ann });
+    }
+  }
+  afters.sort((a, b) => a.ann.localeCompare(b.ann));
+  const hol = upcomingHoliday(now, 14);
+  const holLeft = hol ? (daysSince(hol.date) ?? 0) * -1 : 0;
+  const afterN = afters.length + (hol && executed.length ? 1 : 0);
+  const pickMsg = (key: string, list: string[], seed: number) => list[(afterPick.get(key) ?? seed) % list.length];
+  const annTag = (ann: string) => {
+    const dd = daysSince(ann) ?? 0;
+    return dd === 0 ? "오늘" : dd === -1 ? "내일" : dd < 0 ? `${-dd}일 뒤` : `${dd}일 지남`;
+  };
+
+  // 금액 (만원): 메모에서 가장 먼저 나온 견적 금액 = 진행금액. 기표 고객은 이 금액을 기표금액으로 봄 (시안)
+  const qRows = await getDb().select<{ customer_id: number; limit_amt: string }[]>("SELECT customer_id, limit_amt FROM quotes ORDER BY id");
+  const amtMap = new Map<number, number>();
+  for (const q of qRows) {
+    const n = Number(String(q.limit_amt).replace(/[^\d]/g, ""));
+    if (!amtMap.has(q.customer_id) && n) amtMap.set(q.customer_id, n);
+  }
+  const amtOf = (c: Customer) => amtMap.get(c.id) ?? 0;
+  const won = (n: number) => n.toLocaleString("ko-KR");
+  // 만원 → "1억 4,000만" / "2억" / "9,800만" (딱 떨어지는 억은 "만"을 붙이지 않음)
+  const eok = (n: number) => (n >= 10000 ? `${Math.floor(n / 10000)}억${n % 10000 ? ` ${won(n % 10000)}만` : ""}` : `${won(n)}만`);
+  // 월 정산: 기표일(접수 이력 '기표' 줄 → 없으면 기표로 바뀐 날)로 달을 나눔
+  const sm = settleMonth || month;
+  // 기표일: 접수 이력 '기표' 줄 → 내 메모 상태의 "18(금) 기표" → 기표로 바뀐 날
+  const gpOf = (c: Customer) =>
+    gpDate.get(c.id) ||
+    parseSchedule(c.sub_status || "", baseOf(c.changed_at || c.updated_at)).find((e) => e.kind === "기표")?.date ||
+    (c.changed_at || c.updated_at || "").slice(0, 10);
+  const months: string[] = [];
+  for (let k = 2; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
+  const byMonth = months.map((m) => {
+    const list = executed.filter((c) => gpOf(c).startsWith(m));
+    return { m, n: list.length, sum: list.reduce((t, c) => t + amtOf(c), 0) };
+  });
+  const smList = executed.filter((c) => gpOf(c).startsWith(sm)).sort((a, b) => gpOf(a).localeCompare(gpOf(b)));
+  const smSum = smList.reduce((t, c) => t + amtOf(c), 0);
+  const activeSum = staged.filter((x) => x.st < LAST).reduce((t, x) => t + amtOf(x.c), 0);
+  const maxM = Math.max(1, ...byMonth.map((b) => b.sum));
+
+  // 받은 서류 자동 정리
+  const ds = await docSettings();
+  const docs = await docLists();
+  const nameSorted = [...all].sort((a, b) => a.name.localeCompare(b.name, "ko") || a.id - b.id);
+  const custOpt = (c: Customer) => `<option value="${c.id}">${esc(c.name)} · ${esc(c.phone.slice(-4) || customerNo(c.id))}</option>`;
+  const docReason = (r: string) =>
+    r === "nomatch" ? "파일 이름에서 고객을 못 찾음" : r.startsWith("dup:") ? `${esc(r.slice(4))} 고객이 여러 명` : r === "undone" ? "되돌린 서류" : esc(r);
+  const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+  const d = new Date();
+  setTop(
+    "영업 대시보드",
+    `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${"일월화수목금토"[d.getDay()]})`,
+    "",
+    `${todayGp ? `<span class="stat-in">오늘 기표 <b>${todayGp}</b>건</span><span class="muted">·</span>` : ""}<span class="stat-in">진행 중 <b>${active}</b>명</span><span class="muted">·</span>
+    <span class="stat-in">이번 달 기표 <b>${monthDone}</b>명</span>`,
+  );
+  $("#content").innerHTML = `
+    <div class="dash">
+      <section class="box stages-box"><div class="bh">${foldBtn("stages", "진행 중 고객 · 일정")} <span class="muted thin">${active}명${
+            todayGp || todayJs ? ` · <b class="ink">오늘 ${[todayGp ? `기표 ${todayGp}` : "", todayJs ? `자서 ${todayJs}` : ""].filter(Boolean).join(" · ")}</b>` : ""
+          } · 7일 안 일정 ${events.length}건 · ${esc(SD[LAST].name)}는 이번 달만</span><button class="b xs stage-cfg-btn${stageEdit ? " on" : ""}" id="stage-cfg">칸 설정</button></div>
+          ${
+            stageEdit
+              ? `<div class="stage-cfg">
+            <table><thead><tr><th></th><th>칸 제목</th><th>내 메모 상태에 이 글자가 있으면 (쉼표로 여러 개)</th><th>못 찾으면 진행 상태가</th><th></th></tr></thead><tbody>${SD.map(
+              (d, i) => `<tr><td class="mvc"><button class="b xs" data-smv="${i}:-1" ${i === 0 ? "disabled" : ""} aria-label="앞으로">◀</button><button class="b xs" data-smv="${i}:1" ${i === LAST ? "disabled" : ""} aria-label="뒤로">▶</button></td>
+              <td><input class="in" data-sf="${i}:name" value="${esc(d.name)}" /></td><td><input class="in" data-sf="${i}:keys" value="${esc(d.keys)}" placeholder="예: 신조완료, 신조" /></td>
+              <td><input class="in" data-sf="${i}:status" value="${esc(d.status)}" placeholder="예: 승인" /></td><td><button class="b xs" data-sdel="${i}" ${SD.length <= 2 ? "disabled" : ""}>삭제</button></td></tr>`,
+            ).join("")}</tbody></table>
+            <div class="stage-cfg-foot"><button class="b xs p" id="stage-add">+ 칸 추가</button><button class="b xs" id="stage-reset">기본 7칸으로</button>
+            <span class="muted tiny">새 칸은 맨 끝 칸 앞에 생깁니다. 맨 끝 칸은 기표 완료 칸(이번 달 것만, 기표일·기표 금액)으로 씁니다. 글자가 여러 칸에 맞으면 더 길게 맞는 칸으로 갑니다.</span>
+            <button class="b xs" id="stage-close" style="margin-left:auto">닫기</button></div></div>`
+              : ""
+          }
+          ${isOpen("stages") ? `<div class="stages" style="grid-template-columns:${colTpl(stageCols)}">${stages
+            .map(
+              (g, i) => `<div class="stage" style="${segStyle(i, LAST)}">${i < LAST ? `<span class="stage-rz" data-rz="${i}" title="끌어서 칸 너비 조절 · 두 번 누르면 같은 너비로"></span>` : ""}<div class="stage-h"><span class="stage-no">${i + 1}</span><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
+              <div class="stage-sum"><span>${i === LAST ? "기표" : "진행"}</span><b>${((n) => (n ? eok(n) : "—"))(g.list.reduce((t, c) => t + amtOf(c), 0))}</b></div>
+              <div class="stage-body">${
+                g.list.length
+                  ? g.list
+                      .map((c) => {
+                        const sub = [c.wrapper || c.referrer, i === LAST ? "" : c.sub_status].filter(Boolean).join(" · "); // 기표 완료 칸은 이름 옆에 기표일이 있으니 상태 글은 뺌
+                        const ev = evOf.get(c.id) ?? [];
+                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}${ev.map(evTag).join("")}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
+                      })
+                      .join("")
+                  : `<div class="empty small">없음</div>`
+              }</div></div>`,
+            )
+            .join("")}</div>${
+            otherEv.length
+              ? `<div class="ev-other"><span class="muted">그 외 일정</span>${otherEv
+                  .map((e) => `<a href="#" class="ev-o" data-open="${e.c.id}"><b>${esc(e.c.name)}</b>${evTag(e)}</a>`)
+                  .join("")}</div>`
+              : ""
+          }` : ""}</section>
+      <section class="box"><div class="bh">${foldBtn("settle", "월 정산 · 기표 금액")} <span class="muted thin">단위 만원 · 진행 중 합계 ${eok(activeSum)}</span>
+        <span class="settle-nav"><button class="b" data-sm="-1" aria-label="이전 달">‹</button><b>${Number(sm.slice(0, 4))}년 ${Number(sm.slice(5))}월</b><button class="b" data-sm="1" aria-label="다음 달"${sm >= month ? " disabled" : ""}>›</button></span></div>
         ${
-          repOpen
-            ? `<div class="report-body">
-          <div class="report-left">
-            <div class="rep-cols"><span class="c-name">고객</span><span class="c-in">내 메모 상태 (자세히)</span><span class="c-arrow"></span><span class="c-in">거래처 보고 문구 (간단히)</span></div>
-            <div class="rep-box">
-              ${
-                groups.length
-                  ? groups
+          isOpen("settle")
+            ? `<div class="settle">
+          <div class="settle-left">
+            <div class="settle-kpi"><div><small>${Number(sm.slice(5))}월 기표</small><b>${smList.length}<i>건</i></b></div><div><small>${Number(sm.slice(5))}월 기표 금액</small><b>${eok(smSum)}</b></div></div>
+            <div class="mchart" role="img" aria-label="최근 3개월 월별 기표 금액">${byMonth
+              .map(
+                (b) => `<div class="mcol${b.m === sm ? " on" : ""}" title="${Number(b.m.slice(5))}월 · ${b.n}건 · ${won(b.sum)}만"><span class="mtrack"><span class="mbar" style="height:${Math.round((b.sum / maxM) * 100)}%"><span class="mv">${b.sum ? eok(b.sum).replace(/만$/, "") : ""}</span></span></span><span class="ml">${Number(b.m.slice(5))}월</span></div>`,
+              )
+              .join("")}</div>
+          </div>
+          <div class="settle-right">
+            <table class="settle-t"><thead><tr><th>기표일</th><th>고객</th><th>금융사</th><th>소개자</th><th class="r">기표 금액</th></tr></thead><tbody>${
+              smList.length
+                ? smList
+                    .map(
+                      (c) => `<tr><td>${esc(mdLabel(gpOf(c)))}</td><td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td><td>${esc(c.lender)}</td><td>${esc(c.wrapper || c.referrer)}</td><td class="r">${amtOf(c) ? won(amtOf(c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
+                    )
+                    .join("")
+                : `<tr><td colspan="5" class="muted">이 달 기표 고객이 없습니다</td></tr>`
+            }</tbody>${smList.length ? `<tfoot><tr><td colspan="4">합계 ${smList.length}건</td><td class="r">${won(smSum)}</td></tr></tfoot>` : ""}</table>
+          </div></div>`
+            : ""
+        }</section>
+      <section class="box"><div class="bh">${foldBtn("bday", "오늘 생일")} <span class="muted thin">${birthdays.length}명</span></div>
+        ${
+          !isOpen("bday")
+            ? ""
+            : birthdays.length
+            ? birthdays
+                .map((c) => {
+                  const i = birthdayPick.get(c.id) ?? c.id % BIRTHDAY_MSGS.length;
+                  const text = BIRTHDAY_MSGS[i % BIRTHDAY_MSGS.length].replace("{이름}", c.name);
+                  return `<div class="bday"><div class="bday-who"><a href="#" data-open="${c.id}"><b>${esc(c.name)}</b></a><span class="muted">${esc(c.phone)}</span></div>
+                  <textarea data-btext="${c.id}" spellcheck="false" aria-label="${esc(c.name)} 생일 문자">${esc(text)}</textarea>
+                  <div class="bday-btn"><button class="b" data-bmsg="${c.id}">다른 문구</button><button class="b p" data-bcopy="${c.id}">복사</button></div></div>`;
+                })
+                .join("")
+            : `<div class="empty small" style="padding:8px">오늘 생일인 고객이 없습니다</div>`
+        }
+      </section>
+      <section class="box after"><div class="bh">${foldBtn("after", "사후관리")} <span class="muted thin">${afterN}건</span></div>
+        ${
+          !isOpen("after")
+            ? ""
+            : afterN
+            ? `${
+                hol && executed.length
+                  ? `<div class="bday hol"><div class="bday-who col"><span><b>${hol.kind} 인사</b><span class="tag warm">${mdLabel(hol.date)}${holLeft ? ` · ${holLeft}일 남음` : " · 오늘"}</span></span>
+                    <span class="muted tiny">기표 고객 ${executed.length}명</span></div>
+                  <textarea data-atext="hol" spellcheck="false" aria-label="${hol.kind} 인사 문자">${esc(pickMsg("hol", AFTER_MSGS[hol.kind], 0))}</textarea>
+                  <div class="bday-btn"><button class="b" data-amsg="hol" data-akind="${hol.kind}">다른 문구</button><button class="b p" data-acopy="hol">복사</button><button class="b" id="hol-list" aria-expanded="${holListOpen}">명단</button></div></div>
+                  ${
+                    holListOpen
+                      ? `<div class="hol-list">${executed
+                          .map((c) => `<a href="#" data-open="${c.id}"><b>${esc(c.name)}</b> <span class="muted">${esc(c.phone)}</span></a>`)
+                          .join("")}<button class="b xs" id="hol-phones">전화번호 복사</button></div>`
+                      : ""
+                  }`
+                  : ""
+              }${afters
+                .map((a) => {
+                  const key = `${a.c.id}:${a.label}`;
+                  const text = pickMsg(key, AFTER_MSGS[a.label], a.c.id).replace(/\{이름\}/g, a.c.name);
+                  return `<div class="bday"><div class="bday-who col"><span><a href="#" data-open="${a.c.id}"><b>${esc(a.c.name)}</b></a><span class="tag">${a.label} · ${annTag(a.ann)}</span></span>
+                  <span class="muted tiny">${esc([dateDow(a.gp) + " 기표", a.c.lender, a.c.phone].filter(Boolean).join(" · "))}</span></div>
+                  <textarea data-atext="${key}" spellcheck="false" aria-label="${esc(a.c.name)} 사후관리 문자">${esc(text)}</textarea>
+                  <div class="bday-btn"><button class="b" data-amsg="${key}" data-akind="${a.label}">다른 문구</button><button class="b p" data-acopy="${key}">복사</button><button class="b" data-adone="${key}">연락함</button></div></div>`;
+                })
+                .join("")}`
+            : `<div class="empty small" style="padding:8px">지금 연락할 사후관리 고객이 없습니다</div>`
+        }
+      </section>
+      <section class="box"><div class="bh">${foldBtn("docs", "받은 서류 자동 정리")}
+          <span class="muted thin">${ds.on ? `오늘 옮긴 서류 ${docs.moved.length}개 · 확인 필요 ${docs.pending.length}개` : "꺼짐"}</span><span class="grow"></span>
+          ${ds.on ? `<button class="b xs" id="doc-open">다운로드 폴더 열기</button>` : `<button class="b xs p" id="doc-on">켜기</button>`}</div>
+        ${
+          isOpen("docs") && (ds.on || docs.pending.length)
+            ? `<div class="files"><div><div class="sub-h">오늘 옮긴 서류</div>${
+                docs.moved.length
+                  ? docs.moved
                       .map(
-                        ([w, cs]) => `<div class="rep-group ${w === state.selWrapper ? "on" : ""}">
-                <button class="rep-pick" data-pick="${esc(w)}"><b>${esc(w)}</b><span class="muted small">고객 ${
-                  cs.length
-                }명</span><span class="rep-hint">${w === state.selWrapper ? "오른쪽에 표시 중" : "문구 보기"}</span></button>
-                ${cs
-                  .map(
-                    (c) => `<div class="rep-row">
-                  <a href="#" class="c-name" data-open="${c.id}">${esc(c.name)}</a>
-                  <input class="c-in" data-memo="${c.id}" aria-label="${esc(c.name)} 내 메모 상태" value="${esc(myStatus(c))}" />
-                  <span class="c-arrow" aria-hidden="true">→</span>
-                  <input class="c-in rep-out" data-rep="${c.id}" aria-label="${esc(c.name)} 거래처 보고 문구" value="${esc(
-                    reportStatus(c, rules),
-                  )}" />
-                  ${c.changed_at === now ? `<span class="pill-new">오늘 바뀜</span>` : ""}
-                </div>`,
-                  )
-                  .join("")}
-              </div>`,
+                        (r) => `<div class="f-row"><div class="fn">${esc(r.name)}<div class="to" title="${esc(r.dest_path)}">→ ${esc(r.dest_path)} · ${esc(r.at.slice(11, 16))}</div></div>
+                  <button class="b xs" data-dundo="${r.id}">되돌리기</button></div>`,
                       )
                       .join("")
-                  : `<p class="muted pad">보고할 고객이 없습니다. 기표 금융사가 BNK이고 서류준비중~기표 상태인 고객이 여기 나와요.</p>`
-              }
-            </div>
-          </div>
-          <div class="report-right">
-            <div class="muted"><b class="ink">${esc(state.selWrapper || "-")}</b>에게 보낼 카톡</div>
-            <div class="kakao" id="kakao">${esc(kakao)}</div>
-            <div class="btn-row">
-              <button class="btn-primary" id="copy-one" ${sel ? "" : "disabled"}>이 문구 복사</button>
-              <button class="btn" id="copy-all" ${groups.length ? "" : "disabled"}>전체 요약 복사 (내 메모용)</button>
-            </div>
-            <div id="copy-msg"></div>
-            <div class="muted small">복사한 뒤 카톡 대화방에 붙여넣기(Ctrl+V)만 하면 돼요. 복사한 날짜는 고객 접수 이력에 자동으로 남아요.</div>
-            <div class="rule-note">자동 변환 규칙: ${ruleText}<br/>규칙은 <a href="#" id="to-settings">설정</a>에서 더 추가할 수 있어요. 변환된 문구도 직접 고칠 수 있어요.</div>
-          </div>
+                  : `<div class="empty small" style="padding:8px">없음</div>`
+              }</div>
+              <div><div class="sub-h">확인이 필요한 서류</div>${
+                docs.pending.length
+                  ? docs.pending
+                      .map((r) => {
+                        const same = r.reason.startsWith("dup:") ? all.filter((c) => c.name === r.reason.slice(4)) : [];
+                        return `<div class="f-row"><div class="fn">${esc(fileName(r.src_path))}<div class="to">${docReason(r.reason)}</div></div>
+                    <span class="f-act"><select data-dsel="${r.id}" aria-label="옮길 고객"><option value="">고객 고르기</option>${same.map(custOpt).join("")}${
+                          same.length ? `<option disabled>──────</option>` : ""
+                        }${nameSorted.map(custOpt).join("")}</select><button class="b xs p" data-dmove="${r.id}">옮기기</button><button class="b xs" data-dignore="${r.id}">무시</button></span></div>`;
+                      })
+                      .join("")
+                  : `<div class="empty small" style="padding:8px">없음</div>`
+              }</div></div>`
+            : ""
+        }
+      </section>
+      <div class="dash-2">
+        <section class="box">
+        <div class="bh">${foldBtn("report", "아침 보고 · 소개자별")}
+          <span class="chip dark">BNK 직접 진행</span>
+          <span class="muted thin">소개자 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span>
+          <span class="grow"></span><button class="b xs" id="copy-all" ${groups.length ? "" : "disabled"}>전체 요약 복사</button></div>
+        ${
+          repOpen
+            ? `<div class="rep-grid">${
+                groups.length
+                  ? [0, 1, 2, 3, 4]
+                      .map(
+                        (col) =>
+                          `<div class="rep-col">${groups
+                            .filter((_, gi) => gi % 5 === col) // 왼쪽→오른쪽으로 차례로 놓고, 각 줄은 위에서 아래로 빈틈없이
+                            .map(([w, cs]) => {
+                        const open = reportOpenCard.has(w);
+                        return `<div class="rg ${open ? "open" : ""}">
+              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b><span class="muted thin">${cs.length}</span>
+                <button class="b xs" data-rtoggle="${esc(w)}" title="보낼 카톡 문구 보기" aria-expanded="${open}"><span class="chev sm${open ? " on" : ""}" aria-hidden="true"></span></button>
+                <button class="b xs p" data-rcopy="${esc(w)}">카톡 복사</button></div>
+              ${cs
+                .map(
+                  (c) => `<div class="rg-row"><a href="#" data-open="${c.id}">${esc(c.name)}</a>
+                <span class="memo-edit" contenteditable="plaintext-only" spellcheck="false" data-memo="${c.id}" title="눌러서 고치기">${esc(myStatus(c))}</span>${
+                    c.changed_at === now ? `<span class="dot-new" title="오늘 바뀜">●</span>` : ""
+                  }</div>`,
+                )
+                .join("")}
+              ${open ? `<div class="kk">${esc(kakaoText(cs, rules))}</div>` : ""}</div>`;
+                            })
+                            .join("")}</div>`,
+                      )
+                      .join("")
+                  : `<div class="empty small" style="padding:8px">보고할 고객이 없습니다</div>`
+              }</div>
+          <div class="rep-foot"><span class="muted tiny">자동 변환: ${ruleText} · <a href="#" id="to-settings">규칙 설정</a></span>
+            <span class="grow"></span><span id="copy-msg" class="saved"></span></div>
         </div>`
             : ""
         }
+      </section>
       </div>
-
-      <div class="two">
-        <div class="card grow1">
-          <h2>연락할 고객</h2>
-          <p class="muted small">반응도 3 이상인데 마지막 연락이 14일 넘은 고객, 진행 중인데 3일 넘게 소식 없는 고객</p>
-          <div class="call-list">
-            ${
-              callList.length
-                ? callList
-                    .slice(0, 12)
-                    .map(
-                      ({ c, why }) => `<div class="call-row">
-              <button class="rowlink" data-open="${c.id}">${esc(c.name)}</button>
-              <span class="muted small">${customerNo(c.id)}</span>${chip(c.status)}
-              <span class="muted small push">${esc(why)}</span></div>`,
-                    )
-                    .join("") + (callList.length > 12 ? `<div class="muted small pad-top">외 ${callList.length - 12}명</div>` : "")
-                : `<p class="muted">지금 연락할 고객이 없어요.</p>`
-            }
-          </div>
-        </div>
-        <div class="card grow1">
-          <h2>미완료 체크리스트</h2>
-          <div class="todo">
-            ${
-              openChecks.length
-                ? openChecks
-                    .slice(0, 8)
-                    .map(
-                      ({ c, item }) => `<div class="todo-row"><span class="amber">□</span><span class="grow">${esc(item)}</span>
-                <a href="#" class="muted small" data-open="${c.id}">${esc(c.name)} ${customerNo(c.id)}</a></div>`,
-                    )
-                    .join("") +
-                  (openChecks.length > 8 ? `<div class="muted small pad-top">외 ${openChecks.length - 8}건 더 있음</div>` : "")
-                : `<p class="muted">진행 중 고객의 체크리스트가 모두 끝났어요.</p>`
-            }
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2>거래처별 진행 현황</h2>
-        <div class="scroll-x"><table class="t">
-          <thead><tr><th>거래처 / 관계</th>${cols.map(([l]) => `<th>${l}</th>`).join("")}<th>합계</th></tr></thead>
-          <tbody>${[...byPartner.entries()]
-            .sort((a, b) => b[1].length - a[1].length)
-            .map(
-              ([p, cs]) =>
-                `<tr><th scope="row">${esc(p)}</th>${cols
-                  .map(([, ss]) => `<td>${cs.filter((c) => ss.includes(c.status)).length}</td>`)
-                  .join("")}<td><b>${cs.length}</b></td></tr>`,
-            )
-            .join("")}</tbody>
-        </table></div>
-      </div>
-    </section>`;
+    </div>`;
 
   const content = $("#content");
-  $("#fold").addEventListener("click", async () => {
-    await setSetting("report_collapsed", repOpen ? "1" : "0");
+  // 칸 설정: 제목·글자·진행 상태 바꾸기, 순서, 추가·삭제 (바로 저장)
+  const saveStages = async (d: StageDef[], resetWidth: boolean) => {
+    await setSetting("stages", JSON.stringify(d));
+    if (resetWidth) await setSetting("stage_cols", "");
+    renderDash();
+  };
+  $("#stage-cfg", content)?.addEventListener("click", () => {
+    stageEdit = !stageEdit;
     renderDash();
   });
+  $("#stage-close", content)?.addEventListener("click", () => {
+    stageEdit = false;
+    renderDash();
+  });
+  $$<HTMLInputElement>("[data-sf]", content).forEach((inp) =>
+    inp.addEventListener("change", () => {
+      const [i, k] = inp.dataset.sf!.split(":");
+      const d = SD.map((x) => ({ ...x }));
+      (d[Number(i)] as unknown as Record<string, string>)[k] = inp.value.trim() || (k === "name" ? `칸 ${Number(i) + 1}` : "");
+      saveStages(d, false);
+    }),
+  );
+  $$<HTMLButtonElement>("[data-smv]", content).forEach((b) =>
+    b.addEventListener("click", () => {
+      const [i, dir] = b.dataset.smv!.split(":").map(Number);
+      const d = SD.map((x) => ({ ...x }));
+      [d[i], d[i + dir]] = [d[i + dir], d[i]];
+      saveStages(d, true);
+    }),
+  );
+  $$<HTMLButtonElement>("[data-sdel]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const i = Number(b.dataset.sdel);
+      if (!armTwice(b, "한 번 더 누르면 삭제")) return;
+      saveStages(SD.filter((_, j) => j !== i), true);
+    }),
+  );
+  $("#stage-add", content)?.addEventListener("click", () => {
+    const d = SD.map((x) => ({ ...x }));
+    d.splice(LAST, 0, { name: "새 칸", keys: "", status: "" });
+    saveStages(d, true);
+  });
+  $<HTMLButtonElement>("#stage-reset", content)?.addEventListener("click", (e) => {
+    if (!armTwice(e.currentTarget as HTMLButtonElement, "한 번 더 누르면 되돌림")) return;
+    saveStages(DEFAULT_STAGES, true);
+  });
+  // 진행 단계 칸 너비: 경계를 끌면 양옆 두 칸만 바뀜, 놓으면 저장. 두 번 누르면 모두 같은 너비
+  const stagesEl = $(".stages", content) as HTMLElement | null;
+  $$<HTMLElement>("[data-rz]", content).forEach((h) => {
+    h.addEventListener("dblclick", async () => {
+      await setSetting("stage_cols", JSON.stringify(ones));
+      if (stagesEl) stagesEl.style.gridTemplateColumns = colTpl(ones);
+    });
+    h.addEventListener("mousedown", (e) => {
+      if (!stagesEl) return;
+      e.preventDefault();
+      const i = Number(h.dataset.rz);
+      const px = [...stagesEl.children].map((c) => (c as HTMLElement).getBoundingClientRect().width);
+      const x0 = e.clientX;
+      const pair = px[i] + px[i + 1];
+      document.body.classList.add("col-resizing");
+      const move = (ev: MouseEvent) => {
+        const a = Math.min(pair - 90, Math.max(90, px[i] + ev.clientX - x0));
+        const w = [...px];
+        w[i] = a;
+        w[i + 1] = pair - a;
+        stageCols = w.map((n) => Math.round(n));
+        stagesEl.style.gridTemplateColumns = colTpl(stageCols);
+      };
+      const up = async () => {
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+        document.body.classList.remove("col-resizing");
+        await setSetting("stage_cols", JSON.stringify(stageCols));
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+    });
+  });
+  $$<HTMLButtonElement>("[data-sm]", content).forEach((b) =>
+    b.addEventListener("click", () => {
+      settleMonth = addMonths((settleMonth || today().slice(0, 7)) + "-01", Number(b.dataset.sm)).slice(0, 7);
+      if (settleMonth >= today().slice(0, 7)) settleMonth = "";
+      renderDash();
+    }),
+  );
+  $$<HTMLButtonElement>("[data-fold]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const k = b.dataset.fold!;
+      await setSetting("dash_fold", JSON.stringify(isOpen(k) ? [...folded, k] : folded.filter((x) => x !== k)));
+      renderDash();
+    }),
+  );
   $$<HTMLElement>("[data-open]", content).forEach((a) =>
     a.addEventListener("click", (e) => {
       e.preventDefault();
       go({ kind: "detail", id: Number(a.dataset.open) });
     }),
   );
-  $$<HTMLButtonElement>("[data-pick]", content).forEach((b) =>
+  // ▾ : 그 소개자 카드 안에 카톡 문구 펼치기/접기
+  $$<HTMLButtonElement>("[data-rtoggle]", content).forEach((b) =>
     b.addEventListener("click", () => {
-      state.selWrapper = b.dataset.pick!;
+      const w = b.dataset.rtoggle!;
+      if (reportOpenCard.has(w)) reportOpenCard.delete(w);
+      else reportOpenCard.add(w);
       renderDash();
+    }),
+  );
+  // 카톡 복사: 그 소개자에게 보낼 문구를 바로 복사 (접수 이력에도 기록)
+  $$<HTMLButtonElement>("[data-rcopy]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const g = groups.find(([w]) => w === b.dataset.rcopy);
+      if (!g) return;
+      await copyText(kakaoText(g[1], rules));
+      for (const c of g[1]) await addHistoryOnce(c.id, now, `아침 보고 (${g[0]}): ${reportStatus(c, rules)}`);
+      b.textContent = "복사됨";
+      setTimeout(() => (b.textContent = "카톡 복사"), 1500);
+    }),
+  );
+  // 사후관리: 다른 문구 / 복사 / 연락함 / 명단
+  $$<HTMLButtonElement>("[data-amsg]", content).forEach((b) =>
+    b.addEventListener("click", () => {
+      const k = b.dataset.amsg!;
+      const seed = k === "hol" ? 0 : Number(k.split(":")[0]);
+      afterPick.set(k, (afterPick.get(k) ?? seed) + 1);
+      renderDash();
+    }),
+  );
+  $$<HTMLButtonElement>("[data-acopy]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      await copyText($<HTMLTextAreaElement>(`[data-atext="${b.dataset.acopy}"]`, content).value);
+      b.textContent = "복사됨";
+      setTimeout(() => (b.textContent = "복사"), 1500);
+    }),
+  );
+  $$<HTMLButtonElement>("[data-adone]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const [id, label] = b.dataset.adone!.split(":");
+      await addHistoryOnce(Number(id), now, `사후관리 ${label} 연락`);
+      await updateCustomer(Number(id), { last_contact: now });
+      renderDash();
+    }),
+  );
+  $<HTMLButtonElement>("#hol-list")?.addEventListener("click", () => {
+    holListOpen = !holListOpen;
+    renderDash();
+  });
+  $<HTMLButtonElement>("#hol-phones")?.addEventListener("click", async (e) => {
+    await copyText(executed.map((c) => c.phone).filter(Boolean).join("\n"));
+    (e.currentTarget as HTMLButtonElement).textContent = "복사됨";
+  });
+  // 받은 서류
+  $<HTMLButtonElement>("#doc-on")?.addEventListener("click", async () => {
+    await setDocAuto(true);
+    renderDash();
+  });
+  $<HTMLButtonElement>("#doc-open")?.addEventListener("click", () => invoke("open_folder", { path: ds.dir }).catch((e) => toast(String(e), true)));
+  const docAct = async (fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (e) {
+      toast(String(e), true);
+    }
+    renderDash();
+  };
+  $$<HTMLButtonElement>("[data-dundo]", content).forEach((b) => b.addEventListener("click", () => docAct(() => undoDoc(Number(b.dataset.dundo)))));
+  $$<HTMLButtonElement>("[data-dignore]", content).forEach((b) => b.addEventListener("click", () => docAct(() => ignoreDoc(Number(b.dataset.dignore)))));
+  $$<HTMLButtonElement>("[data-dmove]", content).forEach((b) =>
+    b.addEventListener("click", () => {
+      const cid = Number($<HTMLSelectElement>(`[data-dsel="${b.dataset.dmove}"]`, content).value);
+      if (!cid) return toast("옮길 고객을 고르세요", true);
+      docAct(() => moveDocManual(Number(b.dataset.dmove), cid));
+    }),
+  );
+  // 생일 안부 문구: 다른 문구로 바꾸기 / 복사
+  $$<HTMLButtonElement>("[data-bmsg]", content).forEach((b) =>
+    b.addEventListener("click", () => {
+      const id = Number(b.dataset.bmsg);
+      birthdayPick.set(id, ((birthdayPick.get(id) ?? id) + 1) % BIRTHDAY_MSGS.length);
+      renderDash();
+    }),
+  );
+  $$<HTMLButtonElement>("[data-bcopy]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      await copyText($<HTMLTextAreaElement>(`[data-btext="${b.dataset.bcopy}"]`, content).value);
+      b.textContent = "복사됨";
+      setTimeout(() => (b.textContent = "복사"), 1500);
     }),
   );
   $<HTMLAnchorElement>("#to-settings")?.addEventListener("click", (e) => {
@@ -365,84 +795,92 @@ async function renderDash() {
     go({ kind: "settings" });
   });
 
-  const refreshKakao = () => {
-    if (sel) $("#kakao").textContent = kakaoText(sel[1], rules);
-  };
-  // 내 메모 상태를 바꾸면 보고 문구는 자동 변환으로 돌아감
-  $$<HTMLInputElement>("[data-memo]", content).forEach((inp) =>
-    inp.addEventListener("change", async () => {
-      const c = targets.find((x) => x.id === Number(inp.dataset.memo))!;
-      const v = inp.value.trim();
+  // 내 메모 상태를 고치면(Enter 또는 칸 밖을 누르면 저장) 보고 문구는 자동 변환으로 돌아감
+  $$<HTMLElement>("[data-memo]", content).forEach((el) => {
+    el.addEventListener("keydown", (e) => {
+      if ((e as KeyboardEvent).key === "Enter") {
+        e.preventDefault();
+        el.blur();
+      }
+    });
+    el.addEventListener("blur", async () => {
+      const c = targets.find((x) => x.id === Number(el.dataset.memo))!;
+      const v = (el.textContent ?? "").trim();
+      if (v === myStatus(c)) return;
       const patch: Partial<Customer> = { sub_status: v === c.status ? "" : v, report_text: "", changed_at: now };
       Object.assign(c, patch);
       await updateCustomer(c.id, patch);
-      $<HTMLInputElement>(`[data-rep="${c.id}"]`).value = reportStatus(c, rules);
-      refreshKakao();
       renderDash();
-    }),
-  );
-  $$<HTMLInputElement>("[data-rep]", content).forEach((inp) =>
-    inp.addEventListener("change", async () => {
-      const c = targets.find((x) => x.id === Number(inp.dataset.rep))!;
-      const v = inp.value.trim();
-      // 자동 변환과 같으면 비워 둬서, 나중에 상태가 바뀌면 자동으로 따라가게 함
-      const patch: Partial<Customer> = { report_text: v === convert(myStatus(c), rules) ? "" : v, changed_at: now };
-      Object.assign(c, patch);
-      await updateCustomer(c.id, patch);
-      refreshKakao();
-    }),
-  );
-  $<HTMLButtonElement>("#copy-one")?.addEventListener("click", async () => {
-    if (!sel) return;
-    await copyText(kakaoText(sel[1], rules));
-    for (const c of sel[1]) await addHistoryOnce(c.id, now, `아침 보고 (${sel[0]}): ${reportStatus(c, rules)}`);
-    $("#copy-msg").innerHTML = `<div class="note-blue">${esc(sel[0])}에게 보낼 문구를 복사했어요.</div>`;
+    });
   });
   $<HTMLButtonElement>("#copy-all")?.addEventListener("click", async () => {
     await copyText(summaryText(groups));
-    $("#copy-msg").innerHTML = `<div class="note-blue">지금 쓰시는 형식(고객명 - 상태 / 래퍼)으로 전체 요약을 복사했어요.</div>`;
+    $("#copy-msg").textContent = "복사됨";
   });
 }
 
 /* ================= 고객 목록 ================= */
 
+/** 고객 목록 열: 제목을 끌어서 순서를 바꾸고, 순서는 설정에 저장 */
+const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }> = {
+  name: {
+    label: "차주(담제)",
+    cell: (c) =>
+      `<b>${esc(c.name) || "(이름 없음)"}</b>${
+        c.provider && c.provider !== c.name ? ` <span class="muted">(${esc(c.provider)})</span>` : ""
+      }`,
+  },
+  partner: { label: "접수자", cell: (c) => esc(partnerText(c)) },
+  status: { label: "진행 상태", cell: (c) => chip(c.status) },
+  sub: { label: "내 메모 상태", cell: (c) => esc(c.sub_status) },
+  reaction: { label: "반응도", cell: (c) => dots(c.reaction) },
+  last: {
+    label: "마지막 연락",
+    cell: (c) => {
+      const d = daysSince(c.last_contact);
+      return `<span class="${d !== null && d > 30 ? "late" : ""}">${esc(shortDate(c.last_contact))}</span>`;
+    },
+  },
+  wrapper: { label: "소개자", cell: (c) => esc(c.wrapper || c.referrer) },
+  addr: { label: "담보물", cell: (c) => esc(c.addr_jibun || c.addr_road) },
+};
+
+async function listColOrder(): Promise<string[]> {
+  const keys = Object.keys(LIST_COLS);
+  let saved: string[] = [];
+  try {
+    saved = JSON.parse((await getSetting("list_cols")) || "[]");
+  } catch {
+    /* 저장값이 깨졌으면 기본 순서 */
+  }
+  const order = saved.filter((k) => keys.includes(k));
+  return [...order, ...keys.filter((k) => !order.includes(k))];
+}
+
 async function renderList() {
   const filter = state.filter === "전체" ? "" : state.filter;
   const rows = await listCustomers(state.query, filter);
-  const total = (await allCustomers()).length;
+  const all = await allCustomers();
+  const order = await listColOrder();
+  const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
+  setTop("고객 목록", `${all.length}명 중 ${rows.length}명${state.query ? ` · "${state.query}"` : ""}`);
   $("#content").innerHTML = `
-    <section class="page">
-      <div class="page-head"><h1>고객 목록</h1><span class="muted">전체 ${total}명 중 ${rows.length}명 표시${
-        state.query ? ` · 검색 "${esc(state.query)}"` : ""
-      }</span></div>
-      <div class="filters">${["전체", ...STATUSES]
-        .map((s) => `<button class="filter ${state.filter === s ? "on" : ""}" data-filter="${s}">${s}</button>`)
-        .join("")}</div>
-      <div class="card flush scroll-x">
-        <table class="t list">
-          <thead><tr><th style="width:10%">고객번호</th><th style="width:12%">이름</th><th style="width:17%">거래처 / 관계</th><th style="width:14%">진행 상태</th><th style="width:13%">반응도</th><th style="width:11%">마지막 연락</th><th>담보물</th></tr></thead>
-          <tbody>${
-            rows.length
-              ? rows
-                  .map((c) => {
-                    const d = daysSince(c.last_contact);
-                    return `<tr data-row="${c.id}">
-              <td class="muted">${customerNo(c.id)}</td>
-              <td><button class="rowlink" data-open="${c.id}">${esc(c.name) || "(이름 없음)"}</button></td>
-              <td>${esc(partnerText(c))}</td>
-              <td>${chip(c.status)}${c.sub_status ? ` <span class="muted small">${esc(c.sub_status)}</span>` : ""}</td>
-              <td>${dots(c.reaction)} <span class="muted small">${c.reaction || ""}</span></td>
-              <td class="${d !== null && d > 30 ? "late" : ""}">${esc(shortDate(c.last_contact))}</td>
-              <td class="ink2">${esc(c.addr_jibun || c.addr_road)}</td>
-            </tr>`;
-                  })
-                  .join("")
-              : `<tr><td colspan="7" class="empty">찾는 고객이 없습니다</td></tr>`
-          }</tbody>
-        </table>
-      </div>
-      <p class="muted small">같은 이름이 여러 명이어도 고객번호로 구분됩니다. 빨간 날짜는 마지막 연락이 30일 넘은 고객이에요.</p>
-    </section>`;
+    <div class="filterbar">${["전체", ...STATUSES]
+      .map(
+        (s) =>
+          `<button class="filter ${state.filter === s ? "on" : ""}" data-filter="${s}">${s} <span class="n">${countOf(s)}</span></button>`,
+      )
+      .join("")}</div>
+    <table class="t list">
+      <thead><tr>${order
+        .map((k, i) => `<th draggable="true" data-col="${k}" title="끌어서 순서 바꾸기"${i === order.length - 1 ? ' class="last"' : ""}>${LIST_COLS[k].label}</th>`)
+        .join("")}</tr></thead>
+      <tbody>${
+        rows.length
+          ? rows.map((c) => `<tr data-row="${c.id}">${order.map((k) => `<td class="c-${k}">${LIST_COLS[k].cell(c)}</td>`).join("")}</tr>`).join("")
+          : `<tr><td colspan="${order.length}" class="empty">찾는 고객이 없습니다</td></tr>`
+      }</tbody>
+    </table>`;
   $$<HTMLButtonElement>("[data-filter]").forEach((b) =>
     b.addEventListener("click", () => {
       state.filter = b.dataset.filter!;
@@ -453,187 +891,269 @@ async function renderList() {
   $$<HTMLTableRowElement>("[data-row]").forEach((tr) =>
     tr.addEventListener("click", () => go({ kind: "detail", id: Number(tr.dataset.row) })),
   );
+  // 열 제목 끌어서 순서 바꾸기
+  let drag = "";
+  $$<HTMLTableCellElement>("th[data-col]").forEach((th) => {
+    th.addEventListener("dragstart", (e) => {
+      drag = th.dataset.col!;
+      e.dataTransfer?.setData("text/plain", drag);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+      th.classList.add("dragging");
+    });
+    th.addEventListener("dragend", () => {
+      drag = "";
+      $$("th[data-col]").forEach((x) => x.classList.remove("dragging", "over"));
+    });
+    th.addEventListener("dragover", (e) => {
+      if (!drag || drag === th.dataset.col) return;
+      e.preventDefault();
+      $$("th[data-col]").forEach((x) => x.classList.toggle("over", x === th));
+    });
+    th.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      const to = th.dataset.col!;
+      if (!drag || drag === to) return;
+      const from = order.indexOf(drag);
+      const next = order.filter((k) => k !== drag);
+      next.splice(next.indexOf(to) + (from < order.indexOf(to) ? 1 : 0), 0, drag);
+      await setSetting("list_cols", JSON.stringify(next));
+      renderList();
+    });
+  });
 }
 
-async function newCustomer() {
-  const id = await insertCustomer({ status: "상담", last_contact: today() });
-  await addHistory(id, today(), "신규 등록");
-  await go({ kind: "detail", id });
-  $<HTMLInputElement>('[name="name"]')?.focus();
-  toast(`새 고객 ${customerNo(id)} 을 만들었어요. 이름을 입력하세요.`);
+/* ================= 스티커 메모 관리 ================= */
+
+async function newStickyNote() {
+  const nid = await createNote({});
+  notifyChanged("all");
+  await openNoteWindow(nid);
 }
+
+async function renderMemos() {
+  const boards = await listBoards();
+  const counts = await Promise.all(boards.map((b) => notesOfBoard(b.id)));
+  const loose = await notesWithoutBoard();
+  setTop("스티커 메모", `목록 ${boards.length}개 · 목록 없는 메모 ${loose.length}개`);
+  $("#content").innerHTML = `
+    <section class="page">
+      <div class="card">
+        <div class="memo-actions">
+          <button class="btn-primary" id="m-new">+ 새 고객 메모</button>
+          <input id="m-board-name" placeholder="새 목록 이름 (예: 신용조회 중)" />
+          <button class="btn" id="m-new-board">+ 새 목록</button>
+          <div class="grow"></div>
+          <button class="btn" id="m-front">열린 메모 모두 앞으로</button>
+        </div>
+        <p class="muted small" style="margin:10px 0 0">
+          메모 첫 줄에 <b>태그] 이름 (소유자) 생년월일 단독소유 (거래처)</b> 순서로 쓰면 고객 목록·대시보드에 자동으로 정리됩니다.
+          □ 줄을 두 번 누르면 ▣ 로 바뀝니다. 목록 메모의 고객 줄을 다른 목록 창으로 끌거나, 오른쪽 클릭으로 옮기면 상태가 바뀝니다.
+        </p>
+      </div>
+      <div class="card flush">
+        <table class="t">
+          <thead><tr><th style="width:30%">목록</th><th style="width:16%">진행 상태</th><th style="width:12%">고객 수</th><th>바탕화면</th></tr></thead>
+          <tbody>${
+            boards.length
+              ? boards
+                  .map(
+                    (b, i) => `<tr>
+              <td><span class="swatch-dot" style="background:${colorOf(b.color).bar}"></span>${esc(b.title)}</td>
+              <td>${b.status ? chip(b.status) : `<span class="muted small">지정 안 함</span>`}</td>
+              <td>${counts[i].length}명</td>
+              <td><button class="mini" data-open-board="${b.id}">${b.is_open ? "앞으로 보이기" : "띄우기"}</button></td>
+            </tr>`,
+                  )
+                  .join("")
+              : `<tr><td colspan="4" class="empty">목록이 없습니다. 위에서 새 목록을 만드세요.</td></tr>`
+          }</tbody>
+        </table>
+      </div>
+      <div class="card flush">
+        <div class="card-head" style="padding:12px 14px 0"><h2>목록 없는 메모</h2></div>
+        <table class="t">
+          <tbody>${
+            loose.length
+              ? loose
+                  .map(
+                    (n) => `<tr>
+              <td>${esc(firstLine(n.body)) || `<span class="muted">(빈 메모)</span>`}</td>
+              <td class="muted small" style="width:20%">${esc(n.updated_at.slice(0, 16))}</td>
+              <td style="width:16%"><button class="mini" data-open-note="${n.id}">띄우기</button></td>
+            </tr>`,
+                  )
+                  .join("")
+              : `<tr><td class="empty">없습니다</td></tr>`
+          }</tbody>
+        </table>
+      </div>
+    </section>`;
+  $("#m-new").addEventListener("click", newStickyNote);
+  const addBoard = async () => {
+    const name = $<HTMLInputElement>("#m-board-name").value.trim();
+    if (!name) {
+      toast("목록 이름을 먼저 쓰세요", true);
+      $<HTMLInputElement>("#m-board-name").focus();
+      return;
+    }
+    const id = await createBoard(name);
+    notifyChanged("all");
+    await openBoardWindow(id);
+    await renderMemos();
+  };
+  $("#m-new-board").addEventListener("click", addBoard);
+  $("#m-board-name").addEventListener("keydown", (e) => {
+    if ((e as KeyboardEvent).key === "Enter") addBoard();
+  });
+  $("#m-front").addEventListener("click", async () => {
+    const n = await showAllStickies();
+    toast(n ? `메모 ${n}개를 앞으로 가져왔습니다` : "열린 메모가 없습니다");
+  });
+  $$<HTMLButtonElement>("[data-open-board]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      await openBoardWindow(Number(b.dataset.openBoard));
+      setTimeout(renderMemos, 300);
+    }),
+  );
+  $$<HTMLButtonElement>("[data-open-note]").forEach((b) =>
+    b.addEventListener("click", () => openNoteWindow(Number(b.dataset.openNote))),
+  );
+}
+
+/** 프로그램을 켤 때: 지난번에 띄워 둔 목록·메모를 같은 자리에 다시 띄움 */
+async function restoreStickies() {
+  const first = await seedNotesOnce(await allCustomers());
+  for (const b of await listBoards()) if (first || b.is_open) await openBoardWindow(b.id);
+  for (const n of await openNotes()) await openNoteWindow(n.id);
+}
+
 
 /* ================= 고객 상세 ================= */
+/* 왼쪽: 이 고객의 스티커 메모(원본 그대로, 여러 개면 나란히) / 오른쪽: 메모 밖 정보 */
 
-type Field = { key: keyof Customer; label: string; type?: "date" | "select" | "rrn"; options?: readonly string[]; wide?: boolean };
-
-function fieldRow(c: Customer, f: Field): string {
-  const v = c[f.key] as string;
-  let input: string;
-  if (f.type === "select") {
-    input = `<select name="${f.key}">${f
-      .options!.map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(o || "-")}</option>`)
-      .join("")}</select>`;
-  } else if (f.type === "rrn") {
-    input = `<div class="rrn"><input name="${f.key}" type="password" value="${esc(
-      v,
-    )}" autocomplete="off" /><button type="button" class="mini" data-rrn-toggle>보기</button></div>`;
-  } else {
-    input = `<input name="${f.key}" type="${f.type ?? "text"}" value="${esc(v)}" autocomplete="off" />`;
-  }
-  return `<dt>${f.label}</dt><dd${f.wide ? ' class="wide"' : ""}>${input}</dd>`;
+/** 스티커 메모 줄 앞 표시 바꾸기 (스티커 창과 같은 규칙) */
+function toggleMark(ta: HTMLTextAreaElement, mode: "ctrl-enter" | "dblclick") {
+  const v = ta.value;
+  const pos = ta.selectionStart;
+  const start = v.lastIndexOf("\n", pos - 1) + 1;
+  const ch = v[start];
+  if (ch === "□" || ch === "☐") ta.value = v.slice(0, start) + "▣" + v.slice(start + 1);
+  else if (ch === "▣" || ch === "■") ta.value = v.slice(0, start) + "□" + v.slice(start + 1);
+  else if (mode === "ctrl-enter") {
+    ta.value = v.slice(0, start) + "□ " + v.slice(start);
+    ta.setSelectionRange(pos + 2, pos + 2);
+    ta.dispatchEvent(new Event("input"));
+    return;
+  } else return;
+  ta.setSelectionRange(pos, pos);
+  ta.dispatchEvent(new Event("input"));
 }
 
-const BASIC: Field[] = [
-  { key: "name", label: "차주" },
-  { key: "provider", label: "담보제공자" },
-  { key: "rrn", label: "주민번호", type: "rrn" },
-  { key: "phone", label: "전화" },
-  { key: "carrier", label: "통신사" },
-];
-const SALES: Field[] = [
-  { key: "relation", label: "관계", type: "select", options: RELATIONS },
-  { key: "partner", label: "거래처" },
-  { key: "wrapper", label: "래퍼" },
-  { key: "referrer", label: "소개자" },
-  { key: "lender", label: "기표금융사" },
-  { key: "received_at", label: "접수일", type: "date" },
-];
-const PROPERTY: Field[] = [
-  { key: "addr_jibun", label: "지번주소", wide: true },
-  { key: "addr_road", label: "도로명주소", wide: true },
-  { key: "kb_price", label: "KB시세(만)" },
-  { key: "area", label: "면적" },
-  { key: "households", label: "세대수" },
-  { key: "built_year", label: "연식" },
-  { key: "recent_trade", label: "최근 실거래" },
-  { key: "ownership", label: "소유형태" },
-  { key: "existing_loans", label: "기존 대출", wide: true },
-];
+function pickColor(anchor: HTMLElement, current: string, onPick: (k: string) => void) {
+  document.querySelector(".s-pop")?.remove();
+  const pop = document.createElement("div");
+  pop.className = "s-pop";
+  pop.innerHTML = Object.entries(COLORS)
+    .map(([k, c]) => `<button class="swatch ${k === current ? "on" : ""}" data-k="${k}" title="${c.name}" style="background:${c.bar}"></button>`)
+    .join("");
+  const r = anchor.getBoundingClientRect();
+  pop.style.top = r.bottom + 2 + "px";
+  pop.style.left = Math.max(4, r.left - 120) + "px";
+  document.body.appendChild(pop);
+  pop.addEventListener("click", (e) => {
+    const k = (e.target as HTMLElement).dataset.k;
+    if (k) {
+      onPick(k);
+      pop.remove();
+    }
+  });
+  setTimeout(() => document.addEventListener("click", () => pop.remove(), { once: true }), 0);
+}
 
 async function renderDetail(id: number) {
   const c = await getCustomer(id);
   const content = $("#content");
   if (!c) {
+    setTop("고객");
     content.innerHTML = `<p class="empty">고객을 찾을 수 없습니다.</p>`;
     return;
   }
-  const [rules, quotes, history] = await Promise.all([listRules(), listQuotes(id), listHistory(id)]);
-  const checklist: Checklist = parseChecklist(c.checklist);
-  const doneN = CHECK_ITEMS.filter((k) => checklist[k]?.done).length;
+  const [rules, notes, font, fontSize] = await Promise.all([
+    listRules(),
+    notesOfCustomer(id),
+    getSetting("memo_font"),
+    getSetting("memo_font_size"),
+  ]);
+  const boards = await Promise.all(notes.map((n) => (n.board_id ? getBoard(n.board_id) : Promise.resolve(null))));
+  const recs = notes.map((n, i) => (i === 0 ? recognizedText(parseNote(n.body), c) : ""));
+  const memoFont = `font-family:${font ? `'${font.replace(/'/g, "")}', ` : ""}'Malgun Gothic','맑은 고딕',sans-serif;font-size:${Number(fontSize) || 13}px`;
+  const finalText = () => c.status + (c.sub_status ? ` (${c.sub_status})` : "");
+
+  const stickyHtml = (n: (typeof notes)[number], i: number) => {
+    const col = colorOf(n.color);
+    const p = parseNote(n.body);
+    const who = (p.name || c.name) + (p.tag ? ` · ${p.tag}` : "");
+    const board = boards[i];
+    const foot = [board ? `목록: ${board.title}` : "목록 없음", i === 0 ? recs[0] : "같은 고객으로 묶임 (이름·전화번호 일치)"].join(" · ");
+    return `<section class="dsticky" data-note="${n.id}" style="--bar:${col.bar};--body:${col.body}" aria-label="${esc(who)} 스티커 메모">
+      <div class="dbar"><b class="who">${esc(who)}${board ? ` <span>(${esc(board.title)})</span>` : ""}</b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
+        <button data-nfolder>폴더</button><button data-ncolor>색</button></div>
+      <textarea data-nbody spellcheck="false" style="${memoFont}">${esc(n.body)}</textarea>
+      <div class="dfoot" title="${esc(foot)}">${esc(foot)}</div>
+    </section>`;
+  };
+
+  setTop(
+    "",
+    "",
+    `<button class="b" id="back" title="목록으로 (Esc)">← 목록</button>
+    <h1 id="title-name">${esc(c.name) || "(이름 없음)"}</h1><span class="cnt">${customerNo(c.id)}</span>
+    <select name="status" class="status-select st-${esc(c.status)}" aria-label="진행 상태">${STATUSES.map(
+      (s) => `<option ${s === c.status ? "selected" : ""}>${s}</option>`,
+    ).join("")}</select>
+    <label class="lab">내 메모 상태 <input name="sub_status" class="in" style="width:130px" value="${esc(c.sub_status)}" /></label>
+    <span class="muted">→</span>
+    <label class="lab">보고 문구 <input name="report_text" class="in" style="width:110px" placeholder="${esc(
+      convert(myStatus(c), rules),
+    )}" value="${esc(c.report_text)}" /></label>
+    <span id="saved" class="saved">저장됨</span>
+    <div class="grow"></div>
+    <button class="b p" id="open-note">메모 열기</button>
+    <button class="b" id="folder" title="${esc(c.folder_path)}">서류 폴더</button>
+    <button class="b" id="called">오늘 연락함</button>
+    <button class="b danger" id="del" aria-label="고객 삭제">삭제</button>`,
+  );
 
   content.innerHTML = `
-    <section class="page">
-      <div class="card head-card">
-        <div class="head-main">
-          <div class="head-line">
-            <button class="mini" id="back" title="목록으로 (Esc)">← 목록</button>
-            <h1 id="title-name">${esc(c.name) || "(이름 없음)"}</h1>
-            <span class="muted">${customerNo(c.id)}</span>
-            <select name="status" class="status-select st-${esc(c.status)}">${STATUSES.map(
-              (s) => `<option ${s === c.status ? "selected" : ""}>${s}</option>`,
-            ).join("")}</select>
-            <input name="tag" class="tag-input" placeholder="태그" value="${esc(c.tag)}" />
-          </div>
-          <div class="muted head-sub">${esc(partnerText(c))} · 반응도 ${dots(c.reaction)} ${c.reaction || "-"} · 마지막 연락 <span id="last-contact">${esc(
-            shortDate(c.last_contact) || "-",
-          )}</span></div>
-          <div class="head-status">
-            <label>내 메모 상태 <input name="sub_status" placeholder="예: 직견, 18(금) 기표" value="${esc(c.sub_status)}" /></label>
-            <span aria-hidden="true">→</span>
-            <label>거래처 보고 문구 <input name="report_text" placeholder="${esc(
-              convert(myStatus(c), rules),
-            )}" value="${esc(c.report_text)}" title="비워 두면 변환 규칙대로 자동" /></label>
-            <span id="saved" class="saved">저장됨</span>
-          </div>
-        </div>
-        <button class="btn-primary" id="folder" title="${esc(c.folder_path || "처음 누르면 고객 폴더를 만듭니다")}">서류 폴더 열기</button>
-        <button class="btn" id="called">오늘 연락함 기록</button>
-        <button class="btn danger" id="del">삭제</button>
-      </div>
+    <div class="detail">
+      ${
+        notes.length
+          ? notes.map(stickyHtml).join("")
+          : `<section class="dsticky empty-sticky"><button class="b" id="make-note">+ 메모 만들기</button></section>`
+      }
+      <aside class="box outside">
+        <div class="bh">메모 밖 정보</div>
+        <dl class="kv">
+          <dt>반응도</dt><dd><span class="pick-dots" id="reaction">${[1, 2, 3, 4, 5]
+            .map((n) => `<button type="button" data-r="${n}" aria-label="반응도 ${n}">${n <= c.reaction ? "●" : "○"}</button>`)
+            .join("")}</span><span class="muted" id="reaction-n">${c.reaction || ""}</span></dd>
+          <dt>소통</dt><dd class="inline"><label><input type="checkbox" name="ch_sms" ${c.ch_sms ? "checked" : ""}/> 문자</label>
+            <label><input type="checkbox" name="ch_kakao" ${c.ch_kakao ? "checked" : ""}/> 카톡</label></dd>
+          <dt>접수일</dt><dd>${esc(notes.length ? dateDow(notes[0].created_at) : "")}</dd>
+          <dt>최종상태</dt><dd id="final">${esc(finalText())}</dd>
+          <dt>기표금융사</dt><dd><input name="lender" class="in" value="${esc(c.lender)}" /></dd>
+          <dt>서류 폴더</dt><dd id="folder-path" title="${esc(c.folder_path)}">${esc(c.folder_path || "아직 없음")}</dd>
+        </dl>
+        <div class="remark"><label for="remark" class="muted">특이사항</label>
+          <textarea id="remark" name="remark" spellcheck="false">${esc(c.remark)}</textarea></div>
+      </aside>
+    </div>`;
 
-      <div class="detail-body">
-        <div class="detail-left">
-          <div class="two-eq">
-            <div class="card">
-              <h2>기본 · 연락</h2>
-              <dl class="form">${BASIC.map((f) => fieldRow(c, f)).join("")}
-                <dt>소통</dt><dd class="inline">
-                  <label><input type="checkbox" name="ch_sms" ${c.ch_sms ? "checked" : ""}/> 문자</label>
-                  <label><input type="checkbox" name="ch_kakao" ${c.ch_kakao ? "checked" : ""}/> 카톡</label></dd>
-                ${fieldRow(c, { key: "nice", label: "NICE 점수" })}${fieldRow(c, { key: "kcb", label: "KCB 점수" })}
-              </dl>
-            </div>
-            <div class="card">
-              <h2>영업</h2>
-              <dl class="form">${SALES.map((f) => fieldRow(c, f)).join("")}
-                <dt>반응도</dt><dd><div class="stars" id="reaction">${[1, 2, 3, 4, 5]
-                  .map((n) => `<button type="button" data-r="${n}" class="${n <= c.reaction ? "on" : ""}">${n}</button>`)
-                  .join("")}</div></dd>
-                <dt>서류 폴더</dt><dd class="path" id="folder-path">${esc(c.folder_path || "아직 없음 (서류 폴더 열기를 누르면 생성)")}</dd>
-              </dl>
-            </div>
-          </div>
-          <div class="card">
-            <h2>담보물 · 기존 대출</h2>
-            <dl class="form pairs">${PROPERTY.map((f) => fieldRow(c, f)).join("")}</dl>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>상품 견적</h2><button class="mini" id="add-quote">+ 줄 추가</button></div>
-            <div class="scroll-x"><table class="t quotes">
-              <thead><tr><th style="width:22%">금융사</th><th>순위</th><th>LTV</th><th>한도</th><th>가용</th><th>금리</th><th style="width:36px"></th></tr></thead>
-              <tbody>${
-                quotes.length
-                  ? quotes
-                      .map(
-                        (q) => `<tr>${(["lender", "rank", "ltv", "limit_amt", "available", "rate"] as const)
-                          .map((k) => `<td><input data-q="${q.id}" data-col="${k}" value="${esc(q[k])}" /></td>`)
-                          .join("")}<td><button class="x" data-del-q="${q.id}" aria-label="견적 줄 삭제">×</button></td></tr>`,
-                      )
-                      .join("")
-                  : `<tr><td colspan="7" class="muted">견적이 없어요. "+ 줄 추가"를 누르세요.</td></tr>`
-              }</tbody>
-            </table></div>
-          </div>
-          <div class="card">
-            <h2>접수 이력</h2>
-            <div class="hist-add"><input type="date" id="h-date" value="${today()}" /><input id="h-text" placeholder="예: 접수 > BNK, 서류 보완 요청" /><button class="mini" id="h-add">추가</button></div>
-            <ol class="hist">${history
-              .map(
-                (h) => `<li><span class="muted">${esc(shortDate(h.date))}</span><span class="grow">${esc(
-                  h.text,
-                )}</span><button class="x" data-del-h="${h.id}" aria-label="이력 삭제">×</button></li>`,
-              )
-              .join("")}</ol>
-          </div>
-          <p class="muted small">등록 ${esc(c.created_at)} · 수정 ${esc(c.updated_at)}</p>
-        </div>
-
-        <div class="detail-right">
-          <div class="card">
-            <div class="card-head"><h2>체크리스트</h2><span class="muted small" id="done-text">${doneN} / ${CHECK_ITEMS.length} 완료 · 눌러서 바꾸기</span></div>
-            <div class="checks">${CHECK_ITEMS.map(
-              (k) => `<div class="check">
-                <button class="check-btn" data-check="${esc(k)}" aria-pressed="${!!checklist[k]?.done}">
-                  <span class="box ${checklist[k]?.done ? "on" : ""}">${checklist[k]?.done ? "▣" : "□"}</span><span>${esc(k)}</span></button>
-                <input data-check-note="${esc(k)}" placeholder="메모" value="${esc(checklist[k]?.note ?? "")}" />
-              </div>`,
-            ).join("")}</div>
-          </div>
-          <div class="card memo-card">
-            <label for="memo" class="h2">자유 메모</label>
-            <textarea id="memo" name="memo" spellcheck="false">${esc(c.memo)}</textarea>
-            <div class="muted small">지금처럼 자유롭게 쓰면 되고, 저장은 자동이에요. 메모 안 글자도 검색됩니다.</div>
-          </div>
-        </div>
-      </div>
-    </section>`;
-
-  /* --- 자동 저장 --- */
+  /* --- 고객 정보 자동 저장 (메모 밖 정보·상태) --- */
   const saved = $("#saved");
   const pending: Partial<Customer> = {};
   let timer: number | undefined;
-  const flush = async () => {
+  const flushCustomer = async () => {
     clearTimeout(timer);
     const patch = { ...pending };
     for (const k of Object.keys(pending)) delete (pending as Record<string, unknown>)[k];
@@ -652,11 +1172,11 @@ async function renderDetail(id: number) {
     saved.textContent = "저장 중…";
     saved.classList.add("busy");
     clearTimeout(timer);
-    timer = window.setTimeout(flush, 500);
+    timer = window.setTimeout(flushCustomer, 500);
   };
-  flushCurrent = flush;
 
-  $$<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("[name]", content).forEach((el) => {
+  const fields = [...$$<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("[name]", $("#top-slot")), ...$$<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("[name]", content)];
+  fields.forEach((el) => {
     const isToggle = el.tagName === "SELECT" || (el as HTMLInputElement).type === "checkbox";
     el.addEventListener(isToggle ? "change" : "input", () => {
       const key = el.name as keyof Customer;
@@ -664,120 +1184,151 @@ async function renderDetail(id: number) {
       const patch = { [key]: val } as Partial<Customer>;
       if (key === "status" || key === "sub_status" || key === "report_text") patch.changed_at = today();
       queue(patch);
-      if (key === "name") $("#title-name").textContent = String(val) || "(이름 없음)";
       if (key === "status") el.className = `status-select st-${val}`;
       if (key === "sub_status" || key === "status") {
         const tmp = { ...c, ...pending } as Customer;
         $<HTMLInputElement>('[name="report_text"]').placeholder = convert(myStatus(tmp), rules);
+        $("#final").textContent = tmp.status + (tmp.sub_status ? ` (${tmp.sub_status})` : "");
       }
     });
   });
 
-  /* --- 체크리스트 --- */
-  const saveChecklist = () => {
-    const next: Checklist = {};
-    for (const k of CHECK_ITEMS) {
-      const done = $(`[data-check="${k}"]`, content).getAttribute("aria-pressed") === "true";
-      const note = $<HTMLInputElement>(`[data-check-note="${k}"]`, content).value;
-      if (done || note) next[k] = { done, note };
-    }
-    $("#done-text").textContent = `${Object.values(next).filter((x) => x.done).length} / ${CHECK_ITEMS.length} 완료 · 눌러서 바꾸기`;
-    queue({ checklist: JSON.stringify(next) });
-  };
-  $$<HTMLButtonElement>("[data-check]", content).forEach((b) =>
-    b.addEventListener("click", () => {
-      const on = b.getAttribute("aria-pressed") !== "true";
-      b.setAttribute("aria-pressed", String(on));
-      const box = $(".box", b);
-      box.textContent = on ? "▣" : "□";
-      box.classList.toggle("on", on);
-      saveChecklist();
-    }),
-  );
-  $$("[data-check-note]", content).forEach((el) => el.addEventListener("input", saveChecklist));
-
-  /* --- 반응도 --- */
+  /* --- 반응도: 같은 점을 다시 누르면 0 --- */
   $$<HTMLButtonElement>("#reaction [data-r]", content).forEach((b) =>
     b.addEventListener("click", () => {
       const n = Number(b.dataset.r);
       const val = n === c.reaction ? 0 : n;
-      $$<HTMLButtonElement>("#reaction [data-r]", content).forEach((x) =>
-        x.classList.toggle("on", Number(x.dataset.r) <= val),
-      );
+      $$<HTMLButtonElement>("#reaction [data-r]", content).forEach((x) => (x.textContent = Number(x.dataset.r) <= val ? "●" : "○"));
+      $("#reaction-n").textContent = val ? String(val) : "";
       c.reaction = val;
       queue({ reaction: val });
     }),
   );
 
-  /* --- 주민번호 보기/가리기 --- */
-  $<HTMLButtonElement>("[data-rrn-toggle]", content).addEventListener("click", (e) => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    const input = btn.previousElementSibling as HTMLInputElement;
-    const show = input.type === "password";
-    input.type = show ? "text" : "password";
-    btn.textContent = show ? "가리기" : "보기";
-  });
-
-  /* --- 견적 --- */
-  $("#add-quote").addEventListener("click", async () => {
-    await flush();
-    await addQuote(c.id);
-    await renderDetail(c.id);
-  });
-  $$<HTMLInputElement>("[data-q]", content).forEach((inp) => {
+  /* --- 스티커 메모: 여기서 고쳐도 바탕화면 스티커와 같은 메모 --- */
+  const noteSavers: (() => Promise<void>)[] = [];
+  const dirtyNotes = new Set<number>();
+  $$<HTMLElement>(".dsticky[data-note]", content).forEach((sec, i) => {
+    const nid = Number(sec.dataset.note);
+    const ta = $<HTMLTextAreaElement>("[data-nbody]", sec);
+    const foot = $(".dfoot", sec);
     let t: number | undefined;
-    inp.addEventListener("input", () => {
+    const save = async () => {
       clearTimeout(t);
-      t = window.setTimeout(() => updateQuote(Number(inp.dataset.q), inp.dataset.col!, inp.value), 400);
+      if (!dirtyNotes.has(nid)) return;
+      dirtyNotes.delete(nid);
+      await updateNote(nid, { body: ta.value }, true);
+      const r = await syncNote(nid);
+      if (i === 0) {
+        const b = boards[0];
+        foot.textContent = (b ? `목록: ${b.title}` : "목록 없음") + " · " + recognizedText(r.parsed, r.customer);
+        foot.title = foot.textContent;
+        if (r.customer) {
+          Object.assign(c, r.customer);
+          $("#title-name").textContent = c.name || "(이름 없음)";
+          $("#final").textContent = finalText();
+        }
+      }
+      notifyChanged("note", nid);
+    };
+    noteSavers.push(save);
+    // 일정 줄 글자 고치기 (메모에서 나갈 때·Ctrl+S): 새로 쓰거나 고친 줄만
+    let fixedBody = ta.value;
+    const fixSchedule = () => {
+      const nb = normalizeScheduleText(ta.value, fixedBody);
+      if (nb !== ta.value) {
+        ta.value = nb;
+        dirtyNotes.add(nid);
+      }
+      fixedBody = nb;
+    };
+    (ta as HTMLTextAreaElement & { _resetFixed?: (b: string) => void })._resetFixed = (b) => (fixedBody = b);
+    ta.addEventListener("input", () => {
+      dirtyNotes.add(nid);
+      foot.textContent = "저장 중…";
+      clearTimeout(t);
+      t = window.setTimeout(save, 600);
+    });
+    ta.addEventListener("blur", () => {
+      fixSchedule();
+      save();
+    });
+    ta.addEventListener("dblclick", () => toggleMark(ta, "dblclick"));
+    ta.addEventListener("keydown", (e) => {
+      if (e.ctrlKey && e.key === "Enter") {
+        e.preventDefault();
+        toggleMark(ta, "ctrl-enter");
+      } else if (e.ctrlKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        fixSchedule();
+        save();
+      } else if (e.key === "Escape") e.stopPropagation();
+    });
+    $("[data-nfolder]", sec).addEventListener("click", () => $("#folder").click());
+    $("[data-ncolor]", sec).addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const n = await getNote(nid);
+      pickColor(e.currentTarget as HTMLElement, n?.color ?? "yellow", async (k) => {
+        await updateNote(nid, { color: k });
+        sec.style.setProperty("--bar", colorOf(k).bar);
+        sec.style.setProperty("--body", colorOf(k).body);
+        notifyChanged("note", nid);
+      });
     });
   });
-  $$<HTMLButtonElement>("[data-del-q]", content).forEach((b) =>
-    b.addEventListener("click", async () => {
-      await flush();
-      await deleteQuote(Number(b.dataset.delQ));
-      await renderDetail(c.id);
-    }),
-  );
 
-  /* --- 접수 이력 --- */
-  const addH = async () => {
-    const text = $<HTMLInputElement>("#h-text").value.trim();
-    const date = $<HTMLInputElement>("#h-date").value || today();
-    if (!text) return toast("내용을 입력해 주세요", true);
-    await flush();
-    await addHistory(c.id, date, text);
-    await renderDetail(c.id);
+  // 바탕화면 스티커에서 같은 메모를 고치면 여기도 바꿈
+  detailNoteChanged = async (nid) => {
+    const sec = content.querySelector<HTMLElement>(`.dsticky[data-note="${nid}"]`);
+    if (!sec || dirtyNotes.has(nid)) return;
+    const n = await getNote(nid);
+    if (!n) return;
+    sec.style.setProperty("--bar", colorOf(n.color).bar);
+    sec.style.setProperty("--body", colorOf(n.color).body);
+    const ta = $<HTMLTextAreaElement>("[data-nbody]", sec);
+    if (ta.value !== n.body && document.activeElement !== ta) {
+      ta.value = n.body;
+      (ta as HTMLTextAreaElement & { _resetFixed?: (b: string) => void })._resetFixed?.(n.body);
+    }
   };
-  $("#h-add").addEventListener("click", addH);
-  $("#h-text").addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && addH());
-  $$<HTMLButtonElement>("[data-del-h]", content).forEach((b) =>
-    b.addEventListener("click", async () => {
-      await flush();
-      await deleteHistory(Number(b.dataset.delH));
-      await renderDetail(c.id);
-    }),
-  );
+
+  flushCurrent = async () => {
+    await flushCustomer();
+    for (const f of noteSavers) await f();
+  };
 
   /* --- 버튼들 --- */
   $("#back").addEventListener("click", () => go({ kind: "list" }));
 
   $("#called").addEventListener("click", async () => {
-    await flush();
+    await flushCustomer();
     await updateCustomer(c.id, { last_contact: today() });
     c.last_contact = today();
-    $("#last-contact").textContent = shortDate(today());
-    toast("마지막 연락일을 오늘로 바꿨어요. 대시보드 연락 목록에서 빠집니다.");
+    toast("마지막 연락일을 오늘로 바꿨어요");
   });
 
+  const openOrMakeNote = async () => {
+    await flushCurrent?.();
+    const n = await noteOfCustomer(c.id);
+    if (n) return openNoteWindow(n.id);
+    const cur = (await getCustomer(c.id))!;
+    const nid = await createNote({ customer_id: c.id, body: sampleBody(cur, await listQuotes(c.id), await listHistory(c.id)) });
+    notifyChanged("all");
+    await openNoteWindow(nid);
+    await renderDetail(c.id);
+  };
+  $("#open-note").addEventListener("click", openOrMakeNote);
+  content.querySelector("#make-note")?.addEventListener("click", openOrMakeNote);
+
   $("#folder").addEventListener("click", async () => {
-    await flush();
+    await flushCustomer();
     try {
-      const fresh = (await getCustomer(c.id))!;
-      const path = await openCustomerFolder(fresh);
+      const cur = (await getCustomer(c.id))!;
+      const path = await openCustomerFolder(cur);
       c.folder_path = path;
       $("#folder").title = path;
       $("#folder-path").textContent = path;
-      toast("폴더를 열었습니다: " + path);
+      $("#folder-path").title = path;
     } catch (e) {
       toast(String(e), true);
     }
@@ -807,9 +1358,10 @@ async function renderDetail(id: number) {
 async function renderSettings() {
   const content = $("#content");
   const dir = await baseDir();
+  const ds = await docSettings();
+  setTop("설정");
   content.innerHTML = `
     <section class="page narrow">
-      <div class="page-head"><h1>설정</h1></div>
       <div class="card">
         <h2>줄임말 → 거래처 보고 문구</h2>
         <p class="muted">고객의 "내 메모 상태"에 왼쪽 말이 들어 있으면, 아침 보고 카톡 문구에서는 오른쪽 말로 바뀌어 들어갑니다.</p>
@@ -823,10 +1375,34 @@ async function renderSettings() {
         </table>
       </div>
       <div class="card">
+        <h2>메모 글꼴</h2>
+        <p class="muted">바탕화면 메모와 목록 메모에 쓸 글꼴입니다. 이 PC에 설치된 글꼴 중에서 고르면 열려 있는 메모에 바로 적용됩니다.</p>
+        <div class="row font-row">
+          <input id="font-filter" placeholder="글꼴 이름 찾기 (예: 나눔, 맑은)" />
+          <select id="font-select" size="8"></select>
+          <label>크기 <select id="font-size">${[11, 12, 13, 14, 15, 16, 17, 18, 20]
+            .map((n) => `<option value="${n}">${n}</option>`)
+            .join("")}</select></label>
+        </div>
+        <div id="font-preview" class="font-preview">견] 홍길동 (소유자) 800101-1 단독소유 (거래처)<br/>▣ 대지권  □ 전입세대원  가나다 ABC 0123</div>
+      </div>
+      <div class="card">
         <h2>고객 서류 폴더 위치</h2>
-        <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>이름_고객번호</code> 폴더(예: 홍길동_C-0001)가 만들어집니다.
+        <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>차주, 담보제공자 (소개자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: 홍길동, 김영희 (전다연) C-0012)를 붙입니다.
         시험판에서는 실제 고객자료 폴더와 섞이지 않도록 별도 폴더를 씁니다.</p>
         <div class="row"><input id="base" value="${esc(dir)}" /><button id="save-base" class="btn-primary">저장</button></div>
+      </div>
+      <div class="card">
+        <h2>받은 서류 자동 정리</h2>
+        <div class="row"><label class="sw"><input type="checkbox" id="doc-auto" ${ds.on ? "checked" : ""} /> 자동 정리</label></div>
+        <div class="row"><span class="lbl">지켜볼 폴더</span><input id="doc-dir" value="${esc(ds.dir)}" /><button id="save-doc-dir" class="btn-primary">저장</button></div>
+      </div>
+      <div class="card">
+        <h2>프로그램 업데이트</h2>
+        <p class="muted">프로그램을 켤 때 새 버전이 있는지 확인하고, 있으면 위쪽에 알림이 뜹니다. [지금 설치]를 누르면 알아서 설치하고 다시 켜집니다. 고객 자료는 그대로 남습니다.</p>
+        <div class="row"><span class="lbl">지금 버전</span><b id="app-ver"></b></div>
+        <div class="row"><span class="lbl">업데이트 열쇠</span><input id="up-token" type="password" autocomplete="off" placeholder="지금은 비워 두세요 (저장소를 비공개로 바꿀 때만 필요)" /><button id="save-token" class="btn-primary">저장</button></div>
+        <div class="row"><button id="check-up" class="btn-primary small">업데이트 확인</button><span id="up-msg" class="muted"></span></div>
       </div>
       <div class="card">
         <h2>단축키</h2>
@@ -864,6 +1440,53 @@ async function renderSettings() {
     );
   };
   await drawRules();
+
+  $<HTMLInputElement>("#doc-auto").addEventListener("change", async (e) => {
+    await setDocAuto((e.target as HTMLInputElement).checked);
+    toast((e.target as HTMLInputElement).checked ? "켰습니다" : "껐습니다");
+  });
+  $<HTMLButtonElement>("#save-doc-dir").addEventListener("click", async () => {
+    const v = $<HTMLInputElement>("#doc-dir").value.trim();
+    if (!v) return toast("폴더 경로를 입력해 주세요", true);
+    await setDocDir(v);
+    toast("저장했습니다");
+  });
+
+  // 메모 글꼴
+  const fontSel = $<HTMLSelectElement>("#font-select");
+  const sizeSel = $<HTMLSelectElement>("#font-size");
+  const preview = $("#font-preview");
+  let fonts: string[] = [];
+  try {
+    fonts = await invoke<string[]>("list_fonts");
+  } catch {
+    fonts = [];
+  }
+  const curFont = (await getSetting("memo_font")) || "";
+  sizeSel.value = (await getSetting("memo_font_size")) || "13";
+  const drawFonts = (q: string) => {
+    const list = fonts.filter((f) => !q || f.toLowerCase().includes(q.toLowerCase()));
+    fontSel.innerHTML =
+      `<option value="" ${curFont === "" ? "selected" : ""}>기본 글꼴 (맑은 고딕)</option>` +
+      list
+        .map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}'" ${f === curFont ? "selected" : ""}>${esc(f)}</option>`)
+        .join("");
+  };
+  drawFonts("");
+  const showPreview = () => {
+    preview.style.fontFamily = fontSel.value ? `"${fontSel.value}", "Malgun Gothic", sans-serif` : "";
+    preview.style.fontSize = sizeSel.value + "px";
+  };
+  showPreview();
+  $<HTMLInputElement>("#font-filter").addEventListener("input", (e) => drawFonts((e.target as HTMLInputElement).value.trim()));
+  const saveFont = async () => {
+    showPreview();
+    await setSetting("memo_font", fontSel.value);
+    await setSetting("memo_font_size", sizeSel.value);
+    notifyChanged("font");
+  };
+  fontSel.addEventListener("change", saveFont);
+  sizeSel.addEventListener("change", saveFont);
   const addRule = async () => {
     const a = $<HTMLInputElement>("#new-abbr");
     const r = $<HTMLInputElement>("#new-report");
@@ -872,10 +1495,72 @@ async function renderSettings() {
     a.value = "";
     r.value = "";
     await drawRules();
+
+  // 메모 글꼴
+  const fontSel = $<HTMLSelectElement>("#font-select");
+  const sizeSel = $<HTMLSelectElement>("#font-size");
+  const preview = $("#font-preview");
+  let fonts: string[] = [];
+  try {
+    fonts = await invoke<string[]>("list_fonts");
+  } catch {
+    fonts = [];
+  }
+  const curFont = (await getSetting("memo_font")) || "";
+  sizeSel.value = (await getSetting("memo_font_size")) || "13";
+  const drawFonts = (q: string) => {
+    const list = fonts.filter((f) => !q || f.toLowerCase().includes(q.toLowerCase()));
+    fontSel.innerHTML =
+      `<option value="" ${curFont === "" ? "selected" : ""}>기본 글꼴 (맑은 고딕)</option>` +
+      list
+        .map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}'" ${f === curFont ? "selected" : ""}>${esc(f)}</option>`)
+        .join("");
+  };
+  drawFonts("");
+  const showPreview = () => {
+    preview.style.fontFamily = fontSel.value ? `"${fontSel.value}", "Malgun Gothic", sans-serif` : "";
+    preview.style.fontSize = sizeSel.value + "px";
+  };
+  showPreview();
+  $<HTMLInputElement>("#font-filter").addEventListener("input", (e) => drawFonts((e.target as HTMLInputElement).value.trim()));
+  const saveFont = async () => {
+    showPreview();
+    await setSetting("memo_font", fontSel.value);
+    await setSetting("memo_font_size", sizeSel.value);
+    notifyChanged("font");
+  };
+  fontSel.addEventListener("change", saveFont);
+  sizeSel.addEventListener("change", saveFont);
     a.focus();
   };
   $("#add-rule").addEventListener("click", addRule);
   $("#new-report").addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && addRule());
+  // 프로그램 업데이트
+  $("#app-ver").textContent = await appVersion().catch(() => "");
+  const tokenInp = $<HTMLInputElement>("#up-token");
+  tokenInp.value = await getUpdateToken();
+  $("#save-token").addEventListener("click", async () => {
+    await setUpdateToken(tokenInp.value);
+    toast(tokenInp.value.trim() ? "열쇠를 저장했습니다" : "열쇠를 지웠습니다");
+  });
+  $<HTMLButtonElement>("#check-up").addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const msg = $("#up-msg");
+    await setUpdateToken(tokenInp.value);
+    btn.disabled = true;
+    msg.textContent = "확인 중…";
+    try {
+      const info = await checkUpdate();
+      if (info.latest) {
+        msg.textContent = `새 버전 ${info.latest}이 있습니다`;
+        showUpdateBar(info, () => flushCurrent?.());
+      } else msg.textContent = "지금 버전이 가장 최신입니다";
+    } catch (err) {
+      msg.textContent = String(err);
+    } finally {
+      btn.disabled = false;
+    }
+  });
   $("#save-base").addEventListener("click", async () => {
     const v = $<HTMLInputElement>("#base").value.trim();
     if (!v) return toast("폴더 위치를 입력해 주세요", true);
@@ -890,12 +1575,13 @@ document.addEventListener("keydown", async (e) => {
   const k = e.key.toLowerCase();
   if (e.ctrlKey && (k === "k" || k === "f")) {
     e.preventDefault();
+    if (state.view.kind === "detail") await go({ kind: "list" });
     const s = $<HTMLInputElement>("#search");
     s.focus();
     s.select();
   } else if (e.ctrlKey && k === "n") {
     e.preventDefault();
-    newCustomer();
+    newStickyNote();
   } else if (e.key === "Escape" && state.view.kind === "detail") {
     go({ kind: "list" });
   }
@@ -912,6 +1598,33 @@ window.addEventListener("beforeunload", () => {
   try {
     await openDb();
     await go({ kind: "dash" });
+    await restoreStickies();
+    // 새 버전 확인 (켠 뒤 5초 뒤 한 번, 그 뒤 6시간마다)
+    window.setTimeout(() => void checkOnStart(() => flushCurrent?.()), 5000);
+    window.setInterval(() => {
+      if (!document.querySelector(".update-bar")) void checkOnStart(() => flushCurrent?.());
+    }, 6 * 60 * 60 * 1000);
+    // 받은 서류 자동 정리: 10초마다 다운로드 폴더 확인. 새로 옮긴 게 있으면 대시보드 새로 그림 (입력 중이면 그대로)
+    window.setInterval(async () => {
+      const n = await scanDownloads().catch(() => 0);
+      const typing = document.activeElement && $("#content").contains(document.activeElement) && document.activeElement.matches("textarea,input,select,[contenteditable]");
+      if (n && state.view.kind === "dash" && !typing) renderDash();
+    }, 10000);
+    // 메모가 바뀌면 지금 보고 있는 화면을 새로 그림 (고객 화면에서 입력 중일 때는 그대로)
+    let rt: number | undefined;
+    await listen<{ kind: string; id: number }>(CHANGED, (e) => {
+      if (e.payload.kind === "note") detailNoteChanged?.(e.payload.id);
+      clearTimeout(rt);
+      rt = window.setTimeout(() => {
+        if (state.view.kind !== "detail" && state.view.kind !== "settings") go(state.view);
+      }, 300);
+    });
+    await listen<{ id: number }>("wm-open-customer", async (e) => {
+      const w = getCurrentWindow();
+      await w.unminimize().catch(() => {});
+      await w.setFocus().catch(() => {});
+      await go({ kind: "detail", id: e.payload.id });
+    });
   } catch (e) {
     $("#content").innerHTML = `<p class="empty">데이터를 열지 못했습니다: ${esc(e)}</p>`;
   }
