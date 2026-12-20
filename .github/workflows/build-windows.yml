@@ -14,12 +14,53 @@ name: 윈도우 설치 파일 만들기
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: "(서명 공개 전용) 임시 릴리스 태그, 예: v0.3.3. 비우면 새로 빌드"
+        required: false
+        default: ""
+      signature:
+        description: "(서명 공개 전용) 설치 파일 .sig 내용"
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
+  # 클라우드 Claude가 서명한 뒤 실행: .sig·latest.json을 임시 릴리스에 올리고 공개
+  publish:
+    if: inputs.publish_tag != ''
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.publish_tag }}
+      SIG: ${{ inputs.signature }}
+    steps:
+      - name: 서명 올리고 릴리스 공개
+        run: |
+          set -e
+          R="$GITHUB_REPOSITORY"
+          REL=$(gh api "repos/$R/releases" --jq ".[] | select(.tag_name==\"$TAG\") | .id")
+          if [ -z "$REL" ]; then echo "::error::릴리스 $TAG 를 찾지 못했습니다"; exit 1; fi
+          EXE=$(gh api "repos/$R/releases/$REL" --jq '.assets[] | select(.name | endswith("-setup.exe")) | .name')
+          URL=$(gh api "repos/$R/releases/$REL" --jq '.assets[] | select(.name | endswith("-setup.exe")) | .url')
+          NOTES=$(gh api "repos/$R/releases/$REL" --jq '.body')
+          VER="${TAG#v}"
+          mkdir out
+          printf '%s' "$SIG" > "out/$EXE.sig"
+          node -e "
+            const fs=require('fs');
+            const [ver,url,notes,sig]=process.argv.slice(1);
+            const j={version:ver,notes,pub_date:new Date().toISOString().replace(/\.\d{3}Z$/,'Z'),platforms:{'windows-x86_64':{signature:sig.trim(),url}}};
+            fs.writeFileSync('out/latest.json',JSON.stringify(j,null,2));
+          " "$VER" "$URL" "$NOTES" "$SIG"
+          cat out/latest.json
+          gh release upload "$TAG" "out/$EXE.sig" out/latest.json --clobber -R "$R"
+          gh release edit "$TAG" --draft=false --latest -R "$R"
+
   build:
+    if: inputs.publish_tag == ''
     runs-on: windows-latest
     defaults:
       run:
