@@ -37,6 +37,7 @@ import type { Customer, StageDef } from "./types";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
 import { appVersion, checkOnStart, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -1398,6 +1399,12 @@ async function renderSettings() {
         <div class="row"><span class="lbl">지켜볼 폴더</span><input id="doc-dir" value="${esc(ds.dir)}" /><button id="save-doc-dir" class="btn-primary">저장</button></div>
       </div>
       <div class="card">
+        <h2>자동 백업</h2>
+        <p class="muted">하루 한 번(그날 처음 켤 때) 고객 자료 전체를 아래 폴더에 복사해 둡니다. 최근 ${KEEP}개를 남기고 오래된 것은 정리합니다. PC가 고장 나도 남도록 나중에 USB나 다른 드라이브로 바꾸는 것을 권합니다.</p>
+        <div class="row"><span class="lbl">백업 폴더</span><input id="bk-dir" /><button id="save-bk-dir" class="btn-primary">저장</button></div>
+        <div class="row"><button id="bk-now" class="btn-primary small">지금 백업</button><span id="bk-msg" class="muted"></span></div>
+      </div>
+      <div class="card">
         <h2>프로그램 업데이트</h2>
         <p class="muted">프로그램을 켤 때 새 버전이 있는지 확인하고, 있으면 위쪽에 알림이 뜹니다. [지금 설치]를 누르면 알아서 설치하고 다시 켜집니다. 고객 자료는 그대로 남습니다.</p>
         <div class="row"><span class="lbl">지금 버전</span><b id="app-ver"></b></div>
@@ -1535,6 +1542,37 @@ async function renderSettings() {
   };
   $("#add-rule").addEventListener("click", addRule);
   $("#new-report").addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && addRule());
+  // 자동 백업
+  const bkInp = $<HTMLInputElement>("#bk-dir");
+  bkInp.value = await backupDir();
+  const bkInfo = async () => {
+    const list = await listBackups(bkInp.value).catch(() => []);
+    const last = await lastBackup();
+    $("#bk-msg").textContent = last ? `마지막 백업 ${last} · 보관 중 ${list.length}개` : "아직 백업한 적이 없습니다";
+  };
+  await bkInfo();
+  $("#save-bk-dir").addEventListener("click", async () => {
+    if (!bkInp.value.trim()) return toast("백업 폴더 위치를 입력해 주세요", true);
+    await setBackupDir(bkInp.value);
+    toast("저장했습니다");
+    await bkInfo();
+  });
+  $<HTMLButtonElement>("#bk-now").addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    $("#bk-msg").textContent = "백업 중…";
+    try {
+      await setBackupDir(bkInp.value);
+      const p = await runBackup();
+      toast("백업했습니다: " + p);
+      await bkInfo();
+    } catch (err) {
+      $("#bk-msg").textContent = "백업 실패: " + String(err);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   // 프로그램 업데이트
   $("#app-ver").textContent = await appVersion().catch(() => "");
   const tokenInp = $<HTMLInputElement>("#up-token");
@@ -1599,6 +1637,10 @@ window.addEventListener("beforeunload", () => {
     await openDb();
     await go({ kind: "dash" });
     await restoreStickies();
+    // 자동 백업: 켠 뒤 15초 뒤, 그 뒤 1시간마다 "오늘 백업했는지" 확인 (하루 한 번만 실제로 복사)
+    const backupTick = () => void backupIfNeeded((m) => toast(m, true));
+    window.setTimeout(backupTick, 15000);
+    window.setInterval(backupTick, 60 * 60 * 1000);
     // 새 버전 확인 (켠 뒤 5초 뒤 한 번, 그 뒤 6시간마다)
     window.setTimeout(() => void checkOnStart(() => flushCurrent?.()), 5000);
     window.setInterval(() => {
