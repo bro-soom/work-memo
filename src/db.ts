@@ -106,10 +106,10 @@ export async function updateCustomer(id: number, patch: Partial<Customer>): Prom
   );
 }
 
+/** 고객 삭제 = 휴지통으로 (30일 안에 되살리기) */
 export async function deleteCustomer(id: number): Promise<void> {
-  await db.execute("DELETE FROM quotes WHERE customer_id = $1", [id]);
-  await db.execute("DELETE FROM history WHERE customer_id = $1", [id]);
-  await db.execute("DELETE FROM customers WHERE id = $1", [id]);
+  const { trashCustomer } = await import("./trash");
+  await trashCustomer(id);
 }
 
 /** 고객 폴더 이름 (숨형 기존 규칙): "차주, 담보제공자 (소개자)" 예) 홍길동, 김영희 (전다연)

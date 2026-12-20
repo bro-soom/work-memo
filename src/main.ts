@@ -65,6 +65,7 @@ import { parseNote } from "./parse";
 import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDays, addMonths, upcomingHoliday, AFTER_MSGS } from "./schedule";
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
+import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
 import { openNoteWindow, openKanbanWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
 
 type View = { kind: "dash" } | { kind: "list" } | { kind: "memos" } | { kind: "detail"; id: number } | { kind: "settings" };
@@ -1030,6 +1031,8 @@ async function newStickyNote() {
 }
 
 async function renderMemos() {
+  await purgeTrash();
+  const trash = await listTrash();
   const boards = await listBoards();
   const counts = await Promise.all(boards.map((b) => notesOfBoard(b.id)));
   const loose = await notesWithoutBoard();
@@ -1086,7 +1089,51 @@ async function renderMemos() {
           }</tbody>
         </table>
       </div>
+      <div class="card flush" id="trash">
+        <div class="card-head" style="padding:12px 14px 0"><h2>휴지통</h2><span class="muted small">지운 메모·고객은 ${TRASH_DAYS}일 동안 보관된 뒤 자동으로 완전히 지워집니다</span></div>
+        <table class="t">
+          <tbody>${
+            trash.length
+              ? trash
+                  .map(
+                    (t) => `<tr>
+              <td style="width:70px"><span class="muted small">${t.kind === "note" ? "메모" : "고객"}</span></td>
+              <td>${esc(t.label)}</td>
+              <td class="muted small" style="width:20%">${esc(t.deleted_at.slice(0, 16))} 지움</td>
+              <td style="width:200px;text-align:right"><button class="mini" data-restore="${t.id}">되살리기</button> <button class="mini" data-purge="${t.id}">완전히 지우기</button></td>
+            </tr>`,
+                  )
+                  .join("")
+              : `<tr><td class="empty">비어 있습니다</td></tr>`
+          }</tbody>
+        </table>
+      </div>
     </section>`;
+  $$<HTMLButtonElement>("[data-restore]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const r = await restore(Number(b.dataset.restore));
+      if (r?.kind === "note") await syncNote(r.id);
+      notifyChanged("all");
+      toast(r?.kind === "note" ? "메모를 되살렸습니다 (원래 목록으로)" : "고객을 되살렸습니다");
+      await renderMemos();
+    }),
+  );
+  $$<HTMLButtonElement>("[data-purge]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      // 두 번 눌러야 지움 (실수 방지)
+      if (b.dataset.armed !== "1") {
+        b.dataset.armed = "1";
+        b.textContent = "한 번 더 누르면 지움";
+        setTimeout(() => {
+          b.dataset.armed = "";
+          b.textContent = "완전히 지우기";
+        }, 3000);
+        return;
+      }
+      await deleteForever(Number(b.dataset.purge));
+      await renderMemos();
+    }),
+  );
   $("#m-new").addEventListener("click", newStickyNote);
   const addBoard = async () => {
     const name = $<HTMLInputElement>("#m-board-name").value.trim();
@@ -1444,7 +1491,7 @@ async function renderDetail(id: number) {
     clearTimeout(timer);
     flushCurrent = null;
     await deleteCustomer(c.id);
-    toast(`${c.name || "고객"} 삭제됨 (서류 폴더는 그대로 둡니다)`);
+    toast(`${c.name || "고객"} 휴지통으로 옮김 (30일 안에 되살리기, 서류 폴더는 그대로)`);
     go({ kind: "list" });
   });
 }

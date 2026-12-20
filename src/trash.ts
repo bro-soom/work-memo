@@ -1,0 +1,110 @@
+/* 휴지통: 지운 스티커 메모·고객을 30일 동안 보관했다가 되살리기 */
+import { getDb } from "./db";
+
+export const TRASH_DAYS = 30;
+
+export interface TrashItem {
+  id: number;
+  kind: "note" | "customer";
+  label: string;
+  data: string;
+  deleted_at: string;
+}
+
+type Row = Record<string, unknown>;
+const db = () => getDb();
+
+function firstLineOf(s: unknown): string {
+  return (
+    String(s ?? "")
+      .split("\n")
+      .map((l) => l.trim())
+      .find(Boolean) ?? ""
+  );
+}
+
+async function put(kind: TrashItem["kind"], label: string, data: unknown) {
+  await db().execute("INSERT INTO trash (kind, label, data) VALUES ($1, $2, $3)", [kind, label.slice(0, 120), JSON.stringify(data)]);
+}
+
+/** 스티커 메모를 휴지통으로 */
+export async function trashNote(id: number): Promise<void> {
+  const r = await db().select<Row[]>("SELECT * FROM notes WHERE id = $1", [id]);
+  if (r[0]) await put("note", firstLineOf(r[0].body) || "(빈 메모)", { note: r[0] });
+  await db().execute("DELETE FROM notes WHERE id = $1", [id]);
+}
+
+/** 고객(견적·이력 포함)을 휴지통으로 */
+export async function trashCustomer(id: number): Promise<void> {
+  const c = await db().select<Row[]>("SELECT * FROM customers WHERE id = $1", [id]);
+  if (c[0]) {
+    const quotes = await db().select<Row[]>("SELECT * FROM quotes WHERE customer_id = $1", [id]);
+    const history = await db().select<Row[]>("SELECT * FROM history WHERE customer_id = $1", [id]);
+    await put("customer", String(c[0].name ?? "") || "(이름 없음)", { customer: c[0], quotes, history });
+  }
+  await db().execute("DELETE FROM quotes WHERE customer_id = $1", [id]);
+  await db().execute("DELETE FROM history WHERE customer_id = $1", [id]);
+  await db().execute("DELETE FROM customers WHERE id = $1", [id]);
+}
+
+export async function listTrash(): Promise<TrashItem[]> {
+  return db().select<TrashItem[]>("SELECT * FROM trash ORDER BY deleted_at DESC, id DESC");
+}
+
+/** 30일 지난 것은 완전히 지움 */
+export async function purgeTrash(): Promise<void> {
+  await db().execute(`DELETE FROM trash WHERE deleted_at < datetime('now','localtime','-${TRASH_DAYS} days')`);
+}
+
+export async function deleteForever(id: number): Promise<void> {
+  await db().execute("DELETE FROM trash WHERE id = $1", [id]);
+}
+
+async function exists(table: string, id: unknown): Promise<boolean> {
+  if (id == null) return false;
+  return (await db().select<Row[]>(`SELECT 1 FROM ${table} WHERE id = $1`, [id])).length > 0;
+}
+
+/** 행 하나를 다시 넣음. 같은 번호가 이미 쓰이고 있으면 새 번호로. 돌려주는 값: 들어간 번호 */
+async function insertRow(table: string, row: Row): Promise<number> {
+  const r = { ...row };
+  if (await exists(table, r.id)) delete r.id;
+  const keys = Object.keys(r);
+  const res = await db().execute(
+    `INSERT INTO ${table} (${keys.join(", ")}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(", ")})`,
+    keys.map((k) => r[k]),
+  );
+  return Number(r.id ?? res.lastInsertId);
+}
+
+/** 되살리기. 돌려주는 값: 되살린 종류와 번호 */
+export async function restore(id: number): Promise<{ kind: TrashItem["kind"]; id: number } | null> {
+  const t = (await db().select<TrashItem[]>("SELECT * FROM trash WHERE id = $1", [id]))[0];
+  if (!t) return null;
+  const d = JSON.parse(t.data) as { note?: Row; customer?: Row; quotes?: Row[]; history?: Row[] };
+  let newId = 0;
+  if (t.kind === "note" && d.note) {
+    const n: Row = { ...d.note, is_open: 0 };
+    // 목록이나 고객이 그 사이 지워졌으면 연결만 끊음
+    if (n.board_id != null && !(await exists("boards", n.board_id))) n.board_id = null;
+    if (n.customer_id != null && !(await exists("customers", n.customer_id))) n.customer_id = null;
+    newId = await insertRow("notes", n);
+  } else if (t.kind === "customer" && d.customer) {
+    const oldId = d.customer.id;
+    newId = await insertRow("customers", d.customer);
+    for (const q of d.quotes ?? []) {
+      const rest = { ...q };
+      delete rest.id;
+      await insertRow("quotes", { ...rest, customer_id: newId });
+    }
+    for (const h of d.history ?? []) {
+      const rest = { ...h };
+      delete rest.id;
+      await insertRow("history", { ...rest, customer_id: newId });
+    }
+    // 이 고객을 가리키던 메모를 다시 연결
+    if (oldId !== newId) await db().execute("UPDATE notes SET customer_id = $1 WHERE customer_id = $2", [newId, oldId]);
+  }
+  await db().execute("DELETE FROM trash WHERE id = $1", [id]);
+  return { kind: t.kind, id: newId };
+}
