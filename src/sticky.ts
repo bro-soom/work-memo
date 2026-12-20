@@ -4,7 +4,8 @@ import { emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { normalizeScheduleText } from "./schedule";
-import { openDb, getCustomer, updateCustomer, baseDir, getSetting, folderNameArgs } from "./db";
+import { openDb, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers } from "./db";
+import { loadAliases, dealKind } from "./lender";
 import {
   COLORS,
   colorOf,
@@ -20,6 +21,7 @@ import {
   notesOfBoard,
   moveNote,
   deleteBoard,
+  createBoard,
   firstLine,
 } from "./notes-db";
 import type { Note, Board } from "./notes-db";
@@ -633,6 +635,350 @@ async function boardView(id: number) {
   await listen(CHANGED, () => render());
 }
 
+/* ======================= 진행 보드 창 (목록들을 한 창에 칸으로) ======================= */
+
+async function kanbanView() {
+  document.body.classList.add("kanban");
+  applyColor("yellow");
+  app.innerHTML = `
+    <div class="bar" data-tauri-drag-region>
+      <span class="title" data-tauri-drag-region id="kb-title">진행 보드</span>
+      <button class="ic kb-txt" id="kb-addcol" title="새 칸(목록) 만들기">＋ 칸 추가</button>
+      <button class="ic" id="kb-min" title="작게 내리기">—</button>
+      <button class="ic" id="close" title="보드 닫기 (관리 창 '스티커 메모'에서 다시 열기)">✕</button>
+    </div>
+    <div id="cols" class="kb-cols"></div>`;
+  const colsEl = document.querySelector<HTMLDivElement>("#cols")!;
+  const titleEl = document.querySelector<HTMLSpanElement>("#kb-title")!;
+  /** 내용을 펼쳐 본 줄 (다시 그려도 유지) */
+  const opened = new Set<number>();
+
+  async function render() {
+    await loadAliases();
+    const boards = await listBoards();
+    const custs = new Map((await allCustomers()).map((c) => [c.id, c]));
+    const lists = await Promise.all(boards.map((b) => notesOfBoard(b.id)));
+    const total = lists.reduce((n, l) => n + l.length, 0);
+    titleEl.textContent = `진행 보드 · ${total}명`;
+    const keepScroll = new Map([...colsEl.querySelectorAll<HTMLElement>(".kb-col")].map((c) => [c.dataset.bid, c.querySelector(".kb-list")!.scrollTop]));
+    const sx = colsEl.scrollLeft;
+    colsEl.innerHTML = boards
+      .map((b, i) => {
+        const c = colorOf(b.color);
+        const rows = lists[i]
+          .map((n) => {
+            const cu = n.customer_id ? custs.get(n.customer_id) : undefined;
+            const p = parseNote(n.body);
+            const name = (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
+            const kind = cu ? dealKind(cu.lender) : "";
+            const tag = kind === "중개" ? `<span class="kb-tag">중개·${esc(cu!.lender)}</span>` : "";
+            const sub = cu?.sub_status ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
+            const prev = opened.has(n.id) ? `<pre class="kb-prev">${esc(n.body) || "(빈 메모)"}</pre>` : "";
+            return `<li draggable="true" data-id="${n.id}" class="${opened.has(n.id) ? "open" : ""}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}</div>${prev}</li>`;
+          })
+          .join("");
+        return `<section class="kb-col" data-bid="${b.id}" style="--bar:${c.bar};--body:${c.body};--row:${c.row}">
+          <header class="kb-head" draggable="true" title="끌어서 칸 순서 바꾸기 · 이름 두 번 눌러 바꾸기">
+            <span class="kb-t">${esc(b.title)}</span><span class="kb-n">${lists[i].length}</span>
+            <button class="ic" data-add="${b.id}" title="이 칸에 새 고객 메모">＋</button>
+            <button class="ic" data-more="${b.id}" title="칸 설정">⋯</button>
+          </header>
+          <ul class="kb-list">${rows}<li class="drop-end" aria-hidden="true"></li></ul>
+        </section>`;
+      })
+      .join("") || `<p class="s-empty">칸이 없습니다. 위 '＋ 칸 추가'로 만드세요.</p>`;
+    colsEl.querySelectorAll<HTMLElement>(".kb-col").forEach((c) => {
+      const st = keepScroll.get(c.dataset.bid);
+      if (st) c.querySelector(".kb-list")!.scrollTop = st;
+    });
+    colsEl.scrollLeft = sx;
+  }
+  await render();
+  let rt: number | undefined;
+  const rerender = () => {
+    clearTimeout(rt);
+    rt = window.setTimeout(render, 80);
+  };
+
+  /** 두 번 누른 줄 자리(화면 좌표)에 스티커를 펼침. 화면 밖으로 나가지 않게 맞춤 */
+  async function openAtRow(li: HTMLElement) {
+    const nid = Number(li.dataset.id);
+    const n = await getNote(nid);
+    if (!n) return;
+    const f = await win.scaleFactor();
+    const p = (await win.innerPosition()).toLogical(f);
+    const r = li.getBoundingClientRect();
+    const s = window.screen as Screen & { availLeft?: number; availTop?: number };
+    const L = s.availLeft ?? 0;
+    const T = s.availTop ?? 0;
+    const x = Math.round(Math.max(L, Math.min(p.x + r.left, L + s.availWidth - n.w)));
+    const y = Math.round(Math.max(T, Math.min(p.y + r.top, T + s.availHeight - n.h)));
+    opened.delete(nid);
+    li.classList.remove("open");
+    li.querySelector(".kb-prev")?.remove();
+    await openNoteWindow(nid, { x, y });
+  }
+
+  // 한 번 누르면 내용 보기(다시 누르면 접기), 두 번 누르면 그 자리에서 스티커로 펼침
+  let ct: number | undefined;
+  colsEl.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    const add = t.closest<HTMLElement>("[data-add]");
+    if (add) return void newNoteIn(Number(add.dataset.add));
+    const more = t.closest<HTMLElement>("[data-more]");
+    if (more) return void colMenu(Number(more.dataset.more), more);
+    const li = t.closest<HTMLLIElement>("li[data-id]");
+    if (!li || e.detail > 1) return;
+    clearTimeout(ct);
+    ct = window.setTimeout(() => {
+      const nid = Number(li.dataset.id);
+      if (opened.has(nid)) opened.delete(nid);
+      else opened.add(nid);
+      render();
+    }, 230);
+  });
+  colsEl.addEventListener("dblclick", (e) => {
+    const t = e.target as HTMLElement;
+    const li = t.closest<HTMLLIElement>("li[data-id]");
+    if (li) {
+      clearTimeout(ct);
+      openAtRow(li);
+      return;
+    }
+    const head = t.closest<HTMLElement>(".kb-t");
+    if (head) renameCol(head);
+  });
+
+  async function newNoteIn(bid: number) {
+    const nid = await createNote({ board_id: bid });
+    notifyChanged("all");
+    await render();
+    const li = colsEl.querySelector<HTMLElement>(`li[data-id="${nid}"]`);
+    if (li) await openAtRow(li);
+    else await openNoteWindow(nid);
+  }
+
+  function renameCol(el: HTMLElement) {
+    const bid = Number(el.closest<HTMLElement>(".kb-col")!.dataset.bid);
+    const old = el.textContent ?? "";
+    el.contentEditable = "true";
+    el.focus();
+    document.getSelection()?.selectAllChildren(el);
+    el.addEventListener(
+      "blur",
+      async () => {
+        el.contentEditable = "false";
+        const v = (el.textContent ?? "").trim() || old;
+        el.textContent = v;
+        if (v !== old) {
+          await updateBoard(bid, { title: v });
+          for (const n of await notesOfBoard(bid)) await syncNote(n.id);
+          notifyChanged("board", bid);
+        }
+      },
+      { once: true },
+    );
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        el.blur();
+      }
+    });
+  }
+
+  async function colMenu(bid: number, anchor: HTMLElement) {
+    const b = await getBoard(bid);
+    if (!b) return;
+    const r = anchor.getBoundingClientRect();
+    menu(r.left - 120, r.bottom, [
+      { label: "이름 바꾸기", run: () => renameCol(anchor.closest(".kb-col")!.querySelector<HTMLElement>(".kb-t")!) },
+      {
+        label: "색 바꾸기",
+        run: () =>
+          colorPicker(anchor, b.color, async (k) => {
+            await updateBoard(bid, { color: k });
+            notifyChanged("board", bid);
+          }),
+      },
+      "-",
+      ...STATUSES.map((s) => ({
+        label: `${b.status === s ? "● " : "　"}진행 상태: ${s}`,
+        run: async () => {
+          await updateBoard(bid, { status: s });
+          for (const n of await notesOfBoard(bid)) await syncNote(n.id);
+          notifyChanged("board", bid);
+          toast(`이 칸의 고객은 "${s}" 상태로 정리됩니다`);
+        },
+      })),
+      "-",
+      {
+        label: "칸 삭제 (메모는 남음)",
+        danger: true,
+        run: async () => {
+          if (!(await confirmBar(`"${b.title}" 칸을 지울까요?\n안의 고객 메모는 지워지지 않습니다.`, "삭제"))) return;
+          await deleteBoard(bid);
+          notifyChanged("all");
+        },
+      },
+    ]);
+  }
+
+  // 오른쪽 클릭: 메모 열기·다른 칸으로·빼기·삭제
+  colsEl.addEventListener("contextmenu", async (e) => {
+    const li = (e.target as HTMLElement).closest<HTMLLIElement>("li[data-id]");
+    if (!li) return;
+    e.preventDefault();
+    const nid = Number(li.dataset.id);
+    const bid = Number(li.closest<HTMLElement>(".kb-col")!.dataset.bid);
+    const boards = (await listBoards()).filter((b) => b.id !== bid);
+    menu(e.clientX, e.clientY, [
+      { label: "스티커로 펼치기", run: () => openAtRow(li) },
+      "-",
+      ...boards.map((b) => ({
+        label: `→ ${b.title}(으)로 옮기기`,
+        run: async () => {
+          await moveNote(nid, b.id);
+          notifyChanged("all");
+        },
+      })),
+      ...(boards.length ? (["-"] as const) : []),
+      {
+        label: "보드에서 빼기",
+        run: async () => {
+          await moveNote(nid, null);
+          notifyChanged("all");
+        },
+      },
+      "-",
+      {
+        label: "메모 삭제",
+        danger: true,
+        run: async () => {
+          const name = li.querySelector(".kb-name")?.textContent?.trim() ?? "";
+          if (!(await confirmBar(`"${name}" 메모를 지울까요? 되돌릴 수 없습니다.\n(고객 정보는 고객 목록에 남습니다)`, "삭제"))) return;
+          await deleteNote(nid);
+          notifyChanged("note-deleted", nid);
+          notifyChanged("all");
+        },
+      },
+    ]);
+  });
+
+  // 끌어서 옮기기: 고객 줄(칸 안 순서·다른 칸으로), 칸 머리(칸 순서), 카톡 글(새 메모)
+  const clearOver = () => colsEl.querySelectorAll(".over, .over-col").forEach((x) => x.classList.remove("over", "over-col"));
+  let dragKind: "note" | "col" | "" = "";
+  colsEl.addEventListener("dragstart", (e) => {
+    const t = e.target as HTMLElement;
+    if (!e.dataTransfer) return;
+    const head = t.closest<HTMLElement>(".kb-head");
+    if (head) {
+      const col = head.closest<HTMLElement>(".kb-col")!;
+      e.dataTransfer.setData("text/plain", `wm-board:${col.dataset.bid}`);
+      e.dataTransfer.effectAllowed = "move";
+      col.classList.add("dragging");
+      dragKind = "col";
+      return;
+    }
+    const li = t.closest<HTMLLIElement>("li[data-id]");
+    if (!li) return;
+    e.dataTransfer.setData("text/plain", `wm-note:${li.dataset.id}`);
+    e.dataTransfer.effectAllowed = "move";
+    li.classList.add("dragging");
+    dragKind = "note";
+  });
+  colsEl.addEventListener("dragend", () => {
+    colsEl.querySelectorAll(".dragging").forEach((x) => x.classList.remove("dragging"));
+    clearOver();
+    dragKind = "";
+  });
+  colsEl.addEventListener("dragover", (e) => {
+    const col = (e.target as HTMLElement).closest<HTMLElement>(".kb-col");
+    if (!col) return;
+    e.preventDefault();
+    clearOver();
+    if (dragKind === "col") col.classList.add("over-col");
+    else ((e.target as HTMLElement).closest("li") ?? col.querySelector(".drop-end"))?.classList.add("over");
+  });
+  colsEl.addEventListener("drop", async (e) => {
+    const col = (e.target as HTMLElement).closest<HTMLElement>(".kb-col");
+    if (!col) return;
+    e.preventDefault();
+    clearOver();
+    const bid = Number(col.dataset.bid);
+    const text = e.dataTransfer?.getData("text/plain") ?? "";
+    const mb = text.match(/^wm-board:(\d+)$/);
+    if (mb) {
+      const from = Number(mb[1]);
+      if (from === bid) return;
+      const ids = (await listBoards()).map((b) => b.id).filter((x) => x !== from);
+      const r = col.getBoundingClientRect();
+      const at = ids.indexOf(bid) + (e.clientX > r.left + r.width / 2 ? 1 : 0);
+      ids.splice(at, 0, from);
+      for (let i = 0; i < ids.length; i++) await updateBoard(ids[i], { sort: i + 1 });
+      notifyChanged("all");
+      return;
+    }
+    const before = (e.target as HTMLElement).closest<HTMLLIElement>("li[data-id]");
+    const beforeId = before ? Number(before.dataset.id) : null;
+    const m = text.match(/^wm-note:(\d+)$/);
+    if (m) {
+      const nid = Number(m[1]);
+      if (nid === beforeId) return;
+      await moveNote(nid, bid, beforeId);
+      notifyChanged("all");
+    } else if (text.trim()) {
+      const nid = await createNote({ board_id: bid, body: text.trim() });
+      if (beforeId) await moveNote(nid, bid, beforeId);
+      await syncNote(nid);
+      notifyChanged("all");
+    }
+  });
+
+  // 칸 추가: 맨 끝에 이름 쓰는 칸
+  document.querySelector("#kb-addcol")!.addEventListener("click", () => {
+    if (colsEl.querySelector(".kb-new")) return;
+    colsEl.querySelector(".s-empty")?.remove();
+    const box = document.createElement("section");
+    box.className = "kb-col kb-new";
+    box.innerHTML = `<header class="kb-head"><input placeholder="칸 이름 (예: 자서 예정)" /></header>`;
+    colsEl.appendChild(box);
+    colsEl.scrollLeft = colsEl.scrollWidth;
+    const inp = box.querySelector("input")!;
+    inp.focus();
+    let done = false;
+    const finish = async (ok: boolean) => {
+      if (done) return;
+      done = true;
+      const v = inp.value.trim();
+      box.remove();
+      if (ok && v) {
+        await createBoard(v);
+        notifyChanged("all");
+      }
+      render();
+    };
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") finish(true);
+      else if (e.key === "Escape") {
+        e.stopPropagation();
+        finish(false);
+      }
+    });
+    inp.addEventListener("blur", () => finish(true));
+  });
+
+  document.querySelector("#kb-min")!.addEventListener("click", () => win.minimize());
+  document.querySelector("#close")!.addEventListener("click", async () => {
+    await setSetting("kanban_open", "0");
+    await win.destroy();
+  });
+
+  rememberGeometry((g) => setSetting("kanban_geo", JSON.stringify(g)));
+  await listen(CHANGED, (e) => {
+    if ((e.payload as { kind: string }).kind !== "font") rerender();
+  });
+}
+
 /** ESC: 열린 확인 막대·메뉴·색 고르기·이름 바꾸기가 있으면 그것만 닫고, 없으면 이 스티커 창을 닫음(✕와 같음) */
 function escToClose() {
   document.addEventListener("keydown", (e) => {
@@ -657,6 +1003,7 @@ export async function startSticky(params: URLSearchParams) {
     });
     if (params.get("note")) await noteView(Number(params.get("note")));
     else if (params.get("board")) await boardView(Number(params.get("board")));
+    else if (params.get("kanban")) await kanbanView();
     escToClose();
   } catch (e) {
     app.innerHTML = `<p class="s-empty">열지 못했습니다: ${esc(e)}</p>`;

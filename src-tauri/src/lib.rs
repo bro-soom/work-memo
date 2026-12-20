@@ -22,6 +22,9 @@ struct StickyOpts {
     h: f64,
     min_w: f64,
     min_h: f64,
+    /// 이미 열려 있어도 x, y 자리로 옮김 (진행 보드에서 두 번 눌러 열 때)
+    #[serde(default)]
+    reposition: bool,
 }
 
 /// 스티커 메모·목록 창 열기. 이미 열려 있으면 새로 만들지 않고 앞으로 가져옵니다.
@@ -30,6 +33,9 @@ struct StickyOpts {
 async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts) -> Result<bool, String> {
     let _guard = lock.0.lock().map_err(|e| e.to_string())?;
     if let Some(w) = app.get_webview_window(&opts.label) {
+        if let (true, Some(x), Some(y)) = (opts.reposition, opts.x, opts.y) {
+            let _ = w.set_position(tauri::LogicalPosition::new(x, y));
+        }
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();

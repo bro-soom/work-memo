@@ -263,3 +263,155 @@ body.sticky.board {
   padding: 16px;
   color: #666;
 }
+
+/* 진행 보드: 목록들을 한 창에 칸으로 */
+body.sticky.kanban {
+  background: #fffdf0;
+}
+.sticky .kb-txt {
+  width: auto;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.kb-cols {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  overflow-x: auto;
+  background: #fffdf0;
+}
+.kb-col {
+  flex: 1 0 170px;
+  max-width: 300px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--row);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}
+.kb-col.dragging {
+  opacity: 0.4;
+}
+.kb-col.over-col {
+  outline: 2px solid #1a56db;
+}
+.kb-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 2px 0 8px;
+  background: var(--bar);
+  flex: none;
+  cursor: grab;
+  user-select: none;
+}
+.kb-head .kb-t {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 700;
+  font-size: 12px;
+}
+.kb-head .kb-t[contenteditable="true"] {
+  background: #fff;
+  outline: 1px solid rgba(0, 0, 0, 0.3);
+  cursor: text;
+}
+.kb-head .kb-n {
+  flex: 1;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.5);
+  padding-left: 5px;
+}
+.kb-head input {
+  flex: 1;
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  border-radius: 3px;
+  padding: 1px 4px;
+  margin-right: 4px;
+}
+.kb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.kb-list li {
+  flex: none;
+}
+.kb-list li[data-id] {
+  padding: 3px 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+}
+.kb-list li[data-id]:hover,
+.kb-list li.open {
+  background: rgba(255, 255, 255, 0.5);
+}
+.kb-list li.dragging {
+  opacity: 0.4;
+}
+.kb-list li.over {
+  box-shadow: inset 0 2px 0 #1a56db;
+}
+.kb-list .drop-end {
+  flex: 1 0 14px;
+}
+.kb-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.kb-name {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kb-tag {
+  flex: none;
+  font-size: 10.5px;
+  color: #8a4b00;
+  background: #ffe2b8;
+  border-radius: 3px;
+  padding: 0 4px;
+}
+.kb-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.5);
+}
+.kb-prev {
+  margin: 4px 0 2px;
+  padding: 6px 7px;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--body);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.92em;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+  cursor: text;
+  user-select: text;
+}
