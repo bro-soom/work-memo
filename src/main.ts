@@ -66,6 +66,7 @@ import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDay
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
+import { loadUiFont, saveUiFont, uiFontSettings, UI_SCALES } from "./uifont";
 import { openNoteWindow, openKanbanWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
 
 type View = { kind: "dash" } | { kind: "list" } | { kind: "memos" } | { kind: "detail"; id: number } | { kind: "settings" };
@@ -1531,6 +1532,16 @@ async function renderSettings() {
         </table>
       </div>
       <div class="card">
+        <h2>관리 창 글꼴 · 글자 크기</h2>
+        <p class="muted">대시보드·고객 목록·설정 화면에 쓸 글꼴과 글자 크기입니다. 고르면 바로 적용됩니다. 크기를 바꾸면 글자와 칸이 같이 커지거나 작아집니다.</p>
+        <div class="row font-row">
+          <input id="ui-font-filter" placeholder="글꼴 이름 찾기 (예: 나눔, 맑은)" />
+          <select id="ui-font-select" size="8"></select>
+          <label>글자 크기 <select id="ui-scale">${UI_SCALES.map(([n, t]) => `<option value="${n}">${t} (${n}%)</option>`).join("")}</select></label>
+          <button id="ui-font-reset" class="mini">처음대로</button>
+        </div>
+      </div>
+      <div class="card">
         <h2>메모 글꼴</h2>
         <p class="muted">바탕화면 메모와 목록 메모에 쓸 글꼴입니다. 이 PC에 설치된 글꼴 중에서 고르면 열려 있는 메모에 바로 적용됩니다.</p>
         <div class="row font-row">
@@ -1700,6 +1711,33 @@ async function renderSettings() {
     toast("저장했습니다");
   });
 
+  // 관리 창 글꼴 · 글자 크기 (글꼴 목록은 아래 메모 글꼴과 같이 씀)
+  const uiSel = $<HTMLSelectElement>("#ui-font-select");
+  const uiScale = $<HTMLSelectElement>("#ui-scale");
+  const uiCur = await uiFontSettings();
+  uiScale.value = String(uiCur.scale);
+  let uiFonts: string[] = [];
+  const drawUiFonts = (q: string) => {
+    const list = uiFonts.filter((f) => !q || f.toLowerCase().includes(q.toLowerCase()));
+    uiSel.innerHTML =
+      `<option value="" ${uiCur.font === "" ? "selected" : ""}>기본 글꼴</option>` +
+      list.map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}'" ${f === uiCur.font ? "selected" : ""}>${esc(f)}</option>`).join("");
+  };
+  const saveUi = async () => {
+    uiCur.font = uiSel.value;
+    uiCur.scale = Number(uiScale.value) || 100;
+    await saveUiFont(uiCur.font, uiCur.scale);
+  };
+  uiSel.addEventListener("change", saveUi);
+  uiScale.addEventListener("change", saveUi);
+  $<HTMLInputElement>("#ui-font-filter").addEventListener("input", (e) => drawUiFonts((e.target as HTMLInputElement).value.trim()));
+  $("#ui-font-reset").addEventListener("click", async () => {
+    uiScale.value = "100";
+    uiSel.value = "";
+    await saveUi();
+    drawUiFonts("");
+  });
+
   // 메모 글꼴
   const fontSel = $<HTMLSelectElement>("#font-select");
   const sizeSel = $<HTMLSelectElement>("#font-size");
@@ -1710,6 +1748,8 @@ async function renderSettings() {
   } catch {
     fonts = [];
   }
+  uiFonts = fonts;
+  drawUiFonts("");
   const curFont = (await getSetting("memo_font")) || "";
   sizeSel.value = (await getSetting("memo_font_size")) || "13";
   const drawFonts = (q: string) => {
@@ -1743,42 +1783,6 @@ async function renderSettings() {
     a.value = "";
     r.value = "";
     await drawRules();
-
-  // 메모 글꼴
-  const fontSel = $<HTMLSelectElement>("#font-select");
-  const sizeSel = $<HTMLSelectElement>("#font-size");
-  const preview = $("#font-preview");
-  let fonts: string[] = [];
-  try {
-    fonts = await invoke<string[]>("list_fonts");
-  } catch {
-    fonts = [];
-  }
-  const curFont = (await getSetting("memo_font")) || "";
-  sizeSel.value = (await getSetting("memo_font_size")) || "13";
-  const drawFonts = (q: string) => {
-    const list = fonts.filter((f) => !q || f.toLowerCase().includes(q.toLowerCase()));
-    fontSel.innerHTML =
-      `<option value="" ${curFont === "" ? "selected" : ""}>기본 글꼴 (맑은 고딕)</option>` +
-      list
-        .map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}'" ${f === curFont ? "selected" : ""}>${esc(f)}</option>`)
-        .join("");
-  };
-  drawFonts("");
-  const showPreview = () => {
-    preview.style.fontFamily = fontSel.value ? `"${fontSel.value}", "Malgun Gothic", sans-serif` : "";
-    preview.style.fontSize = sizeSel.value + "px";
-  };
-  showPreview();
-  $<HTMLInputElement>("#font-filter").addEventListener("input", (e) => drawFonts((e.target as HTMLInputElement).value.trim()));
-  const saveFont = async () => {
-    showPreview();
-    await setSetting("memo_font", fontSel.value);
-    await setSetting("memo_font_size", sizeSel.value);
-    notifyChanged("font");
-  };
-  fontSel.addEventListener("change", saveFont);
-  sizeSel.addEventListener("change", saveFont);
     a.focus();
   };
   $("#add-rule").addEventListener("click", addRule);
@@ -1876,6 +1880,7 @@ window.addEventListener("beforeunload", () => {
   shell();
   try {
     await openDb();
+    await loadUiFont().catch(() => {});
     // 진행 금융사 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 진행 금융사를 메모에서 다시 읽음
     if ((await getSetting("lender_v")) !== "1") {
       await refreshLenders().catch(() => 0);
