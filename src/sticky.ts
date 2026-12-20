@@ -1,5 +1,5 @@
 /* 바탕화면에 띄우는 스티커 메모 창과 목록 메모 창 */
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow, LogicalSize, LogicalPosition } from "@tauri-apps/api/window";
 import { emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
@@ -26,7 +26,7 @@ import {
 } from "./notes-db";
 import type { Note, Board } from "./notes-db";
 import { parseNote } from "./parse";
-import { openNoteWindow, notifyChanged, CHANGED } from "./windows";
+import { openNoteWindow, openPeekWindow, notifyChanged, CHANGED } from "./windows";
 import { STATUSES } from "./types";
 
 const win = getCurrentWindow();
@@ -650,8 +650,11 @@ async function kanbanView() {
     <div id="cols" class="kb-cols"></div>`;
   const colsEl = document.querySelector<HTMLDivElement>("#cols")!;
   const titleEl = document.querySelector<HTMLSpanElement>("#kb-title")!;
-  /** 내용을 펼쳐 본 줄 (다시 그려도 유지) */
-  const opened = new Set<number>();
+  /** 팝업이 방금 닫힌 메모 (같은 줄을 다시 눌러 닫을 때 바로 다시 열리지 않게) */
+  let peekClosed = { id: 0, at: 0 };
+  await listen("wm-peek-closed", (e) => {
+    peekClosed = { id: Number((e.payload as { id: number }).id), at: Date.now() };
+  });
 
   async function render() {
     await loadAliases();
@@ -673,8 +676,7 @@ async function kanbanView() {
             const kind = cu ? dealKind(cu.lender) : "";
             const tag = kind === "중개" ? `<span class="kb-tag">중개·${esc(cu!.lender)}</span>` : "";
             const sub = cu?.sub_status ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
-            const prev = opened.has(n.id) ? `<pre class="kb-prev">${esc(n.body) || "(빈 메모)"}</pre>` : "";
-            return `<li draggable="true" data-id="${n.id}" class="${opened.has(n.id) ? "open" : ""}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}</div>${prev}</li>`;
+            return `<li draggable="true" data-id="${n.id}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}</div></li>`;
           })
           .join("");
         return `<section class="kb-col" data-bid="${b.id}" style="--bar:${c.bar};--body:${c.body};--row:${c.row}">
@@ -700,6 +702,14 @@ async function kanbanView() {
     rt = window.setTimeout(render, 80);
   };
 
+  /** 줄의 화면 좌표 (보드 창 위치 + 줄 위치) */
+  async function rowScreen(li: HTMLElement) {
+    const f = await win.scaleFactor();
+    const p = (await win.innerPosition()).toLogical(f);
+    const r = li.getBoundingClientRect();
+    return { x: Math.round(p.x + r.left), y: Math.round(p.y + r.top) };
+  }
+
   /** 두 번 누른 줄 자리(화면 좌표)에 스티커를 펼침. 화면 밖으로 나가지 않게 맞춤 */
   async function openAtRow(li: HTMLElement) {
     const nid = Number(li.dataset.id);
@@ -713,9 +723,6 @@ async function kanbanView() {
     const T = s.availTop ?? 0;
     const x = Math.round(Math.max(L, Math.min(p.x + r.left, L + s.availWidth - n.w)));
     const y = Math.round(Math.max(T, Math.min(p.y + r.top, T + s.availHeight - n.h)));
-    opened.delete(nid);
-    li.classList.remove("open");
-    li.querySelector(".kb-prev")?.remove();
     await openNoteWindow(nid, { x, y });
   }
 
@@ -730,11 +737,12 @@ async function kanbanView() {
     const li = t.closest<HTMLLIElement>("li[data-id]");
     if (!li || e.detail > 1) return;
     clearTimeout(ct);
-    ct = window.setTimeout(() => {
+    ct = window.setTimeout(async () => {
       const nid = Number(li.dataset.id);
-      if (opened.has(nid)) opened.delete(nid);
-      else opened.add(nid);
-      render();
+      // 열린 팝업이 있는 줄을 다시 누르면 닫기만 함
+      if (peekClosed.id === nid && Date.now() - peekClosed.at < 500) return;
+      const at = await rowScreen(li);
+      await openPeekWindow(nid, at.x, at.y);
     }, 230);
   });
   colsEl.addEventListener("dblclick", (e) => {
@@ -979,6 +987,47 @@ async function kanbanView() {
   });
 }
 
+/* ======================= 내용 보기 팝업 (진행 보드에서 한 번 클릭) ======================= */
+
+async function peekView(id: number) {
+  const n = await getNote(id);
+  document.body.classList.add("peek");
+  applyColor(n?.color ?? "yellow");
+  app.innerHTML = `<pre class="pk">${esc(n?.body ?? "") || "(빈 메모)"}</pre>`;
+  const close = async () => {
+    await emitTo("kanban", "wm-peek-closed", { id }).catch(() => {});
+    await win.destroy();
+  };
+  // 내용 길이에 맞춰 높이, 화면 아래로 넘치면 위로 올림
+  const pk = document.querySelector<HTMLPreElement>(".pk")!;
+  const s = window.screen as Screen & { availTop?: number };
+  const T = s.availTop ?? 0;
+  const maxH = Math.min(640, s.availHeight - 20);
+  const h = Math.min(maxH, pk.scrollHeight + 2);
+  await win.setSize(new LogicalSize(340, h)).catch(() => {});
+  const f = await win.scaleFactor();
+  const p = (await win.outerPosition()).toLogical(f);
+  if (p.y + h > T + s.availHeight) await win.setPosition(new LogicalPosition(p.x, Math.max(T, T + s.availHeight - h))).catch(() => {});
+  await win.setFocus().catch(() => {});
+  await win.onFocusChanged(({ payload }) => {
+    if (!payload) close();
+  });
+  document.addEventListener("keydown", (e) => e.key === "Escape" && close());
+}
+
+/** 진행 보드에서 두 번 눌러 열 때: 작게 시작해 원래 크기로 펼침 */
+async function growIn() {
+  const n = await getNote(Number(new URLSearchParams(location.search).get("note")));
+  if (!n) return;
+  const W = n.w, H = n.h;
+  const w0 = 220, h0 = 140, steps = 9;
+  for (let i = 1; i <= steps; i++) {
+    const k = 1 - Math.pow(1 - i / steps, 3);
+    await win.setSize(new LogicalSize(Math.round(w0 + (W - w0) * k), Math.round(h0 + (H - h0) * k))).catch(() => {});
+    await new Promise((r) => setTimeout(r, 16));
+  }
+}
+
 /** ESC: 열린 확인 막대·메뉴·색 고르기·이름 바꾸기가 있으면 그것만 닫고, 없으면 이 스티커 창을 닫음(✕와 같음) */
 function escToClose() {
   document.addEventListener("keydown", (e) => {
@@ -1001,7 +1050,11 @@ export async function startSticky(params: URLSearchParams) {
     await listen(CHANGED, (e) => {
       if ((e.payload as { kind: string }).kind === "font") applyFont();
     });
-    if (params.get("note")) await noteView(Number(params.get("note")));
+    if (params.get("peek")) return void (await peekView(Number(params.get("peek"))));
+    if (params.get("note")) {
+      if (params.get("grow")) void growIn();
+      await noteView(Number(params.get("note")));
+    }
     else if (params.get("board")) await boardView(Number(params.get("board")));
     else if (params.get("kanban")) await kanbanView();
     escToClose();
