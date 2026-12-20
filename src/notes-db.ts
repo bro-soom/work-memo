@@ -1,4 +1,5 @@
 /* 스티커 메모·목록 메모 저장과, 메모 → 고객 정보 자동 정리 */
+import { trashNote } from "./trash";
 import { getDb, getCustomer, insertCustomer, updateCustomer, listQuotes, listHistory } from "./db";
 import { parseNote, firstLine } from "./parse";
 import type { Parsed } from "./parse";
@@ -147,8 +148,9 @@ export async function updateNote(id: number, patch: Partial<Note>, touch = false
   ]);
 }
 
+/** 메모 삭제 = 휴지통으로 (30일 안에 되살리기) */
 export async function deleteNote(id: number): Promise<void> {
-  await db().execute("DELETE FROM notes WHERE id = $1", [id]);
+  await trashNote(id);
 }
 
 /** 메모를 다른 목록(또는 같은 목록의 다른 자리)으로 옮김. beforeId 앞에 넣고, 없으면 맨 끝 */

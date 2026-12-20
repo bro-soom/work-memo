@@ -339,6 +339,11 @@ fn migrations() -> Vec<Migration> {
         description: "lender_aliases",
         sql: include_str!("../migrations/007_lenders.sql"),
         kind: MigrationKind::Up,
+    }, Migration {
+        version: 8,
+        description: "trash",
+        sql: include_str!("../migrations/008_trash.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 
@@ -390,6 +395,8 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // 두 번 실행 막기: 이미 켜져 있으면 새로 켜지 않고 켜져 있는 관리 창을 앞으로 (가장 먼저 등록해야 함)
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .manage(OpenLock(Mutex::new(())))
         .plugin(
             tauri_plugin_sql::Builder::default()
