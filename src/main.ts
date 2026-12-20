@@ -38,7 +38,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
-import { aliasKey, normLender, dealAmount, dealKind, deleteAlias, listAliases, loadAliases, saveAlias } from "./lender";
+import { aliasKey, normLender, dealAmount, dealKind, deleteAlias, getDirectLenders, listAliases, loadAliases, renameLender, saveAlias, setDirect } from "./lender";
 import { refreshLenders } from "./notes-db";
 import { appVersion, checkOnStart, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
@@ -1118,6 +1118,7 @@ function pickColor(anchor: HTMLElement, current: string, onPick: (k: string) => 
 }
 
 async function renderDetail(id: number) {
+  await loadAliases(); // 직접/중개 표시용 (설정의 직접 금융사)
   const c = await getCustomer(id);
   const content = $("#content");
   if (!c) {
@@ -1423,12 +1424,13 @@ async function renderSettings() {
       </div>
       <div class="card">
         <h2>금융사 이름 통일표</h2>
-        <p class="muted">메모에 여러 가지로 적는 금융사 이름(예: OK, ok, 오케이저축)을 하나로 묶습니다. 진행 금융사가 BNK캐피탈이면 <b>직접</b>, 다른 금융사면 <b>중개</b>로 표시합니다.
+        <p class="muted">메모에 여러 가지로 적는 금융사 이름(예: OK, ok, 오케이저축)을 하나로 묶습니다. <b>직접(내 담당)</b>에 체크한 금융사는 직접, 나머지는 중개로 표시합니다. 금융사 이름을 누르면 이름을 바꿀 수 있습니다.
         진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p>
-        <table class="t rules"><thead><tr><th>금융사 (통일 이름)</th><th>메모에 쓰는 이름</th></tr></thead>
+        <table class="t rules"><thead><tr><th>금융사 (통일 이름)</th><th style="width:96px">직접(내 담당)</th><th>메모에 쓰는 이름</th></tr></thead>
           <tbody id="alias-body"></tbody>
           <tfoot><tr>
             <td><input id="new-lender" placeholder="예: 농협캐피탈" list="lender-names" /><datalist id="lender-names"></datalist></td>
+            <td></td>
             <td><div class="row"><input id="new-alias" placeholder="예: 농협" /><button id="add-alias" class="btn-primary small">추가</button></div></td>
           </tr></tfoot>
         </table>
@@ -1508,26 +1510,71 @@ async function renderSettings() {
 
   // 금융사 이름 통일표
   const drawAliases = async () => {
+    await loadAliases();
+    const direct = await getDirectLenders();
     const rows = await listAliases();
     const byName = new Map<string, string[]>();
     for (const r of rows) byName.set(r.name, [...(byName.get(r.name) ?? []), r.alias]);
-    $("#lender-names").innerHTML = [...byName.keys()].map((n) => `<option value="${esc(n)}"></option>`).join("");
-    $("#alias-body").innerHTML = byName.size
-      ? [...byName.entries()]
+    // 직접 금융사를 맨 위에
+    const names = [...byName.keys()].sort((a, b) => Number(direct.has(b)) - Number(direct.has(a)) || a.localeCompare(b, "ko"));
+    $("#lender-names").innerHTML = names.map((n) => `<option value="${esc(n)}"></option>`).join("");
+    $("#alias-body").innerHTML = names.length
+      ? names
           .map(
-            ([n, al]) =>
-              `<tr><td>${esc(n)} ${dealTag(dealKind(n))}</td><td>${al
+            (n) =>
+              `<tr><td><span class="lname" data-rename="${esc(n)}" title="눌러서 이름 바꾸기">${esc(n)}</span></td>
+              <td><label class="sw"><input type="checkbox" data-direct="${esc(n)}" ${direct.has(n) ? "checked" : ""}/> ${dealTag(direct.has(n) ? "직접" : "중개")}</label></td>
+              <td>${byName
+                .get(n)!
                 .map((a) => `<span class="alias">${esc(a)}<button class="x" data-del-alias="${esc(a)}" title="이 이름 빼기" aria-label="${esc(a)} 빼기">×</button></span>`)
                 .join(" ")}</td></tr>`,
           )
           .join("")
-      : `<tr><td colspan="2" class="muted">통일표가 비어 있습니다</td></tr>`;
+      : `<tr><td colspan="3" class="muted">통일표가 비어 있습니다</td></tr>`;
     $$<HTMLButtonElement>("[data-del-alias]").forEach((b) =>
       b.addEventListener("click", async () => {
         await deleteAlias(b.dataset.delAlias!);
         await drawAliases();
         const n = await refreshLenders();
         if (n) toast(`고객 ${n}명의 진행 금융사를 다시 정리했습니다`);
+      }),
+    );
+    $$<HTMLInputElement>("[data-direct]").forEach((cb) =>
+      cb.addEventListener("change", async () => {
+        await setDirect(cb.dataset.direct!, cb.checked);
+        toast(`${cb.dataset.direct}: ${cb.checked ? "직접(내 담당)" : "중개"}로 표시합니다`);
+        await drawAliases();
+      }),
+    );
+    // 이름 바꾸기: 이름을 누르면 입력 칸으로 바뀜. Enter나 칸 밖을 누르면 저장, Esc는 취소
+    $$<HTMLElement>("[data-rename]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const oldName = el.dataset.rename!;
+        const inp = document.createElement("input");
+        inp.className = "in lname-in";
+        inp.value = oldName;
+        el.replaceWith(inp);
+        inp.focus();
+        inp.select();
+        let done = false;
+        const finish = async (save: boolean) => {
+          if (done) return;
+          done = true;
+          const v = inp.value.trim();
+          if (save && v && v !== oldName) {
+            await renameLender(oldName, v);
+            toast(`"${oldName}"을 "${v}"로 바꿨습니다`);
+          }
+          await drawAliases();
+        };
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") finish(true);
+          else if (e.key === "Escape") {
+            e.stopPropagation();
+            finish(false);
+          }
+        });
+        inp.addEventListener("blur", () => finish(true));
       }),
     );
   };

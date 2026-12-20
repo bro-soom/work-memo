@@ -1,11 +1,51 @@
 /* 진행 금융사와 직접/중개 구분
-   - 숨형은 BNK 담당자: BNK 건 = 직접 진행, 다른 금융사 건 = 중개
+   - 숨형은 BNK 담당자: BNK 건 = 직접 진행, 다른 금융사 건 = 중개 (직접 금융사는 설정에서 바꿀 수 있음)
    - 진행 금융사 찾는 순서: ① 가장 최근 "접수" 이력 줄의 금융사 → ② 머리줄 태그의 금융사 → ③ 첫 견적의 금융사
    - 금융사 이름 통일표(lender_aliases): OK·ok·오케이저축 → OK저축은행 */
-import { getDb } from "./db";
+import { getDb, getSetting, setSetting } from "./db";
 import type { Parsed } from "./parse";
 
 export const DIRECT_LENDER = "BNK캐피탈";
+
+/** 직접 진행(내 담당) 금융사 목록. 설정 direct_lenders에 저장, 기본 BNK캐피탈 */
+let directSet = new Set<string>([DIRECT_LENDER]);
+
+async function loadDirect(): Promise<Set<string>> {
+  try {
+    const v = JSON.parse((await getSetting("direct_lenders")) || "null");
+    if (Array.isArray(v)) directSet = new Set(v.map(String));
+  } catch {
+    /* 저장값이 깨졌으면 기본값 */
+  }
+  return directSet;
+}
+
+export async function getDirectLenders(): Promise<Set<string>> {
+  return loadDirect();
+}
+
+/** 금융사를 직접(내 담당)으로 켜거나 끔 */
+export async function setDirect(name: string, on: boolean): Promise<void> {
+  const s = await loadDirect();
+  if (on) s.add(name);
+  else s.delete(name);
+  await setSetting("direct_lenders", JSON.stringify([...s]));
+}
+
+/** 금융사 통일 이름 바꾸기: 통일표, 고객의 진행 금융사, 직접 표시 모두 새 이름으로. 새 이름 자체도 약자로 알아보게 */
+export async function renameLender(oldName: string, newName: string): Promise<void> {
+  const n = newName.trim();
+  if (!n || n === oldName) return;
+  await getDb().execute("UPDATE lender_aliases SET name = $1 WHERE name = $2", [n, oldName]);
+  await getDb().execute("UPDATE customers SET lender = $1 WHERE lender = $2", [n, oldName]);
+  await saveAlias(n, n);
+  const s = await loadDirect();
+  if (s.has(oldName)) {
+    s.delete(oldName);
+    s.add(n);
+    await setSetting("direct_lenders", JSON.stringify([...s]));
+  }
+}
 
 export type AliasMap = Map<string, string>; // 줄인 이름(소문자·띄어쓰기 없음) → 통일 이름
 
@@ -13,6 +53,7 @@ export const aliasKey = (s: string) => s.toLowerCase().replace(/\s+/g, "");
 
 /** 통일표 읽기 (작은 표라 매번 새로 읽음: 다른 창에서 고친 것도 바로 반영) */
 export async function loadAliases(): Promise<AliasMap> {
+  await loadDirect();
   const rows = await getDb().select<{ alias: string; name: string }[]>("SELECT alias, name FROM lender_aliases");
   return new Map(rows.map((r) => [r.alias, r.name]));
 }
@@ -76,9 +117,10 @@ export function pickLender(p: Parsed, map: AliasMap): string {
   return q ? normLender(q.lender, map) : "";
 }
 
+/** 직접 건인지: 설정에서 "직접(내 담당)"으로 표시한 금융사면 직접 (loadAliases를 한 번 부른 뒤 정확) */
 export function isDirect(lender: string, map?: AliasMap): boolean {
   const n = map ? normLender(lender, map) : lender.trim();
-  return n === DIRECT_LENDER || aliasKey(n).startsWith("bnk");
+  return directSet.has(n);
 }
 
 /** 직접 / 중개 / (금융사 없음) */

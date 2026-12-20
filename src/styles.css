@@ -642,3 +642,6 @@ td .deal, .settle-split .deal { margin-left: 0; }
 .alias .x { border: 0; background: none; color: #888; cursor: pointer; padding: 0 3px; }
 .alias .x:hover { color: var(--red); }
 .settle-info { min-width: 0; align-self: start; }
+.lname { cursor: pointer; border-bottom: 1px dashed #bbb; }
+.lname:hover { color: var(--blue); }
+.lname-in { width: 160px; }
