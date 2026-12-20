@@ -3,6 +3,8 @@ import { getDb, getCustomer, insertCustomer, updateCustomer, listQuotes, listHis
 import { parseNote, firstLine } from "./parse";
 import type { Parsed } from "./parse";
 import type { Customer } from "./types";
+import { loadAliases, normLender, pickLender } from "./lender";
+import type { AliasMap } from "./lender";
 import { CHECK_ITEMS, STATUSES, parseChecklist, today, shortDate } from "./types";
 
 export interface Board {
@@ -166,7 +168,7 @@ export async function moveNote(noteId: number, boardId: number | null, beforeId?
 /* ---------- 메모 → 고객 정보 자동 정리 ---------- */
 
 /** 메모를 읽어 고객 목록·대시보드에 반영. 고객 이름을 못 읽으면 아무것도 바꾸지 않음 */
-export async function syncNote(noteId: number): Promise<{ parsed: Parsed; customer: Customer | null }> {
+export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ parsed: Parsed; customer: Customer | null }> {
   const note = await getNote(noteId);
   const parsed = parseNote(note?.body ?? "");
   if (!note || !parsed.name || (!parsed.isCustomer && !note.customer_id)) {
@@ -214,7 +216,7 @@ export async function syncNote(noteId: number): Promise<{ parsed: Parsed; custom
   set("area", parsed.area);
   set("households", parsed.households);
   set("existing_loans", parsed.existing_loans);
-  set("lender", parsed.lender);
+  set("lender", pickLender(parsed, aliases ?? (await loadAliases())));
   set("received_at", parsed.received_at);
   if (parsed.partner) {
     patch.partner = parsed.partner;
@@ -328,4 +330,33 @@ export async function seedNotesOnce(all: Customer[]): Promise<boolean> {
   }
   await db().execute("INSERT INTO settings (key, value) VALUES ('notes_seeded', '1') ON CONFLICT(key) DO NOTHING");
   return true;
+}
+
+/** 모든 고객의 진행 금융사만 메모에서 다시 읽음 (금융사 통일표를 바꿨을 때, 읽는 방법이 바뀐 뒤 처음 켤 때).
+ *  다른 칸·진행 상태·바뀐 날은 건드리지 않음. 돌려주는 값: 바뀐 고객 수 */
+export async function refreshLenders(): Promise<number> {
+  const aliases = await loadAliases();
+  // 고객마다 가장 새 메모 (고객 정보는 가장 새 메모 기준)
+  const rows = await db().select<{ cid: number; body: string; lender: string }[]>(
+    `SELECT n.customer_id AS cid, n.body AS body, c.lender AS lender FROM notes n JOIN customers c ON c.id = n.customer_id
+     WHERE n.id = (SELECT MAX(id) FROM notes WHERE customer_id = n.customer_id)`,
+  );
+  let changed = 0;
+  // 메모 없이 직접 넣은 금융사 이름도 통일 이름으로 (예: BNK → BNK캐피탈)
+  const plain = await db().select<{ id: number; lender: string }[]>("SELECT id, lender FROM customers WHERE lender <> ''");
+  for (const c of plain) {
+    const n = normLender(c.lender, aliases);
+    if (n !== c.lender) {
+      await db().execute("UPDATE customers SET lender = $1 WHERE id = $2", [n, c.id]);
+      changed++;
+    }
+  }
+  for (const r of rows) {
+    const l = pickLender(parseNote(r.body), aliases);
+    if (l && l !== r.lender) {
+      await db().execute("UPDATE customers SET lender = $1 WHERE id = $2", [l, r.cid]);
+      changed++;
+    }
+  }
+  return changed;
 }

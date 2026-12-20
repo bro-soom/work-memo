@@ -315,6 +315,12 @@ fn migrations() -> Vec<Migration> {
         description: "doc_files",
         sql: include_str!("../migrations/006_docs.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 7,
+        description: "lender_aliases",
+        sql: include_str!("../migrations/007_lenders.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 
