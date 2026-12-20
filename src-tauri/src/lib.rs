@@ -25,6 +25,12 @@ struct StickyOpts {
     /// 이미 열려 있어도 x, y 자리로 옮김 (진행 보드에서 두 번 눌러 열 때)
     #[serde(default)]
     reposition: bool,
+    /// 배경 투명 창 (진행 보드)
+    #[serde(default)]
+    transparent: bool,
+    /// 항상 위 (내용 보기 팝업)
+    #[serde(default)]
+    on_top: bool,
 }
 
 /// 스티커 메모·목록 창 열기. 이미 열려 있으면 새로 만들지 않고 앞으로 가져옵니다.
@@ -51,6 +57,12 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
         .skip_taskbar(true)
         .disable_drag_drop_handler()
         .focused(true);
+    if opts.transparent {
+        b = b.transparent(true).shadow(false);
+    }
+    if opts.on_top {
+        b = b.always_on_top(true).resizable(false);
+    }
     b = match (opts.x, opts.y) {
         (Some(x), Some(y)) => b.position(x, y),
         _ => b.center(),
