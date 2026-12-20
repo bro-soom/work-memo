@@ -652,3 +652,15 @@ td .deal, .settle-split .deal { margin-left: 0; }
 .broker-h .b.on { background: #fff1e0; border-color: #e0a050; }
 .chip.j-chip { background: #fff1e0; color: #a85a00; }
 .broker .kk { margin-top: 6px; white-space: pre-wrap; }
+
+/* 월 정산: 이번 달 기표 예정 (빗금 = 예정) */
+.mstack { width: 18px; display: flex; flex-direction: column; position: relative; min-height: 0; }
+.mstack .mbar { width: 100%; border-radius: 0; min-height: 0; }
+.mstack > :first-child { border-radius: 4px 4px 0 0; }
+.mplan { background: repeating-linear-gradient(45deg, #b9c6ef 0 4px, #dde4fa 4px 8px); }
+.settle-plan { font-size: 12px; margin: 2px 0 4px; display: flex; flex-direction: column; gap: 1px; white-space: nowrap; }
+.settle-plan .plan-k { color: var(--muted); }
+.settle-plan .plan-v { color: #a85a00; }
+.settle-t tbody.sum td { font-weight: 700; border-bottom: 0; border-top: 1px solid var(--line); }
+.settle-t tbody.plan td { background: #f6f8ff; color: var(--ink2); }
+.settle-t tbody.sum.plan td { color: var(--ink); }
