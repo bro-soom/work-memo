@@ -179,10 +179,15 @@ export function parseNote(body: string): Parsed {
 
     // 금융사 묶음 시작: "BNK캐피탈>"
     const lenderM = line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>\s*$/);
+    if (lenderM && /^기존?\s*대출$/.test(lenderM[1].trim())) {
+      // "기대출>" 묶음은 견적이 아니라 기존 대출
+      lender = "";
+      continue;
+    }
     if (lenderM) {
       lender = lenderM[1].trim();
       seenLender = true;
-      p.lender = lender;
+      if (!p.lender) p.lender = lender; // 첫 견적의 금융사 (진행 금융사는 lender.ts pickLender에서 정함)
       continue;
     }
 

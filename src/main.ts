@@ -38,6 +38,8 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
+import { aliasKey, normLender, dealAmount, dealKind, deleteAlias, listAliases, loadAliases, saveAlias } from "./lender";
+import { refreshLenders } from "./notes-db";
 import { appVersion, checkOnStart, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -71,7 +73,12 @@ const state = {
   view: { kind: "dash" } as View,
   query: "",
   filter: "전체",
+  deal: "전체" as "전체" | "직접" | "중개",
 };
+
+/** [직접]/[중개] 꼬리표 */
+const dealTag = (kind: string, lender = "") =>
+  kind ? `<span class="deal ${kind === "직접" ? "d" : "j"}" title="${esc(lender)}">${kind}</span>` : "";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
@@ -363,14 +370,21 @@ async function renderDash() {
     return dd === 0 ? "오늘" : dd === -1 ? "내일" : dd < 0 ? `${-dd}일 뒤` : `${dd}일 지남`;
   };
 
-  // 금액 (만원): 메모에서 가장 먼저 나온 견적 금액 = 진행금액. 기표 고객은 이 금액을 기표금액으로 봄 (시안)
-  const qRows = await getDb().select<{ customer_id: number; limit_amt: string }[]>("SELECT customer_id, limit_amt FROM quotes ORDER BY id");
-  const amtMap = new Map<number, number>();
+  // 금액 (만원): 진행 금융사의 견적 금액 = 진행금액 (없으면 메모에서 가장 먼저 나온 견적 금액). 기표 고객은 이 금액을 기표금액으로 봄
+  const aliases = await loadAliases();
+  const qRows = await getDb().select<{ customer_id: number; lender: string; limit_amt: string }[]>("SELECT customer_id, lender, limit_amt FROM quotes ORDER BY id");
+  const qBy = new Map<number, { lender: string; limit_amt: string }[]>();
   for (const q of qRows) {
-    const n = Number(String(q.limit_amt).replace(/[^\d]/g, ""));
-    if (!amtMap.has(q.customer_id) && n) amtMap.set(q.customer_id, n);
+    if (!qBy.has(q.customer_id)) qBy.set(q.customer_id, []);
+    qBy.get(q.customer_id)!.push(q);
+  }
+  const amtMap = new Map<number, number>();
+  for (const c of all) {
+    const n = dealAmount(c.lender, qBy.get(c.id) ?? [], aliases);
+    if (n) amtMap.set(c.id, n);
   }
   const amtOf = (c: Customer) => amtMap.get(c.id) ?? 0;
+  const kindOf = (c: Customer) => dealKind(c.lender, aliases);
   const won = (n: number) => n.toLocaleString("ko-KR");
   // 만원 → "1억 4,000만" / "2억" / "9,800만" (딱 떨어지는 억은 "만"을 붙이지 않음)
   const eok = (n: number) => (n >= 10000 ? `${Math.floor(n / 10000)}억${n % 10000 ? ` ${won(n % 10000)}만` : ""}` : `${won(n)}만`);
@@ -389,6 +403,22 @@ async function renderDash() {
   });
   const smList = executed.filter((c) => gpOf(c).startsWith(sm)).sort((a, b) => gpOf(a).localeCompare(gpOf(b)));
   const smSum = smList.reduce((t, c) => t + amtOf(c), 0);
+  // 이 달 기표: 직접(BNK) / 중개 따로, 금융사별 건수·금액
+  const smPart = (k: string) => {
+    const l = smList.filter((c) => kindOf(c) === k);
+    return { n: l.length, sum: l.reduce((t, c) => t + amtOf(c), 0) };
+  };
+  const smDirect = smPart("직접");
+  const smBroker = smPart("중개");
+  const byLender = new Map<string, { n: number; sum: number }>();
+  for (const c of smList) {
+    const k = normLender(c.lender, aliases) || "금융사 없음";
+    const v = byLender.get(k) ?? { n: 0, sum: 0 };
+    v.n++;
+    v.sum += amtOf(c);
+    byLender.set(k, v);
+  }
+  const lenderRows = [...byLender.entries()].sort((a, b) => b[1].sum - a[1].sum || b[1].n - a[1].n);
   const activeSum = staged.filter((x) => x.st < LAST).reduce((t, x) => t + amtOf(x.c), 0);
   const maxM = Math.max(1, ...byMonth.map((b) => b.sum));
 
@@ -437,7 +467,7 @@ async function renderDash() {
                       .map((c) => {
                         const sub = [c.wrapper || c.referrer, i === LAST ? "" : c.sub_status].filter(Boolean).join(" · "); // 기표 완료 칸은 이름 옆에 기표일이 있으니 상태 글은 뺌
                         const ev = evOf.get(c.id) ?? [];
-                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}${ev.map(evTag).join("")}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
+                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${kindOf(c) === "중개" ? dealTag("중개", c.lender) : ""}${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}${ev.map(evTag).join("")}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`
@@ -456,7 +486,9 @@ async function renderDash() {
           isOpen("settle")
             ? `<div class="settle">
           <div class="settle-left">
-            <div class="settle-kpi"><div><small>${Number(sm.slice(5))}월 기표</small><b>${smList.length}<i>건</i></b></div><div><small>${Number(sm.slice(5))}월 기표 금액</small><b>${eok(smSum)}</b></div></div>
+            <div class="settle-info"><div class="settle-kpi"><div><small>${Number(sm.slice(5))}월 기표</small><b>${smList.length}<i>건</i></b></div><div><small>${Number(sm.slice(5))}월 기표 금액</small><b>${eok(smSum)}</b></div></div>
+            <div class="settle-split"><div>${dealTag("직접")} ${smDirect.n}건 · ${smDirect.sum ? eok(smDirect.sum) : "0"}</div><div>${dealTag("중개")} ${smBroker.n}건 · ${smBroker.sum ? eok(smBroker.sum) : "0"}</div></div>
+            ${lenderRows.length ? `<table class="settle-lenders"><tbody>${lenderRows.map(([l, v]) => `<tr><td>${esc(l)}</td><td class="r">${v.n}건</td><td class="r">${v.sum ? won(v.sum) : "—"}</td></tr>`).join("")}</tbody></table>` : ""}</div>
             <div class="mchart" role="img" aria-label="최근 3개월 월별 기표 금액">${byMonth
               .map(
                 (b) => `<div class="mcol${b.m === sm ? " on" : ""}" title="${Number(b.m.slice(5))}월 · ${b.n}건 · ${won(b.sum)}만"><span class="mtrack"><span class="mbar" style="height:${Math.round((b.sum / maxM) * 100)}%"><span class="mv">${b.sum ? eok(b.sum).replace(/만$/, "") : ""}</span></span></span><span class="ml">${Number(b.m.slice(5))}월</span></div>`,
@@ -464,15 +496,15 @@ async function renderDash() {
               .join("")}</div>
           </div>
           <div class="settle-right">
-            <table class="settle-t"><thead><tr><th>기표일</th><th>고객</th><th>금융사</th><th>소개자</th><th class="r">기표 금액</th></tr></thead><tbody>${
+            <table class="settle-t"><thead><tr><th>기표일</th><th>고객</th><th>구분</th><th>금융사</th><th>소개자</th><th class="r">기표 금액</th></tr></thead><tbody>${
               smList.length
                 ? smList
                     .map(
-                      (c) => `<tr><td>${esc(mdLabel(gpOf(c)))}</td><td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td><td>${esc(c.lender)}</td><td>${esc(c.wrapper || c.referrer)}</td><td class="r">${amtOf(c) ? won(amtOf(c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
+                      (c) => `<tr><td>${esc(mdLabel(gpOf(c)))}</td><td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td><td>${dealTag(kindOf(c), c.lender)}</td><td>${esc(c.lender)}</td><td>${esc(c.wrapper || c.referrer)}</td><td class="r">${amtOf(c) ? won(amtOf(c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
                     )
                     .join("")
-                : `<tr><td colspan="5" class="muted">이 달 기표 고객이 없습니다</td></tr>`
-            }</tbody>${smList.length ? `<tfoot><tr><td colspan="4">합계 ${smList.length}건</td><td class="r">${won(smSum)}</td></tr></tfoot>` : ""}</table>
+                : `<tr><td colspan="6" class="muted">이 달 기표 고객이 없습니다</td></tr>`
+            }</tbody>${smList.length ? `<tfoot><tr><td colspan="5">합계 ${smList.length}건</td><td class="r">${won(smSum)}</td></tr></tfoot>` : ""}</table>
           </div></div>`
             : ""
         }</section>
@@ -843,6 +875,7 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
     },
   },
   wrapper: { label: "소개자", cell: (c) => esc(c.wrapper || c.referrer) },
+  deal: { label: "직접/중개", cell: (c) => `${dealTag(dealKind(c.lender), c.lender)} <span class="muted">${esc(c.lender)}</span>` },
   addr: { label: "담보물", cell: (c) => esc(c.addr_jibun || c.addr_road) },
 };
 
@@ -860,7 +893,9 @@ async function listColOrder(): Promise<string[]> {
 
 async function renderList() {
   const filter = state.filter === "전체" ? "" : state.filter;
-  const rows = await listCustomers(state.query, filter);
+  const aliases = await loadAliases();
+  const kOf = (c: Customer) => dealKind(c.lender, aliases);
+  const rows = (await listCustomers(state.query, filter)).filter((c) => state.deal === "전체" || kOf(c) === state.deal);
   const all = await allCustomers();
   const order = await listColOrder();
   const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
@@ -870,6 +905,11 @@ async function renderList() {
       .map(
         (s) =>
           `<button class="filter ${state.filter === s ? "on" : ""}" data-filter="${s}">${s} <span class="n">${countOf(s)}</span></button>`,
+      )
+      .join("")}<span class="fsep"></span>${(["전체", "직접", "중개"] as const)
+      .map(
+        (d) =>
+          `<button class="filter ${state.deal === d ? "on" : ""}" data-deal="${d}">${d === "전체" ? "직접+중개" : d} <span class="n">${d === "전체" ? all.length : all.filter((c) => kOf(c) === d).length}</span></button>`,
       )
       .join("")}</div>
     <table class="t list">
@@ -885,6 +925,12 @@ async function renderList() {
   $$<HTMLButtonElement>("[data-filter]").forEach((b) =>
     b.addEventListener("click", () => {
       state.filter = b.dataset.filter!;
+      renderList();
+    }),
+  );
+  $$<HTMLButtonElement>("[data-deal]").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.deal = b.dataset.deal as typeof state.deal;
       renderList();
     }),
   );
@@ -1142,7 +1188,7 @@ async function renderDetail(id: number) {
             <label><input type="checkbox" name="ch_kakao" ${c.ch_kakao ? "checked" : ""}/> 카톡</label></dd>
           <dt>접수일</dt><dd>${esc(notes.length ? dateDow(notes[0].created_at) : "")}</dd>
           <dt>최종상태</dt><dd id="final">${esc(finalText())}</dd>
-          <dt>기표금융사</dt><dd><input name="lender" class="in" value="${esc(c.lender)}" /></dd>
+          <dt>진행 금융사</dt><dd class="inline"><input name="lender" class="in" value="${esc(c.lender)}" title="메모의 최근 접수 줄 → 머리줄 태그 → 첫 견적 순으로 자동으로 읽습니다" /> ${dealTag(dealKind(c.lender))}</dd>
           <dt>서류 폴더</dt><dd id="folder-path" title="${esc(c.folder_path)}">${esc(c.folder_path || "아직 없음")}</dd>
         </dl>
         <div class="remark"><label for="remark" class="muted">특이사항</label>
@@ -1376,6 +1422,18 @@ async function renderSettings() {
         </table>
       </div>
       <div class="card">
+        <h2>금융사 이름 통일표</h2>
+        <p class="muted">메모에 여러 가지로 적는 금융사 이름(예: OK, ok, 오케이저축)을 하나로 묶습니다. 진행 금융사가 BNK캐피탈이면 <b>직접</b>, 다른 금융사면 <b>중개</b>로 표시합니다.
+        진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p>
+        <table class="t rules"><thead><tr><th>금융사 (통일 이름)</th><th>메모에 쓰는 이름</th></tr></thead>
+          <tbody id="alias-body"></tbody>
+          <tfoot><tr>
+            <td><input id="new-lender" placeholder="예: 농협캐피탈" list="lender-names" /><datalist id="lender-names"></datalist></td>
+            <td><div class="row"><input id="new-alias" placeholder="예: 농협" /><button id="add-alias" class="btn-primary small">추가</button></div></td>
+          </tr></tfoot>
+        </table>
+      </div>
+      <div class="card">
         <h2>메모 글꼴</h2>
         <p class="muted">바탕화면 메모와 목록 메모에 쓸 글꼴입니다. 이 PC에 설치된 글꼴 중에서 고르면 열려 있는 메모에 바로 적용됩니다.</p>
         <div class="row font-row">
@@ -1447,6 +1505,47 @@ async function renderSettings() {
     );
   };
   await drawRules();
+
+  // 금융사 이름 통일표
+  const drawAliases = async () => {
+    const rows = await listAliases();
+    const byName = new Map<string, string[]>();
+    for (const r of rows) byName.set(r.name, [...(byName.get(r.name) ?? []), r.alias]);
+    $("#lender-names").innerHTML = [...byName.keys()].map((n) => `<option value="${esc(n)}"></option>`).join("");
+    $("#alias-body").innerHTML = byName.size
+      ? [...byName.entries()]
+          .map(
+            ([n, al]) =>
+              `<tr><td>${esc(n)} ${dealTag(dealKind(n))}</td><td>${al
+                .map((a) => `<span class="alias">${esc(a)}<button class="x" data-del-alias="${esc(a)}" title="이 이름 빼기" aria-label="${esc(a)} 빼기">×</button></span>`)
+                .join(" ")}</td></tr>`,
+          )
+          .join("")
+      : `<tr><td colspan="2" class="muted">통일표가 비어 있습니다</td></tr>`;
+    $$<HTMLButtonElement>("[data-del-alias]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        await deleteAlias(b.dataset.delAlias!);
+        await drawAliases();
+        const n = await refreshLenders();
+        if (n) toast(`고객 ${n}명의 진행 금융사를 다시 정리했습니다`);
+      }),
+    );
+  };
+  await drawAliases();
+  const addAlias = async () => {
+    const l = $<HTMLInputElement>("#new-lender");
+    const a = $<HTMLInputElement>("#new-alias");
+    if (!l.value.trim() || !aliasKey(a.value)) return toast("두 칸을 모두 입력해 주세요", true);
+    await saveAlias(a.value, l.value);
+    await saveAlias(l.value, l.value); // 통일 이름 자체도 알아보게
+    a.value = "";
+    await drawAliases();
+    const n = await refreshLenders();
+    toast(n ? `추가했습니다. 고객 ${n}명의 진행 금융사를 다시 정리했습니다` : "추가했습니다");
+    a.focus();
+  };
+  $("#add-alias").addEventListener("click", addAlias);
+  $("#new-alias").addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && addAlias());
 
   $<HTMLInputElement>("#doc-auto").addEventListener("change", async (e) => {
     await setDocAuto((e.target as HTMLInputElement).checked);
@@ -1635,6 +1734,11 @@ window.addEventListener("beforeunload", () => {
   shell();
   try {
     await openDb();
+    // 진행 금융사 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 진행 금융사를 메모에서 다시 읽음
+    if ((await getSetting("lender_v")) !== "1") {
+      await refreshLenders().catch(() => 0);
+      await setSetting("lender_v", "1");
+    }
     await go({ kind: "dash" });
     await restoreStickies();
     // 자동 백업: 켠 뒤 15초 뒤, 그 뒤 1시간마다 "오늘 백업했는지" 확인 (하루 한 번만 실제로 복사)
