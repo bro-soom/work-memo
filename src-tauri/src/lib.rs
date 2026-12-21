@@ -425,6 +425,7 @@ pub fn run() {
             extras::set_hit_rects,
             update::check_update,
             update::install_update,
+            update::idle_seconds,
             default_base_dir,
             ensure_customer_folder,
             customer_folder_info,
