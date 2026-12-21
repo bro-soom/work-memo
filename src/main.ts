@@ -42,6 +42,7 @@ import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, sh
 import {
   listBoards,
   customerBoards,
+  updateBoard,
   createBoard,
   notesOfBoard,
   notesWithoutBoard,
@@ -253,7 +254,8 @@ async function renderDash() {
     customerBoards(),
   ]);
   // 진행 칸 = 진행 보드의 칸(목록) 순서 그대로. 고객은 메모가 들어 있는 칸에 (보드에서 옮기면 여기도 바뀜)
-  const SD = boards.map((b) => ({ name: b.title, id: b.id }));
+  // 숨형이 '대시보드에 보이기'로 고른 칸만 (스티커 메모 화면 표 / 보드 칸 메뉴에서)
+  const SD = boards.filter((b) => b.on_dash !== 0).map((b) => ({ name: b.title, id: b.id }));
   const LAST = SD.length - 1; // 맨 끝 칸 = 기표 완료 칸
   const boardIdx = new Map(SD.map((d, i) => [d.id, i]));
   const stageOf = (c: Customer) => boardIdx.get(custBoard.get(c.id) ?? -1) ?? -1;
@@ -1035,19 +1037,23 @@ async function renderMemos() {
       </div>
       <div class="card flush">
         <table class="t">
-          <thead><tr><th style="width:30%">목록</th><th style="width:16%">진행 상태</th><th>고객 수</th></tr></thead>
+          <thead><tr><th style="width:30%">목록</th><th style="width:18%">진행 상태</th><th style="width:22%">대시보드 진행 칸에 보이기</th><th>고객 수</th></tr></thead>
           <tbody>${
             boards.length
               ? boards
                   .map(
                     (b, i) => `<tr>
               <td><span class="swatch-dot" style="background:${colorOf(b.color).bar}"></span>${esc(b.title)}</td>
-              <td>${b.status ? chip(b.status) : `<span class="muted small">지정 안 함</span>`}</td>
+              <td><select class="in st-sel" data-bstatus="${b.id}" title="이 목록에 넣은 고객의 진행 상태">
+                <option value="" ${b.status ? "" : "selected"}>지정 안 함</option>
+                ${STATUSES.map((s) => `<option value="${s}" ${b.status === s ? "selected" : ""}>${s}</option>`).join("")}
+              </select></td>
+              <td><label class="sw"><input type="checkbox" data-bdash="${b.id}" ${b.on_dash !== 0 ? "checked" : ""} /> 보이기</label></td>
               <td>${counts[i].length}명</td>
             </tr>`,
                   )
                   .join("")
-              : `<tr><td colspan="3" class="empty">목록이 없습니다. 위에서 새 목록을 만드세요.</td></tr>`
+              : `<tr><td colspan="4" class="empty">목록이 없습니다. 위에서 새 목록을 만드세요.</td></tr>`
           }</tbody>
         </table>
       </div>
@@ -1089,6 +1095,24 @@ async function renderMemos() {
         </table>
       </div>
     </section>`;
+  // 목록의 진행 상태 바꾸기: 그 목록 고객들 진행 상태도 바로 다시 정리
+  $$<HTMLSelectElement>("[data-bstatus]").forEach((sel) =>
+    sel.addEventListener("change", async () => {
+      const bid = Number(sel.dataset.bstatus);
+      await updateBoard(bid, { status: sel.value });
+      for (const n of await notesOfBoard(bid)) await syncNote(n.id);
+      notifyChanged("board", bid);
+      toast(sel.value ? `이 목록 고객은 "${sel.value}" 상태로 정리됩니다` : "진행 상태 지정을 뺐습니다");
+    }),
+  );
+  // 대시보드 진행 칸에 보일지
+  $$<HTMLInputElement>("[data-bdash]").forEach((cb) =>
+    cb.addEventListener("change", async () => {
+      await updateBoard(Number(cb.dataset.bdash), { on_dash: cb.checked ? 1 : 0 });
+      notifyChanged("all");
+      toast(cb.checked ? "대시보드 진행 칸에 보입니다" : "대시보드 진행 칸에서 뺐습니다");
+    }),
+  );
   $$<HTMLButtonElement>("[data-restore]").forEach((b) =>
     b.addEventListener("click", async () => {
       const r = await restore(Number(b.dataset.restore));

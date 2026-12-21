@@ -931,6 +931,14 @@ async function kanbanView(only = 0) {
             notifyChanged("board", bid);
           }),
       },
+      {
+        label: `${b.on_dash !== 0 ? "☑" : "☐"} 대시보드 진행 칸에 보이기`,
+        run: async () => {
+          await updateBoard(bid, { on_dash: b.on_dash !== 0 ? 0 : 1 });
+          notifyChanged("board", bid);
+          toast(b.on_dash !== 0 ? "대시보드 진행 칸에서 뺐습니다" : "대시보드 진행 칸에 보입니다");
+        },
+      },
       "-",
       ...STATUSES.map((s) => ({
         label: `${b.status === s ? "● " : "　"}진행 상태: ${s}`,

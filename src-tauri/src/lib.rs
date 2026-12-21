@@ -357,6 +357,11 @@ fn migrations() -> Vec<Migration> {
         description: "board_detach",
         sql: include_str!("../migrations/009_detach.sql"),
         kind: MigrationKind::Up,
+    }, Migration {
+        version: 10,
+        description: "board_on_dash",
+        sql: include_str!("../migrations/010_dash.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 

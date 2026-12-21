@@ -678,3 +678,4 @@ td .deal, .settle-split .deal { margin-left: 0; }
 .hk { width: 160px; height: 26px; border: 1px solid var(--input-line); border-radius: 4px; padding: 0 8px; background: #fafbfc; font-weight: 700; cursor: pointer; }
 .hk:focus { outline: 2px solid var(--blue); background: #fff; }
 .row .hk { flex: 0 0 180px; }
+.st-sel { width: 130px; }

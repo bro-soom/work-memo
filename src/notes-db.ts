@@ -21,6 +21,8 @@ export interface Board {
   sort: number;
   /** 1 = 진행 보드에서 떼어 내어 따로 창으로 둔 칸 */
   detached: number;
+  /** 1 = 대시보드 '진행 중 고객 · 일정' 카드에 보이는 칸 */
+  on_dash: number;
 }
 
 export interface Note {
@@ -93,7 +95,7 @@ export async function createBoard(title: string, color = "yellow", x?: number, y
   return Number(r.lastInsertId);
 }
 
-const BOARD_COLS = ["title", "status", "color", "x", "y", "w", "h", "is_open", "sort", "detached"];
+const BOARD_COLS = ["title", "status", "color", "x", "y", "w", "h", "is_open", "sort", "detached", "on_dash"];
 export async function updateBoard(id: number, patch: Partial<Board>): Promise<void> {
   const keys = Object.keys(patch).filter((k) => BOARD_COLS.includes(k));
   if (!keys.length) return;
