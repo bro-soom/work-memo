@@ -124,6 +124,13 @@ export function isDirect(lender: string, map?: AliasMap): boolean {
 }
 
 /** 직접 / 중개 / (금융사 없음) */
+export type DealKind = "직접" | "중개" | "";
+
+/** 스티커 메모 색 → 구분 (숨형이 정한 색이 메모 글보다 우선). 노랑=BNK 진행건(직접), 보라=중개.
+ *  빨강=자건·반자건: BNK·중개 어느 쪽에도 있을 수 있어 구분은 진행 금융사로 정하고 '자건' 표시만 더함 */
+export const COLOR_KIND: Record<string, Exclude<DealKind, "">> = { yellow: "직접", purple: "중개" };
+export const OWN_COLOR = "red";
+
 export function dealKind(lender: string, map?: AliasMap): "직접" | "중개" | "" {
   if (!lender.trim()) return "";
   return isDirect(lender, map) ? "직접" : "중개";

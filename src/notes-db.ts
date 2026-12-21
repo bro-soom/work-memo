@@ -1,11 +1,11 @@
 /* 스티커 메모·목록 메모 저장과, 메모 → 고객 정보 자동 정리 */
 import { trashNote } from "./trash";
-import { getDb, getCustomer, insertCustomer, updateCustomer, listQuotes, listHistory } from "./db";
+import { getDb, getSetting, setSetting, getCustomer, insertCustomer, updateCustomer, listQuotes, listHistory } from "./db";
 import { parseNote, firstLine } from "./parse";
 import type { Parsed } from "./parse";
 import type { Customer } from "./types";
-import { loadAliases, normLender, pickLender } from "./lender";
-import type { AliasMap } from "./lender";
+import { COLOR_KIND, OWN_COLOR, dealKind, loadAliases, normLender, pickLender } from "./lender";
+import type { AliasMap, DealKind } from "./lender";
 import { CHECK_ITEMS, statuses, parseChecklist, today, shortDate } from "./types";
 
 export interface Board {
@@ -48,10 +48,66 @@ export const COLORS: Record<string, { name: string; bar: string; body: string; r
   green: { name: "연두", bar: "#9BD46A", body: "#F6FCEF", row: "#C5EAA4" },
   blue: { name: "하늘", bar: "#6FC0EE", body: "#F1F9FE", row: "#AEDCF6" },
   purple: { name: "보라", bar: "#B79AF0", body: "#F8F4FE", row: "#D6C6F7" },
+  red: { name: "빨강", bar: "#E5484D", body: "#FFF4F4", row: "#F4A6A8" },
   orange: { name: "주황", bar: "#F5A25A", body: "#FFF6EE", row: "#F9C796" },
   gray: { name: "회색", bar: "#B9BEC5", body: "#FAFAFA", row: "#DDE0E4" },
 };
 export const colorOf = (k: string) => COLORS[k] ?? COLORS.yellow;
+
+/** 자건·반자건 (가장 새 메모가 빨강) */
+export const isOwn = (color: string | undefined) => color === OWN_COLOR;
+
+/** 고객마다 가장 새 메모(id가 가장 큰 것)의 색 */
+export async function customerColors(): Promise<Map<number, string>> {
+  const r = await db().select<{ customer_id: number; color: string }[]>(
+    "SELECT customer_id, color FROM notes WHERE id IN (SELECT MAX(id) FROM notes WHERE customer_id IS NOT NULL GROUP BY customer_id)",
+  );
+  return new Map(r.map((x) => [x.customer_id, x.color]));
+}
+
+/** 구분: 메모 색(노랑·보라)이 있으면 그것, 아니면 진행 금융사로 자동 (BNK=직접, 나머지=중개). 빨강도 진행 금융사로 */
+export function kindWithColor(c: Customer, color: string | undefined, aliases?: AliasMap): DealKind {
+  return (color && COLOR_KIND[color]) || dealKind(c.lender, aliases);
+}
+
+/** 색과 메모 글(진행 금융사)이 어긋나는지. 노랑인데 BNK가 아니거나 보라인데 BNK면 어긋남.
+ *  빨강(자건·반자건)과 다른 색은 비교 안 함. "그대로 두기"를 누른 같은 조합은 다시 묻지 않음 */
+export interface ColorMismatch {
+  color: string;
+  colorKind: DealKind;
+  autoKind: DealKind;
+  lender: string;
+}
+export async function colorMismatch(c: Customer, color: string | undefined, aliases?: AliasMap): Promise<ColorMismatch | null> {
+  const ck = color ? COLOR_KIND[color] : undefined;
+  if (!ck) return null;
+  const auto = dealKind(c.lender, aliases);
+  if (!auto || auto === ck) return null;
+  const acks = await colorAcks();
+  if (acks[c.id] === `${color}|${c.lender}`) return null;
+  return { color: color!, colorKind: ck, autoKind: auto, lender: c.lender };
+}
+async function colorAcks(): Promise<Record<string, string>> {
+  try {
+    return JSON.parse((await getSetting("color_ack")) || "{}");
+  } catch {
+    return {};
+  }
+}
+/** "색 그대로 두기": 이 색·금융사 조합은 다시 묻지 않음 */
+export async function ackColor(customerId: number, color: string, lender: string): Promise<void> {
+  const acks = await colorAcks();
+  acks[customerId] = `${color}|${lender}`;
+  await setSetting("color_ack", JSON.stringify(acks));
+}
+/** 어긋남 안내 문구 */
+export function mismatchText(m: ColorMismatch): string {
+  const cn = colorOf(m.color).name;
+  const ck = m.colorKind === "직접" ? "BNK 진행건" : m.colorKind;
+  return `메모 색은 ${cn}(${ck})인데, 메모에 적힌 진행 금융사는 ${m.lender}(${m.autoKind})입니다.`;
+}
+/** 글에 맞는 색 (직접→노랑, 중개→보라) */
+export const colorForKind = (k: DealKind) => (k === "직접" ? "yellow" : k === "중개" ? "purple" : "");
 
 const db = () => getDb();
 

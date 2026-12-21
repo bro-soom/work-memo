@@ -630,6 +630,14 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .deal { display: inline-block; font-size: 10.5px; line-height: 15px; padding: 0 4px; margin-left: 4px; border-radius: 3px; font-weight: 600; white-space: nowrap; vertical-align: 1px; }
 .deal.d { background: #e6edff; color: #2448b8; }
 .deal.j { background: #fff1e0; color: #a85a00; }
+.deal.z { background: #fde8e8; color: #b42318; }
+/* 색 확인 카드: 메모 색과 메모 글(진행 금융사)이 다른 고객 */
+.color-check { border-color: #f0b4b4; background: #fffafa; }
+.color-check .bh { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.color-check #cc-all { margin-left: auto; }
+.cc-list { display: flex; flex-direction: column; gap: 4px; padding: 4px 12px 8px; }
+.cc-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.cc-row .b { padding: 1px 8px; font-size: 11.5px; }
 td .deal, .settle-split .deal { margin-left: 0; }
 .filterbar .fsep { display: inline-block; width: 1px; height: 18px; background: var(--line, #ddd); margin: 0 6px; vertical-align: middle; }
 .settle-split { display: flex; flex-direction: column; gap: 2px; font-size: 12px; margin: 6px 0 4px; white-space: nowrap; }
