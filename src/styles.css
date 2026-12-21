@@ -686,3 +686,6 @@ table.st-t td input{height:24px;width:220px !important;padding:0 6px;display:inl
 .st-t td{white-space:nowrap}
 .st-t .mini{height:22px;padding:0 6px}
 .st-t td .muted{margin-left:6px}
+.dash-ord{margin-left:10px;white-space:nowrap}
+.dash-ord b{display:inline-block;width:16px;text-align:right;margin-right:4px}
+.dash-ord .mini{height:22px;padding:0 6px}
