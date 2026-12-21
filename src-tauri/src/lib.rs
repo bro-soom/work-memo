@@ -6,6 +6,7 @@ use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilde
 use tauri_plugin_sql::{Migration, MigrationKind};
 
 mod backup;
+mod extras;
 mod update;
 
 /// 같은 메모 창이 두 번 만들어지지 않도록 창 열기를 한 번에 하나씩 처리
@@ -135,18 +136,18 @@ fn list_fonts() -> Vec<String> {
     }
 }
 
-/// 시험판 기본 서류 폴더. 실제 고객자료 폴더(D:\고객자료)와 섞이지 않도록 별도 이름을 씁니다.
+/// 기본 서류 폴더: D:\고객자료 (D 드라이브가 없으면 문서\고객자료). 설정에서 바꿀 수 있음
 #[tauri::command]
 fn default_base_dir() -> String {
     if cfg!(windows) && Path::new("D:\\").exists() {
-        return "D:\\고객자료_시험판".to_string();
+        return "D:\\고객자료".to_string();
     }
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home)
         .join("Documents")
-        .join("고객자료_시험판")
+        .join("고객자료")
         .to_string_lossy()
         .to_string()
 }
@@ -394,21 +395,32 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    extras::wait_if_restarting();
     tauri::Builder::default()
         // 두 번 실행 막기: 이미 켜져 있으면 새로 켜지 않고 켜져 있는 관리 창을 앞으로 (가장 먼저 등록해야 함)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .manage(OpenLock(Mutex::new(())))
+        .manage(extras::HitRects::default())
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations("sqlite:work-memo.db", migrations())
                 .build(),
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // PC 켜면 자동 실행 (윈도우 시작 프로그램 등록). 켜고 끄기는 설정 화면에서
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
+        // 어디서든 단축키 (등록은 화면에서 설정값을 읽어 set_hotkeys 로)
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             backup::default_backup_dir,
             backup::backup_target,
             backup::backup_list,
             backup::backup_prune,
+            extras::autostart_get,
+            extras::autostart_set,
+            extras::set_hotkeys,
+            extras::restore_backup,
+            extras::set_hit_rects,
             update::check_update,
             update::install_update,
             default_base_dir,
@@ -424,7 +436,9 @@ pub fn run() {
             move_file
         ])
         .setup(|app| {
+            extras::apply_pending_restore(app.handle());
             setup_tray(app)?;
+            extras::start_click_through(app.handle());
             Ok(())
         })
         // 관리 창의 ✕는 끄지 않고 숨김 (트레이에 남음)

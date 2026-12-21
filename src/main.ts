@@ -1,5 +1,6 @@
 import {
   openDb,
+  clearFakeOnce,
   allCustomers,
   listCustomers,
   getCustomer,
@@ -66,6 +67,8 @@ import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDay
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
+import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras } from "./extras";
+import { loadUiFont, saveUiFont, uiFontSettings, UI_SCALES } from "./uifont";
 import { openNoteWindow, openKanbanWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
 
 type View = { kind: "dash" } | { kind: "list" } | { kind: "memos" } | { kind: "detail"; id: number } | { kind: "settings" };
@@ -142,7 +145,7 @@ function shell(): void {
       <button class="nav-new" id="new-btn" title="Ctrl + N">+ 새 고객 메모</button>
       <div class="grow"></div>
       <button class="nav" data-nav="settings">설정</button>
-      <div class="side-foot">시험판 · 이 PC에만 저장</div>
+      <div class="side-foot">이 PC에만 저장</div>
     </nav>
     <main class="main">
       <div class="top" id="top">
@@ -218,7 +221,7 @@ let detailNoteChanged: ((noteId: number) => void) | null = null;
 /** 위 줄(40px): 화면 제목 + 개수. 고객 상세는 html로 통째로 채움 */
 function setTop(title: string, count = "", html = "", extra = "") {
   $("#top").classList.toggle("detail-mode", !!html);
-  $("#top-extra").innerHTML = extra || `<span class="pill-warn">시험판 · 가짜 데이터</span>`;
+  $("#top-extra").innerHTML = extra || "";
   $("#top-slot").innerHTML = html || `<h1>${esc(title)}</h1>${count ? `<span class="cnt">${esc(count)}</span>` : ""}`;
 }
 
@@ -433,7 +436,25 @@ async function renderDash() {
   }
   const lenderRows = [...byLender.entries()].sort((a, b) => b[1].sum - a[1].sum || b[1].n - a[1].n);
   const activeSum = staged.filter((x) => x.st < LAST).reduce((t, x) => t + amtOf(x.c), 0);
-  const maxM = Math.max(1, ...byMonth.map((b) => b.sum));
+  // 이번 달 기표 예정: 아직 기표 안 된 진행 중 고객 중 메모 속 기표일이 이번 달인 고객 (기표일이 여러 개면 가장 늦은 날)
+  const planned: { c: Customer; date: string }[] = [];
+  if (sm === month) {
+    const planIds = new Set(staged.filter((x) => x.st < LAST && x.c.status !== "기표").map((x) => x.c.id));
+    const planDate = new Map<number, string>();
+    for (const n of noteRows) {
+      if (!planIds.has(n.customer_id)) continue;
+      for (const e of parseSchedule(n.body, baseOf(n.updated_at))) {
+        if (e.kind !== "기표" || !e.date.startsWith(month)) continue;
+        if ((planDate.get(n.customer_id) ?? "") < e.date) planDate.set(n.customer_id, e.date);
+      }
+    }
+    for (const [id, date] of planDate) planned.push({ c: byId.get(id)!, date });
+    planned.sort((a, b) => a.date.localeCompare(b.date) || a.c.name.localeCompare(b.c.name, "ko"));
+  }
+  const planSum = planned.reduce((t, x) => t + amtOf(x.c), 0);
+  const planNoAmt = planned.filter((x) => !amtOf(x.c)).length;
+  const planOf = (m: string) => (m === sm ? planSum : 0);
+  const maxM = Math.max(1, ...byMonth.map((b) => b.sum + planOf(b.m)));
 
   // 받은 서류 자동 정리
   const ds = await docSettings();
@@ -501,10 +522,15 @@ async function renderDash() {
           <div class="settle-left">
             <div class="settle-info"><div class="settle-kpi"><div><small>${Number(sm.slice(5))}월 기표</small><b>${smList.length}<i>건</i></b></div><div><small>${Number(sm.slice(5))}월 기표 금액</small><b>${eok(smSum)}</b></div></div>
             <div class="settle-split"><div>${dealTag("직접")} ${smDirect.n}건 · ${smDirect.sum ? eok(smDirect.sum) : "0"}</div><div>${dealTag("중개")} ${smBroker.n}건 · ${smBroker.sum ? eok(smBroker.sum) : "0"}</div></div>
+            ${
+              planned.length
+                ? `<div class="settle-plan"><div><span class="plan-k">+ 이번 달 기표 예정</span> <b class="plan-v">${planSum ? eok(planSum) : "0"}</b> <span class="muted">${planned.length}건${planNoAmt ? ` · 금액 없음 ${planNoAmt}` : ""}</span></div><div><span class="plan-k">= 마감 예상</span> <b>${eok(smSum + planSum)}</b> <span class="muted">${smList.length + planned.length}건</span></div></div>`
+                : ""
+            }
             ${lenderRows.length ? `<table class="settle-lenders"><tbody>${lenderRows.map(([l, v]) => `<tr><td>${esc(l)}</td><td class="r">${v.n}건</td><td class="r">${v.sum ? won(v.sum) : "—"}</td></tr>`).join("")}</tbody></table>` : ""}</div>
-            <div class="mchart" role="img" aria-label="최근 3개월 월별 기표 금액">${byMonth
+            <div class="mchart" role="img" aria-label="최근 3개월 월별 기표 금액 (빗금은 이번 달 기표 예정)">${byMonth
               .map(
-                (b) => `<div class="mcol${b.m === sm ? " on" : ""}" title="${Number(b.m.slice(5))}월 · ${b.n}건 · ${won(b.sum)}만"><span class="mtrack"><span class="mbar" style="height:${Math.round((b.sum / maxM) * 100)}%"><span class="mv">${b.sum ? eok(b.sum).replace(/만$/, "") : ""}</span></span></span><span class="ml">${Number(b.m.slice(5))}월</span></div>`,
+                (b) => `<div class="mcol${b.m === sm ? " on" : ""}" title="${Number(b.m.slice(5))}월 · 완료 ${b.n}건 · ${won(b.sum)}만${planOf(b.m) ? ` · 예정 ${planned.length}건 · ${won(planOf(b.m))}만` : ""}"><span class="mtrack"><span class="mstack" style="height:${Math.round(((b.sum + planOf(b.m)) / maxM) * 100)}%">${planOf(b.m) ? `<span class="mplan" style="flex:${planOf(b.m)}"></span>` : ""}<span class="mbar" style="flex:${b.sum || (planOf(b.m) ? 0 : 1)}"></span><span class="mv">${b.sum + planOf(b.m) ? eok(b.sum + planOf(b.m)).replace(/만$/, "") : ""}</span></span></span><span class="ml">${Number(b.m.slice(5))}월</span></div>`,
               )
               .join("")}</div>
           </div>
@@ -517,7 +543,15 @@ async function renderDash() {
                     )
                     .join("")
                 : `<tr><td colspan="6" class="muted">이 달 기표 고객이 없습니다</td></tr>`
-            }</tbody>${smList.length ? `<tfoot><tr><td colspan="5">합계 ${smList.length}건</td><td class="r">${won(smSum)}</td></tr></tfoot>` : ""}</table>
+            }</tbody>${smList.length ? `<tbody class="sum"><tr><td colspan="5">${planned.length ? "완료 합계" : "합계"} ${smList.length}건</td><td class="r">${won(smSum)}</td></tr></tbody>` : ""}${
+              planned.length
+                ? `<tbody class="plan">${planned
+                    .map(
+                      (x) => `<tr><td>${esc(mdLabel(x.date))} ${x.date < now ? `<span class="muted">지남</span>` : "예정"}</td><td><a href="#" data-open="${x.c.id}">${esc(x.c.name)}</a></td><td>${dealTag(kindOf(x.c), x.c.lender)}</td><td>${esc(x.c.lender)}</td><td>${esc(x.c.wrapper || x.c.referrer)}</td><td class="r">${amtOf(x.c) ? won(amtOf(x.c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
+                    )
+                    .join("")}</tbody><tbody class="sum plan"><tr><td colspan="5">예정 합계 ${planned.length}건 <span class="muted thin">· 마감 예상 ${smList.length + planned.length}건</span></td><td class="r">${won(planSum)} → ${won(smSum + planSum)}</td></tr></tbody>`
+                : ""
+            }</table>
           </div></div>`
             : ""
         }</section>
@@ -1531,6 +1565,16 @@ async function renderSettings() {
         </table>
       </div>
       <div class="card">
+        <h2>관리 창 글꼴 · 글자 크기</h2>
+        <p class="muted">대시보드·고객 목록·설정 화면에 쓸 글꼴과 글자 크기입니다. 고르면 바로 적용됩니다. 크기를 바꾸면 글자와 칸이 같이 커지거나 작아집니다.</p>
+        <div class="row font-row">
+          <input id="ui-font-filter" placeholder="글꼴 이름 찾기 (예: 나눔, 맑은)" />
+          <select id="ui-font-select" size="8"></select>
+          <label>글자 크기 <select id="ui-scale">${UI_SCALES.map(([n, t]) => `<option value="${n}">${t} (${n}%)</option>`).join("")}</select></label>
+          <button id="ui-font-reset" class="mini">처음대로</button>
+        </div>
+      </div>
+      <div class="card">
         <h2>메모 글꼴</h2>
         <p class="muted">바탕화면 메모와 목록 메모에 쓸 글꼴입니다. 이 PC에 설치된 글꼴 중에서 고르면 열려 있는 메모에 바로 적용됩니다.</p>
         <div class="row font-row">
@@ -1544,8 +1588,7 @@ async function renderSettings() {
       </div>
       <div class="card">
         <h2>고객 서류 폴더 위치</h2>
-        <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>차주, 담보제공자 (소개자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: 홍길동, 김영희 (전다연) C-0012)를 붙입니다.
-        시험판에서는 실제 고객자료 폴더와 섞이지 않도록 별도 폴더를 씁니다.</p>
+        <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>차주, 담보제공자 (소개자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: 홍길동, 김영희 (전다연) C-0012)를 붙입니다.</p>
         <div class="row"><input id="base" value="${esc(dir)}" /><button id="save-base" class="btn-primary">저장</button></div>
       </div>
       <div class="card">
@@ -1558,6 +1601,13 @@ async function renderSettings() {
         <p class="muted">하루 한 번(그날 처음 켤 때) 고객 자료 전체를 아래 폴더에 복사해 둡니다. 최근 ${KEEP}개를 남기고 오래된 것은 정리합니다. PC가 고장 나도 남도록 나중에 USB나 다른 드라이브로 바꾸는 것을 권합니다.</p>
         <div class="row"><span class="lbl">백업 폴더</span><input id="bk-dir" /><button id="save-bk-dir" class="btn-primary">저장</button></div>
         <div class="row"><button id="bk-now" class="btn-primary small">지금 백업</button><span id="bk-msg" class="muted"></span></div>
+        <h3 class="bk-h">백업 되살리기</h3>
+        <p class="muted">고른 백업 시점으로 모든 고객·메모 자료를 되돌립니다. 되돌리기 전에 지금 자료를 한 번 더 백업해 두므로, 잘못 골랐으면 그 백업으로 다시 되살리면 됩니다. 되살리면 프로그램이 저절로 다시 켜집니다.</p>
+        <div id="bk-list" class="bk-list"></div>
+      </div>
+      <div class="card">
+        <h2>PC 켜면 자동 실행</h2>
+        <div class="row"><label class="sw"><input type="checkbox" id="autostart" /> 윈도우를 켜면 이 프로그램도 같이 켜기</label></div>
       </div>
       <div class="card">
         <h2>프로그램 업데이트</h2>
@@ -1568,6 +1618,11 @@ async function renderSettings() {
       </div>
       <div class="card">
         <h2>단축키</h2>
+        <p class="muted">어디서든 단축키는 다른 프로그램(카톡, 엑셀 등)을 쓰는 중에도 됩니다. 칸을 누르고 원하는 키 조합을 그대로 누르면 바뀝니다.</p>
+        <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="hk-new" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-new">끄기</button></div>
+        <div class="row hk-row"><span class="lbl">빠른 검색</span><input id="hk-search" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-search">끄기</button></div>
+        <div class="row"><button id="hk-save" class="btn-primary small">단축키 저장</button><button id="hk-default" class="mini">처음대로 (${HK_DEFAULT.new_memo} · ${HK_DEFAULT.search})</button><span id="hk-msg" class="muted"></span></div>
+        <p class="muted" style="margin-top:10px">이 프로그램 창 안에서만 되는 단축키</p>
         <ul class="keys">
           <li><kbd>Ctrl</kbd> + <kbd>K</kbd> 빠른 검색</li>
           <li><kbd>Ctrl</kbd> + <kbd>N</kbd> 새 고객 등록</li>
@@ -1700,6 +1755,33 @@ async function renderSettings() {
     toast("저장했습니다");
   });
 
+  // 관리 창 글꼴 · 글자 크기 (글꼴 목록은 아래 메모 글꼴과 같이 씀)
+  const uiSel = $<HTMLSelectElement>("#ui-font-select");
+  const uiScale = $<HTMLSelectElement>("#ui-scale");
+  const uiCur = await uiFontSettings();
+  uiScale.value = String(uiCur.scale);
+  let uiFonts: string[] = [];
+  const drawUiFonts = (q: string) => {
+    const list = uiFonts.filter((f) => !q || f.toLowerCase().includes(q.toLowerCase()));
+    uiSel.innerHTML =
+      `<option value="" ${uiCur.font === "" ? "selected" : ""}>기본 글꼴</option>` +
+      list.map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}'" ${f === uiCur.font ? "selected" : ""}>${esc(f)}</option>`).join("");
+  };
+  const saveUi = async () => {
+    uiCur.font = uiSel.value;
+    uiCur.scale = Number(uiScale.value) || 100;
+    await saveUiFont(uiCur.font, uiCur.scale);
+  };
+  uiSel.addEventListener("change", saveUi);
+  uiScale.addEventListener("change", saveUi);
+  $<HTMLInputElement>("#ui-font-filter").addEventListener("input", (e) => drawUiFonts((e.target as HTMLInputElement).value.trim()));
+  $("#ui-font-reset").addEventListener("click", async () => {
+    uiScale.value = "100";
+    uiSel.value = "";
+    await saveUi();
+    drawUiFonts("");
+  });
+
   // 메모 글꼴
   const fontSel = $<HTMLSelectElement>("#font-select");
   const sizeSel = $<HTMLSelectElement>("#font-size");
@@ -1710,6 +1792,8 @@ async function renderSettings() {
   } catch {
     fonts = [];
   }
+  uiFonts = fonts;
+  drawUiFonts("");
   const curFont = (await getSetting("memo_font")) || "";
   sizeSel.value = (await getSetting("memo_font_size")) || "13";
   const drawFonts = (q: string) => {
@@ -1743,42 +1827,6 @@ async function renderSettings() {
     a.value = "";
     r.value = "";
     await drawRules();
-
-  // 메모 글꼴
-  const fontSel = $<HTMLSelectElement>("#font-select");
-  const sizeSel = $<HTMLSelectElement>("#font-size");
-  const preview = $("#font-preview");
-  let fonts: string[] = [];
-  try {
-    fonts = await invoke<string[]>("list_fonts");
-  } catch {
-    fonts = [];
-  }
-  const curFont = (await getSetting("memo_font")) || "";
-  sizeSel.value = (await getSetting("memo_font_size")) || "13";
-  const drawFonts = (q: string) => {
-    const list = fonts.filter((f) => !q || f.toLowerCase().includes(q.toLowerCase()));
-    fontSel.innerHTML =
-      `<option value="" ${curFont === "" ? "selected" : ""}>기본 글꼴 (맑은 고딕)</option>` +
-      list
-        .map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}'" ${f === curFont ? "selected" : ""}>${esc(f)}</option>`)
-        .join("");
-  };
-  drawFonts("");
-  const showPreview = () => {
-    preview.style.fontFamily = fontSel.value ? `"${fontSel.value}", "Malgun Gothic", sans-serif` : "";
-    preview.style.fontSize = sizeSel.value + "px";
-  };
-  showPreview();
-  $<HTMLInputElement>("#font-filter").addEventListener("input", (e) => drawFonts((e.target as HTMLInputElement).value.trim()));
-  const saveFont = async () => {
-    showPreview();
-    await setSetting("memo_font", fontSel.value);
-    await setSetting("memo_font_size", sizeSel.value);
-    notifyChanged("font");
-  };
-  fontSel.addEventListener("change", saveFont);
-  sizeSel.addEventListener("change", saveFont);
     a.focus();
   };
   $("#add-rule").addEventListener("click", addRule);
@@ -1790,8 +1838,75 @@ async function renderSettings() {
     const list = await listBackups(bkInp.value).catch(() => []);
     const last = await lastBackup();
     $("#bk-msg").textContent = last ? `마지막 백업 ${last} · 보관 중 ${list.length}개` : "아직 백업한 적이 없습니다";
+    await drawBkList();
+  };
+  // 백업 되살리기
+  const drawBkList = async () => {
+    const list = await listBackups(bkInp.value).catch(() => []);
+    $("#bk-list").innerHTML = list.length
+      ? `<table class="t"><tbody>${list
+          .map((f) => `<tr><td>${esc(backupLabel(f.name))}</td><td class="muted">${(f.size / 1024 / 1024).toFixed(1)}MB</td><td style="text-align:right"><button class="mini" data-bk-restore="${esc(f.path)}">되살리기</button></td></tr>`)
+          .join("")}</tbody></table>`
+      : `<div class="muted">아직 백업이 없습니다</div>`;
+    $$<HTMLButtonElement>("[data-bk-restore]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        if (!armTwice(b, "한 번 더 누르면 되살립니다")) return;
+        b.disabled = true;
+        b.textContent = "되살리는 중…";
+        flushCurrent?.();
+        try {
+          await restoreFrom(b.dataset.bkRestore!);
+        } catch (e) {
+          toast(`되살리지 못했습니다: ${e}`, true);
+          b.disabled = false;
+          b.textContent = "되살리기";
+        }
+      }),
+    );
   };
   await bkInfo();
+  // PC 켜면 자동 실행
+  const asBox = $<HTMLInputElement>("#autostart");
+  asBox.checked = await autostartGet();
+  asBox.addEventListener("change", async () => {
+    try {
+      await autostartSet(asBox.checked);
+      toast(asBox.checked ? "PC를 켜면 자동으로 켜집니다" : "자동 실행을 껐습니다");
+    } catch (e) {
+      asBox.checked = !asBox.checked;
+      toast(`바꾸지 못했습니다: ${e}`, true);
+    }
+  });
+  // 어디서든 단축키
+  const hkNew = $<HTMLInputElement>("#hk-new");
+  const hkSearch = $<HTMLInputElement>("#hk-search");
+  const hk = await hotkeys();
+  hkNew.value = hk.new_memo;
+  hkSearch.value = hk.search;
+  for (const inp of [hkNew, hkSearch]) {
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const c = comboOf(e);
+      if (c) inp.value = c;
+    });
+  }
+  $$<HTMLButtonElement>("[data-hk-clear]").forEach((b) => b.addEventListener("click", () => ($<HTMLInputElement>("#" + b.dataset.hkClear).value = "")));
+  $("#hk-default").addEventListener("click", () => {
+    hkNew.value = HK_DEFAULT.new_memo;
+    hkSearch.value = HK_DEFAULT.search;
+  });
+  $("#hk-save").addEventListener("click", async () => {
+    if (hkNew.value && hkNew.value === hkSearch.value) return toast("두 단축키가 같습니다", true);
+    try {
+      await saveHotkeys(hkNew.value, hkSearch.value);
+      $("#hk-msg").textContent = "저장했습니다";
+    } catch (e) {
+      $("#hk-msg").textContent = "";
+      toast(`이 조합은 쓸 수 없습니다 (다른 프로그램이 쓰는 중일 수 있음): ${e}`, true);
+    }
+  });
   $("#save-bk-dir").addEventListener("click", async () => {
     if (!bkInp.value.trim()) return toast("백업 폴더 위치를 입력해 주세요", true);
     await setBackupDir(bkInp.value);
@@ -1876,6 +1991,10 @@ window.addEventListener("beforeunload", () => {
   shell();
   try {
     await openDb();
+    // 예전 시험판의 가짜 고객이 남아 있으면 한 번 휴지통으로 (30일 안에 되살리기 가능)
+    const fakeN = await clearFakeOnce().catch(() => 0);
+    if (fakeN) toast(`예전 시험판의 가짜 고객 ${fakeN}명을 휴지통으로 옮겼습니다`);
+    await loadUiFont().catch(() => {});
     // 진행 금융사 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 진행 금융사를 메모에서 다시 읽음
     if ((await getSetting("lender_v")) !== "1") {
       await refreshLenders().catch(() => 0);
@@ -1883,6 +2002,17 @@ window.addEventListener("beforeunload", () => {
     }
     await go({ kind: "dash" });
     await restoreStickies();
+    // PC 켜면 자동 실행(처음 한 번 켜 둠) · 어디서든 단축키
+    void startExtras({
+      newMemo: () => void newStickyNote(),
+      search: async () => {
+        if (state.view.kind === "detail") await go({ kind: "list" });
+        const s = $<HTMLInputElement>("#search");
+        s.focus();
+        s.select();
+      },
+      error: (m) => toast(m, true),
+    });
     // 자동 백업: 켠 뒤 15초 뒤, 그 뒤 1시간마다 "오늘 백업했는지" 확인 (하루 한 번만 실제로 복사)
     const backupTick = () => void backupIfNeeded((m) => toast(m, true));
     window.setTimeout(backupTick, 15000);
