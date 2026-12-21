@@ -37,6 +37,8 @@ export interface Parsed {
   existing_loans: string;
   lender: string;
   received_at: string;
+  /** 둘째·셋째 줄에 적은 담보제공자·공유자 이름 (첫 줄 사람 = 차주 = 핵심 고객) */
+  providers: string[];
   quotes: ParsedQuote[];
   history: ParsedHistory[];
   checks: Record<string, { done: boolean; note: string }>;
@@ -84,6 +86,7 @@ function empty(): Parsed {
     existing_loans: "",
     lender: "",
     received_at: "",
+    providers: [],
     quotes: [],
     history: [],
     checks: {},
@@ -127,12 +130,33 @@ export function parseHeader(line: string, p: Parsed): void {
   if (ownM) p.ownership = ownM[1];
 }
 
+/** 머리줄 아래 사람 줄이면 그 이름. 이름으로 시작하고 (소유자)/(공유자) 같은 괄호나 생년월일이 있는 줄.
+ *  전화번호가 있는 줄(연락처 줄)은 사람 줄로 보지 않음 */
+export function personLine(line: string): string {
+  const t = line.trim();
+  if (!t || /01[016789][\s-]?\d{3,4}[\s-]?\d{4}/.test(t)) return "";
+  const m = t.match(/^(?:\[?[^\]\s]{1,20}\]\s*)?([가-힣]{2,4})(?![가-힣])\s*(.*)$/);
+  if (!m) return "";
+  const rest = m[2];
+  const roleM = [...rest.matchAll(/\(([^)]*)\)/g)].some((x) => ROLES.includes(x[1].trim()));
+  const birth = /(?<!\d)\d{6}(?:\s*-\s*[\d*]{1,7})?(?!\d)/.test(rest);
+  return roleM || (birth && /^\s*(\(|\d)/.test(rest)) ? m[1] : "";
+}
+
 export function parseNote(body: string): Parsed {
   const p = empty();
   const lines = body.replace(/\r/g, "").split("\n");
   const firstIdx = lines.findIndex((l) => l.trim());
   if (firstIdx < 0) return p;
   parseHeader(lines[firstIdx], p);
+  // 바로 아래 줄들: 담보제공자·공유자 (예 "김영희 (소유자) 660321-2****** 공동소유")
+  let startIdx = firstIdx + 1;
+  for (let j = firstIdx + 1; j < lines.length; j++) {
+    const who = personLine(lines[j]);
+    if (!who) break;
+    if (who !== p.name && !p.providers.includes(who)) p.providers.push(who);
+    startIdx = j + 1;
+  }
   if (lines.length === firstIdx + 1) p.isCustomer = !!p.name && !!(p.tag || p.role || p.rrn || p.partner || p.referrer);
 
   let lender = ""; // 지금 읽고 있는 "금융사>" 묶음
@@ -142,7 +166,7 @@ export function parseNote(body: string): Parsed {
   const loans: string[] = [];
   const checkHits: Record<string, { done: boolean[]; notes: string[] }> = {};
 
-  for (let i = firstIdx + 1; i < lines.length; i++) {
+  for (let i = startIdx; i < lines.length; i++) {
     const raw = lines[i];
     const line = raw.trim();
     if (!line) {
