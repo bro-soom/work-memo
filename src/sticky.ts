@@ -13,6 +13,7 @@ import {
   updateNote,
   createNote,
   deleteNote,
+  removeEmptyNote,
   syncNote,
   recognizedText,
   listBoards,
@@ -430,6 +431,15 @@ async function noteView(id: number) {
 
   document.querySelector("#close")!.addEventListener("click", async () => {
     clearTimeout(t);
+    // 빈 메모는 저장하지 않고 아예 지움 (✕·ESC 모두)
+    if (!ta.value.trim()) {
+      dirty = false;
+      await removeEmptyNote(id);
+      notifyChanged("note-deleted", id);
+      notifyChanged("all");
+      await win.destroy();
+      return;
+    }
     await save();
     await updateNote(id, { is_open: 0 });
     notifyChanged("note", id);

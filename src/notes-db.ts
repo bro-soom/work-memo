@@ -153,6 +153,11 @@ export async function deleteNote(id: number): Promise<void> {
   await trashNote(id);
 }
 
+/** 빈 메모 닫을 때: 휴지통에도 남기지 않고 바로 지움 (숨형 요청) */
+export async function removeEmptyNote(id: number): Promise<void> {
+  await db().execute("DELETE FROM notes WHERE id = $1 AND TRIM(COALESCE(body, '')) = ''", [id]);
+}
+
 /** 메모를 다른 목록(또는 같은 목록의 다른 자리)으로 옮김. beforeId 앞에 넣고, 없으면 맨 끝 */
 export async function moveNote(noteId: number, boardId: number | null, beforeId?: number | null): Promise<void> {
   let sort: number;
