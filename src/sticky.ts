@@ -4,7 +4,7 @@ import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { normalizeScheduleText } from "./schedule";
-import { openDb, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers } from "./db";
+import { openDb, loadStatuses, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers } from "./db";
 import { loadAliases, dealKind } from "./lender";
 import {
   COLORS,
@@ -28,7 +28,7 @@ import {
 import type { Note, Board } from "./notes-db";
 import { parseNote } from "./parse";
 import { openNoteWindow, preparePeekWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
-import { STATUSES } from "./types";
+import { statusOptions } from "./types";
 
 const win = getCurrentWindow();
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -649,7 +649,7 @@ async function boardView(id: number) {
           }),
       },
       "-",
-      ...STATUSES.map((s) => ({
+      ...statusOptions(board.status).map((s) => ({
         label: `${board.status === s ? "● " : "　"}진행 상태: ${s}`,
         run: async () => {
           await updateBoard(id, { status: s });
@@ -901,9 +901,11 @@ async function kanbanView(only = 0) {
     });
   }
 
-  async function colMenu(bid: number, anchor: HTMLElement) {
+  /** 칸 ⋯ 메뉴. at이 있으면 그 자리(칸 제목 오른쪽 클릭한 곳)에 띄움 */
+  async function colMenu(bid: number, anchor: HTMLElement, at?: { x: number; y: number }) {
     const b = await getBoard(bid);
     if (!b) return;
+    await loadStatuses(); // 설정에서 진행 상태를 바꿨을 수 있음
     const r = anchor.getBoundingClientRect();
     const top = only
       ? [
@@ -918,7 +920,7 @@ async function kanbanView(only = 0) {
           { label: "보드 작게 내리기", run: () => void win.minimize() },
           { label: "보드 닫기", run: () => document.querySelector<HTMLButtonElement>("#close")!.click() },
         ];
-    menu(r.left - 120, r.bottom, [
+    menu(at ? at.x : r.left - 120, at ? at.y : r.bottom, [
       ...top,
       "-",
       { label: "이름 바꾸기", run: () => renameCol(anchor.closest(".kb-col")!.querySelector<HTMLElement>(".kb-t")!) },
@@ -930,8 +932,16 @@ async function kanbanView(only = 0) {
             notifyChanged("board", bid);
           }),
       },
+      {
+        label: `${b.on_dash !== 0 ? "☑" : "☐"} 대시보드 진행 칸에 보이기`,
+        run: async () => {
+          await updateBoard(bid, { on_dash: b.on_dash !== 0 ? 0 : 1 });
+          notifyChanged("board", bid);
+          toast(b.on_dash !== 0 ? "대시보드 진행 칸에서 뺐습니다" : "대시보드 진행 칸에 보입니다");
+        },
+      },
       "-",
-      ...STATUSES.map((s) => ({
+      ...statusOptions(b.status).map((s) => ({
         label: `${b.status === s ? "● " : "　"}진행 상태: ${s}`,
         run: async () => {
           await updateBoard(bid, { status: s });
@@ -980,6 +990,13 @@ async function kanbanView(only = 0) {
 
   // 오른쪽 클릭: 메모 열기·다른 칸으로·빼기·삭제
   colsEl.addEventListener("contextmenu", async (e) => {
+    // 칸 제목 오른쪽 클릭 = ⋯ 버튼과 같은 메뉴
+    const head = (e.target as HTMLElement).closest<HTMLElement>(".kb-col[data-bid] .kb-head");
+    if (head) {
+      e.preventDefault();
+      const more = head.querySelector<HTMLElement>("[data-more]")!;
+      return void colMenu(Number(more.dataset.more), more, { x: e.clientX, y: e.clientY });
+    }
     const li = (e.target as HTMLElement).closest<HTMLLIElement>("li[data-id]");
     if (!li) return;
     e.preventDefault();

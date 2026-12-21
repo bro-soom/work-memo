@@ -1,7 +1,7 @@
 import Database from "@tauri-apps/plugin-sql";
 import { invoke } from "@tauri-apps/api/core";
 import type { Customer, Quote, HistoryItem } from "./types";
-import { customerNo } from "./types";
+import { customerNo, setStatusList } from "./types";
 import { FAKE_CUSTOMERS } from "./seed";
 
 let db: Database;
@@ -9,6 +9,28 @@ let db: Database;
 /** 다른 파일(스티커 메모)에서 같은 데이터베이스를 쓰기 위해 */
 export function getDb(): Database {
   return db;
+}
+
+/** 진행 상태 목록을 설정에서 다시 읽음 (설정 화면에서 바꾼 뒤 다른 창도) */
+export async function loadStatuses(): Promise<void> {
+  setStatusList(await getSetting("statuses"));
+}
+
+/** 예전 진행 상태 이름을 새 이름으로 한 번 바꿈 (12-21 숨형: 신용조회(접수)~기표완료 7단계) */
+async function migrateStatusesOnce(): Promise<void> {
+  if (await getSetting("status_v2")) return;
+  const map: [string, string][] = [["상담", "신용조회(접수)"], ["접수", "심사중"], ["승인", "기표예정"], ["기표", "기표완료"]];
+  for (const [a, b] of map) {
+    await db.execute("UPDATE customers SET status = $1 WHERE status = $2", [b, a]);
+    await db.execute("UPDATE boards SET status = $1 WHERE status = $2", [b, a]);
+  }
+  await setSetting("status_v2", "1");
+}
+
+/** 진행 상태 이름 바꾸기: 고객·목록에 붙은 이름도 같이 */
+export async function renameStatus(oldName: string, newName: string): Promise<void> {
+  await db.execute("UPDATE customers SET status = $1 WHERE status = $2", [newName, oldName]);
+  await db.execute("UPDATE boards SET status = $1 WHERE status = $2", [newName, oldName]);
 }
 
 export async function openDb(): Promise<void> {
@@ -25,6 +47,8 @@ export async function openDb(): Promise<void> {
     }
     await setSetting("seeded", "1");
   }
+  await migrateStatusesOnce();
+  await loadStatuses();
 }
 
 /** 예전 시험판이 넣어 둔 가짜 고객(메모에 "시험판 가짜 데이터")과 그 스티커 메모를 휴지통으로. 한 번만. 돌려주는 값: 옮긴 고객 수 */

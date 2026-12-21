@@ -17,11 +17,17 @@ import {
   listHistory,
   addHistoryOnce,
   getDb,
+  loadStatuses,
+  renameStatus,
 } from "./db";
 import type { Rule } from "./db";
 import { reportStatus, myStatus, convert, isReportTarget, groupByWrapper, kakaoText, summaryText } from "./report";
 import {
-  STATUSES,
+  statuses,
+  DEFAULT_STATUSES,
+  statusOptions,
+  statusColor,
+  isDone,
   customerNo,
   today,
   shortDate,
@@ -42,6 +48,7 @@ import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, sh
 import {
   listBoards,
   customerBoards,
+  updateBoard,
   createBoard,
   notesOfBoard,
   notesWithoutBoard,
@@ -106,7 +113,7 @@ function toast(msg: string, isError = false) {
 }
 
 function chip(status: string) {
-  return `<span class="chip st-${esc(status)}">${esc(status)}</span>`;
+  return `<span class="chip" style="${statusColor(status)}">${esc(status)}</span>`;
 }
 
 function dots(n: number) {
@@ -253,7 +260,8 @@ async function renderDash() {
     customerBoards(),
   ]);
   // 진행 칸 = 진행 보드의 칸(목록) 순서 그대로. 고객은 메모가 들어 있는 칸에 (보드에서 옮기면 여기도 바뀜)
-  const SD = boards.map((b) => ({ name: b.title, id: b.id }));
+  // 숨형이 '대시보드에 보이기'로 고른 칸만 (스티커 메모 화면 표 / 보드 칸 메뉴에서)
+  const SD = boards.filter((b) => b.on_dash !== 0).map((b) => ({ name: b.title, id: b.id }));
   const LAST = SD.length - 1; // 맨 끝 칸 = 기표 완료 칸
   const boardIdx = new Map(SD.map((d, i) => [d.id, i]));
   const stageOf = (c: Customer) => boardIdx.get(custBoard.get(c.id) ?? -1) ?? -1;
@@ -286,7 +294,7 @@ async function renderDash() {
     .map((c) => ({ c, st: stageOf(c) }))
     .filter((x) => x.st >= 0 && (x.st < LAST || (x.c.changed_at || x.c.updated_at).startsWith(month)));
   const active = staged.filter((x) => x.st < LAST).length;
-  const monthDone = all.filter((c) => c.status === "기표" && (c.changed_at || c.updated_at).startsWith(month)).length;
+  const monthDone = all.filter((c) => isDone(c.status) && (c.changed_at || c.updated_at).startsWith(month)).length;
 
   // 아침 보고
   // 정렬: 대출 절차 역순(기표 완료 → 접수·신용조회). 같은 단계는 이름순
@@ -361,7 +369,7 @@ async function renderDash() {
   const doneRows = await getDb().select<{ customer_id: number; text: string }[]>("SELECT customer_id, text FROM history WHERE text LIKE '사후관리%'");
   const contacted = new Set(doneRows.map((r) => `${r.customer_id}|${r.text}`));
   const gpDate = new Map(gpRows.map((r) => [r.customer_id, r.d]));
-  const executed = all.filter((c) => c.status === "기표");
+  const executed = all.filter((c) => isDone(c.status));
   const afters: { c: Customer; label: string; gp: string; ann: string }[] = [];
   for (const c of executed) {
     const gp = gpDate.get(c.id) || (c.changed_at || "").slice(0, 10);
@@ -444,7 +452,7 @@ async function renderDash() {
   // 이번 달 기표 예정: 아직 기표 안 된 진행 중 고객 중 메모 속 기표일이 이번 달인 고객 (기표일이 여러 개면 가장 늦은 날)
   const planned: { c: Customer; date: string }[] = [];
   if (sm === month) {
-    const planIds = new Set(staged.filter((x) => x.st < LAST && x.c.status !== "기표").map((x) => x.c.id));
+    const planIds = new Set(staged.filter((x) => x.st < LAST && !isDone(x.c.status)).map((x) => x.c.id));
     const planDate = new Map<number, string>();
     for (const n of noteRows) {
       if (!planIds.has(n.customer_id)) continue;
@@ -934,7 +942,7 @@ async function renderList() {
   const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
   setTop("고객 목록", `${all.length}명 중 ${rows.length}명${state.query ? ` · "${state.query}"` : ""}`);
   $("#content").innerHTML = `
-    <div class="filterbar">${["전체", ...STATUSES]
+    <div class="filterbar">${["전체", ...statuses()]
       .map(
         (s) =>
           `<button class="filter ${state.filter === s ? "on" : ""}" data-filter="${s}">${s} <span class="n">${countOf(s)}</span></button>`,
@@ -1035,19 +1043,23 @@ async function renderMemos() {
       </div>
       <div class="card flush">
         <table class="t">
-          <thead><tr><th style="width:30%">목록</th><th style="width:16%">진행 상태</th><th>고객 수</th></tr></thead>
+          <thead><tr><th style="width:30%">목록</th><th style="width:18%">진행 상태</th><th style="width:22%">대시보드 진행 칸에 보이기</th><th>고객 수</th></tr></thead>
           <tbody>${
             boards.length
               ? boards
                   .map(
                     (b, i) => `<tr>
               <td><span class="swatch-dot" style="background:${colorOf(b.color).bar}"></span>${esc(b.title)}</td>
-              <td>${b.status ? chip(b.status) : `<span class="muted small">지정 안 함</span>`}</td>
+              <td><select class="in st-sel" data-bstatus="${b.id}" title="이 목록에 넣은 고객의 진행 상태">
+                <option value="" ${b.status ? "" : "selected"}>지정 안 함</option>
+                ${statusOptions(b.status).map((s) => `<option value="${esc(s)}" ${b.status === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
+              </select></td>
+              <td><label class="sw"><input type="checkbox" data-bdash="${b.id}" ${b.on_dash !== 0 ? "checked" : ""} /> 보이기</label></td>
               <td>${counts[i].length}명</td>
             </tr>`,
                   )
                   .join("")
-              : `<tr><td colspan="3" class="empty">목록이 없습니다. 위에서 새 목록을 만드세요.</td></tr>`
+              : `<tr><td colspan="4" class="empty">목록이 없습니다. 위에서 새 목록을 만드세요.</td></tr>`
           }</tbody>
         </table>
       </div>
@@ -1089,6 +1101,24 @@ async function renderMemos() {
         </table>
       </div>
     </section>`;
+  // 목록의 진행 상태 바꾸기: 그 목록 고객들 진행 상태도 바로 다시 정리
+  $$<HTMLSelectElement>("[data-bstatus]").forEach((sel) =>
+    sel.addEventListener("change", async () => {
+      const bid = Number(sel.dataset.bstatus);
+      await updateBoard(bid, { status: sel.value });
+      for (const n of await notesOfBoard(bid)) await syncNote(n.id);
+      notifyChanged("board", bid);
+      toast(sel.value ? `이 목록 고객은 "${sel.value}" 상태로 정리됩니다` : "진행 상태 지정을 뺐습니다");
+    }),
+  );
+  // 대시보드 진행 칸에 보일지
+  $$<HTMLInputElement>("[data-bdash]").forEach((cb) =>
+    cb.addEventListener("change", async () => {
+      await updateBoard(Number(cb.dataset.bdash), { on_dash: cb.checked ? 1 : 0 });
+      notifyChanged("all");
+      toast(cb.checked ? "대시보드 진행 칸에 보입니다" : "대시보드 진행 칸에서 뺐습니다");
+    }),
+  );
   $$<HTMLButtonElement>("[data-restore]").forEach((b) =>
     b.addEventListener("click", async () => {
       const r = await restore(Number(b.dataset.restore));
@@ -1231,8 +1261,8 @@ async function renderDetail(id: number) {
     "",
     `<button class="b" id="back" title="목록으로 (Esc)">← 목록</button>
     <h1 id="title-name">${esc(c.name) || "(이름 없음)"}</h1><span class="cnt">${customerNo(c.id)}</span>
-    <select name="status" class="status-select st-${esc(c.status)}" aria-label="진행 상태">${STATUSES.map(
-      (s) => `<option ${s === c.status ? "selected" : ""}>${s}</option>`,
+    <select name="status" class="status-select" style="${statusColor(c.status)}" aria-label="진행 상태">${statusOptions(c.status).map(
+      (s) => `<option ${s === c.status ? "selected" : ""}>${esc(s)}</option>`,
     ).join("")}</select>
     <label class="lab">내 메모 상태 <input name="sub_status" class="in" style="width:130px" value="${esc(c.sub_status)}" /></label>
     <span class="muted">→</span>
@@ -1307,7 +1337,7 @@ async function renderDetail(id: number) {
       const patch = { [key]: val } as Partial<Customer>;
       if (key === "status" || key === "sub_status" || key === "report_text") patch.changed_at = today();
       queue(patch);
-      if (key === "status") el.className = `status-select st-${val}`;
+      if (key === "status") el.setAttribute("style", statusColor(String(val)));
       if (key === "sub_status" || key === "status") {
         const tmp = { ...c, ...pending } as Customer;
         $<HTMLInputElement>('[name="report_text"]').placeholder = convert(myStatus(tmp), rules);
@@ -1498,6 +1528,14 @@ async function renderSettings() {
         </table>
       </div>
       <div class="card">
+        <h2>진행 상태</h2>
+        <p class="muted small">맨 앞 = 새 고객 기본, 맨 끝 = 기표 완료(월 정산 기준). 이름을 고치면 그 상태인 고객·목록도 같이 바뀜.</p>
+        <table class="t rules st-t"><tbody id="st-body"></tbody>
+          <tfoot><tr><td></td><td><input id="st-new" placeholder="새 진행 상태 (예: 용도증빙)" /></td><td><button id="st-add" class="btn-primary small">추가</button></td></tr></tfoot>
+        </table>
+        <div class="row" style="margin-top:6px"><button id="st-reset" class="mini">처음대로 (${esc(DEFAULT_STATUSES.join(" · "))})</button></div>
+      </div>
+      <div class="card">
         <h2>금융사 이름 통일표</h2>
         <p class="muted">메모에 여러 가지로 적는 금융사 이름(예: OK, ok, 오케이저축)을 하나로 묶습니다. <b>직접(내 담당)</b>에 체크한 금융사는 직접, 나머지는 중개로 표시합니다. 금융사 이름을 누르면 이름을 바꿀 수 있습니다.
         진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p>
@@ -1600,6 +1638,74 @@ async function renderSettings() {
     );
   };
   await drawRules();
+
+  // 진행 상태 목록: 이름 고치기·순서·추가·삭제 (바로 저장)
+  const saveStatuses = async (list: string[]) => {
+    await setSetting("statuses", JSON.stringify(list));
+    await loadStatuses();
+    notifyChanged("all");
+    drawStatuses();
+  };
+  const drawStatuses = () => {
+    const list = statuses();
+    $("#st-body").innerHTML = list
+      .map(
+        (s, i) => `<tr><td style="width:64px;white-space:nowrap"><button class="mini" data-stmv="${i}:-1" ${i === 0 ? "disabled" : ""} aria-label="위로">▲</button><button class="mini" data-stmv="${i}:1" ${i === list.length - 1 ? "disabled" : ""} aria-label="아래로">▼</button></td>
+        <td><input data-stname="${i}" value="${esc(s)}" />${i === 0 ? `<span class="muted small"> 새 고객 기본</span>` : ""}${i === list.length - 1 ? `<span class="muted small"> 기표 완료</span>` : ""}</td>
+        <td style="width:70px"><button class="mini" data-stdel="${i}" ${list.length <= 2 ? "disabled" : ""}>삭제</button></td></tr>`,
+      )
+      .join("");
+    $$<HTMLInputElement>("[data-stname]").forEach((inp) =>
+      inp.addEventListener("change", async () => {
+        const i = Number(inp.dataset.stname);
+        const v = inp.value.trim();
+        const cur = [...statuses()];
+        if (!v || cur.some((x, j) => j !== i && x === v)) {
+          toast(v ? "같은 이름이 이미 있습니다" : "이름을 써 주세요", true);
+          inp.value = cur[i];
+          return;
+        }
+        if (v === cur[i]) return;
+        await renameStatus(cur[i], v);
+        cur[i] = v;
+        await saveStatuses(cur);
+        toast("바꿨습니다 (그 상태인 고객·목록도 같이)");
+      }),
+    );
+    $$<HTMLButtonElement>("[data-stmv]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const [i, d] = b.dataset.stmv!.split(":").map(Number);
+        const cur = [...statuses()];
+        [cur[i], cur[i + d]] = [cur[i + d], cur[i]];
+        void saveStatuses(cur);
+      }),
+    );
+    $$<HTMLButtonElement>("[data-stdel]").forEach((b) =>
+      b.addEventListener("click", () => {
+        if (!armTwice(b, "한 번 더 누르면 삭제")) return;
+        const i = Number(b.dataset.stdel);
+        void saveStatuses(statuses().filter((_, j) => j !== i));
+        toast("삭제했습니다. 이 상태였던 고객은 상태 이름이 그대로 남습니다(회색)");
+      }),
+    );
+  };
+  drawStatuses();
+  const addStatus = () => {
+    const inp = $<HTMLInputElement>("#st-new");
+    const v = inp.value.trim();
+    if (!v) return toast("이름을 써 주세요", true);
+    if (statuses().includes(v)) return toast("같은 이름이 이미 있습니다", true);
+    const cur = [...statuses()];
+    cur.splice(cur.length - 1, 0, v); // 맨 끝(기표 완료) 앞에
+    inp.value = "";
+    void saveStatuses(cur);
+  };
+  $("#st-add").addEventListener("click", addStatus);
+  $("#st-new").addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && addStatus());
+  $<HTMLButtonElement>("#st-reset").addEventListener("click", (e) => {
+    if (!armTwice(e.currentTarget as HTMLButtonElement, "한 번 더 누르면 되돌림")) return;
+    void saveStatuses([...DEFAULT_STATUSES]);
+  });
 
   // 금융사 이름 통일표
   const drawAliases = async () => {

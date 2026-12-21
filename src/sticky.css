@@ -379,9 +379,16 @@ body.sticky.kanban > #app > .bar {
 .kb-list li.over {
   box-shadow: inset 0 2px 0 #1a56db;
 }
+/* 칸 맨 아래 빈 줄 없음 (끌어 놓을 때만 맨 끝 표시 줄이 보임) */
 .kb-list .drop-end {
   flex: none;
-  height: 14px;
+  height: 0;
+}
+.kb-list .drop-end.over {
+  height: 3px;
+}
+.kb-list li[data-id]:has(+ .drop-end) {
+  border-bottom: 0;
 }
 .kb-row {
   display: flex;
