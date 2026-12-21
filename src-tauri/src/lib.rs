@@ -397,6 +397,11 @@ fn migrations() -> Vec<Migration> {
         description: "board_on_dash",
         sql: include_str!("../migrations/010_dash.sql"),
         kind: MigrationKind::Up,
+    }, Migration {
+        version: 11,
+        description: "customer_grade",
+        sql: include_str!("../migrations/011_grade.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 

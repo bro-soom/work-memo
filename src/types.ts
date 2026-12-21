@@ -54,6 +54,8 @@ export interface Customer {
   ch_kakao: number;
   nice: string;
   kcb: string;
+  /** 신용등급 숫자 (예 "4") */
+  grade: string;
   partner: string;
   wrapper: string;
   referrer: string;

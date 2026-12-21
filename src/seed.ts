@@ -78,6 +78,7 @@ export const FAKE_CUSTOMERS: Seed[] = NAMES.map((name, i) => {
       area: ["59㎡", "84㎡", "114㎡"][i % 3],
       households: String(300 + i * 20),
       built_year: String(1998 + (i % 25)),
+      grade: String(1 + (i % 7)),
       recent_trade: `${29000 + i * 1500}만`,
       existing_loans: `가은행 ${15000 + i * 500}만 (1순위)`,
       checklist: JSON.stringify(checks),

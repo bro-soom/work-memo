@@ -85,6 +85,8 @@ const state = {
   query: "",
   filter: "전체",
   deal: "전체" as "전체" | "직접" | "중개",
+  /** 고객 목록 정렬: "" = 기본, "grade" = 등급 좋은 순 */
+  sort: "" as "" | "grade",
 };
 
 /** [직접]/[중개] 꼬리표 */
@@ -939,7 +941,20 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
   wrapper: { label: "소개자", cell: (c) => esc(c.wrapper || c.referrer) },
   deal: { label: "직접/중개", cell: (c) => `${dealTag(dealKind(c.lender), c.lender)} <span class="muted">${esc(c.lender)}</span>` },
   addr: { label: "담보물", cell: (c) => esc(c.addr_jibun || c.addr_road) },
+  grade: {
+    label: "등급",
+    cell: (c) =>
+      c.grade
+        ? `<b>${esc(c.grade)}등급</b> <span class="muted">${c.nice ? "N" + esc(c.nice) : ""}${c.kcb ? " K" + esc(c.kcb) : ""}${
+            c.received_at ? ` · ${esc(shortDate(c.received_at))}` : ""
+          }</span>`
+        : "",
+  },
 };
+
+/** 등급 좋은 순 (1등급이 위). 등급 없으면 맨 아래. 같은 등급은 NICE 점수 높은 순 */
+const gradeNum = (c: Customer) => (c.grade ? Number(c.grade) : 99);
+const byGrade = (a: Customer, b: Customer) => gradeNum(a) - gradeNum(b) || Number(b.nice || 0) - Number(a.nice || 0);
 
 async function listColOrder(): Promise<string[]> {
   const keys = Object.keys(LIST_COLS);
@@ -958,6 +973,7 @@ async function renderList() {
   const aliases = await loadAliases();
   const kOf = (c: Customer) => dealKind(c.lender, aliases);
   const rows = (await listCustomers(state.query, filter)).filter((c) => state.deal === "전체" || kOf(c) === state.deal);
+  if (state.sort === "grade") rows.sort(byGrade);
   const all = await allCustomers();
   const order = await listColOrder();
   const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
@@ -976,7 +992,12 @@ async function renderList() {
       .join("")}</div>
     <table class="t list">
       <thead><tr>${order
-        .map((k, i) => `<th draggable="true" data-col="${k}" title="끌어서 순서 바꾸기"${i === order.length - 1 ? ' class="last"' : ""}>${LIST_COLS[k].label}</th>`)
+        .map(
+          (k, i) =>
+            `<th draggable="true" data-col="${k}" title="${k === "grade" ? "누르면 등급 좋은 순으로 정렬 (한 번 더 누르면 원래대로) · " : ""}끌어서 순서 바꾸기"${
+              i === order.length - 1 ? ' class="last"' : ""
+            }>${LIST_COLS[k].label}${k === "grade" && state.sort === "grade" ? " ▲" : ""}</th>`,
+        )
         .join("")}</tr></thead>
       <tbody>${
         rows.length
@@ -1000,6 +1021,11 @@ async function renderList() {
   $$<HTMLTableRowElement>("[data-row]").forEach((tr) =>
     tr.addEventListener("click", () => go({ kind: "detail", id: Number(tr.dataset.row) })),
   );
+  // '등급' 제목 누르면 등급 좋은 순 ↔ 원래 순서
+  $<HTMLTableCellElement>('th[data-col="grade"]')?.addEventListener("click", () => {
+    state.sort = state.sort === "grade" ? "" : "grade";
+    renderList();
+  });
   // 열 제목 끌어서 순서 바꾸기
   let drag = "";
   $$<HTMLTableCellElement>("th[data-col]").forEach((th) => {
