@@ -250,18 +250,38 @@ async function go(v: View) {
 
 /* ================= 영업 대시보드 ================= */
 
+/** 대시보드 진행 칸 순서 (숨형이 정함, settings dash_order = 목록 id 배열). 순서에 없는 목록은 보드 순서대로 뒤에 */
+function dashSorted<T extends { id: number }>(boards: T[], raw: string | null): T[] {
+  let order: number[] = [];
+  try {
+    order = JSON.parse(raw || "[]");
+  } catch {
+    /* 깨졌으면 보드 순서 */
+  }
+  const pos = (id: number) => {
+    const i = order.indexOf(id);
+    return i < 0 ? order.length : i;
+  };
+  return boards
+    .map((b, i) => ({ b, i }))
+    .sort((x, y) => pos(x.b.id) - pos(y.b.id) || x.i - y.i)
+    .map((x) => x.b);
+}
+
 async function renderDash() {
-  const [all, rules, foldRaw, colRaw, boards, custBoard] = await Promise.all([
+  const [all, rules, foldRaw, colRaw, boards, custBoard, orderRaw] = await Promise.all([
     allCustomers(),
     listRules(),
     getSetting("dash_fold"),
     getSetting("stage_cols"),
     listBoards(),
     customerBoards(),
+    getSetting("dash_order"),
   ]);
   // 진행 칸 = 진행 보드의 칸(목록) 순서 그대로. 고객은 메모가 들어 있는 칸에 (보드에서 옮기면 여기도 바뀜)
   // 숨형이 '대시보드에 보이기'로 고른 칸만 (스티커 메모 화면 표 / 보드 칸 메뉴에서)
-  const SD = boards.filter((b) => b.on_dash !== 0).map((b) => ({ name: b.title, id: b.id }));
+  // 순서는 숨형이 스티커 메모 화면 표에서 ▲▼로 정함(dash_order)
+  const SD = dashSorted(boards, orderRaw).filter((b) => b.on_dash !== 0).map((b) => ({ name: b.title, id: b.id }));
   const LAST = SD.length - 1; // 맨 끝 칸 = 기표 완료 칸
   const boardIdx = new Map(SD.map((d, i) => [d.id, i]));
   const stageOf = (c: Customer) => boardIdx.get(custBoard.get(c.id) ?? -1) ?? -1;
@@ -1021,7 +1041,11 @@ async function newStickyNote() {
 async function renderMemos() {
   await purgeTrash();
   const trash = await listTrash();
-  const boards = await listBoards();
+  // 표는 대시보드 순서대로 (보이는 칸 먼저)
+  const boards = dashSorted(await listBoards(), await getSetting("dash_order")).sort(
+    (a, b) => (b.on_dash !== 0 ? 1 : 0) - (a.on_dash !== 0 ? 1 : 0),
+  );
+  const dashIds = boards.filter((b) => b.on_dash !== 0).map((b) => b.id);
   const counts = await Promise.all(boards.map((b) => notesOfBoard(b.id)));
   const loose = await notesWithoutBoard();
   setTop("스티커 메모", `목록 ${boards.length}개 · 목록 없는 메모 ${loose.length}개`);
@@ -1043,7 +1067,7 @@ async function renderMemos() {
       </div>
       <div class="card flush">
         <table class="t">
-          <thead><tr><th style="width:30%">목록</th><th style="width:18%">진행 상태</th><th style="width:22%">대시보드 진행 칸에 보이기</th><th>고객 수</th></tr></thead>
+          <thead><tr><th style="width:30%">목록</th><th style="width:18%">진행 상태</th><th style="width:26%">대시보드 진행 칸 (보이기 · 순서)</th><th>고객 수</th></tr></thead>
           <tbody>${
             boards.length
               ? boards
@@ -1054,7 +1078,11 @@ async function renderMemos() {
                 <option value="" ${b.status ? "" : "selected"}>지정 안 함</option>
                 ${statusOptions(b.status).map((s) => `<option value="${esc(s)}" ${b.status === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
               </select></td>
-              <td><label class="sw"><input type="checkbox" data-bdash="${b.id}" ${b.on_dash !== 0 ? "checked" : ""} /> 보이기</label></td>
+              <td><label class="sw"><input type="checkbox" data-bdash="${b.id}" ${b.on_dash !== 0 ? "checked" : ""} /> 보이기</label>${
+                b.on_dash !== 0
+                  ? ` <span class="dash-ord"><b>${dashIds.indexOf(b.id) + 1}</b><button class="mini" data-dmv="${b.id}:-1" ${dashIds.indexOf(b.id) === 0 ? "disabled" : ""} aria-label="앞으로">▲</button><button class="mini" data-dmv="${b.id}:1" ${dashIds.indexOf(b.id) === dashIds.length - 1 ? "disabled" : ""} aria-label="뒤로">▼</button>${dashIds.indexOf(b.id) === dashIds.length - 1 ? `<span class="muted small"> 기표 완료 칸</span>` : ""}</span>`
+                  : ""
+              }</td>
               <td>${counts[i].length}명</td>
             </tr>`,
                   )
@@ -1109,6 +1137,18 @@ async function renderMemos() {
       for (const n of await notesOfBoard(bid)) await syncNote(n.id);
       notifyChanged("board", bid);
       toast(sel.value ? `이 목록 고객은 "${sel.value}" 상태로 정리됩니다` : "진행 상태 지정을 뺐습니다");
+    }),
+  );
+  // 대시보드 진행 칸 순서 (▲ = 대시보드 왼쪽으로)
+  $$<HTMLButtonElement>("[data-dmv]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      const [id, d] = btn.dataset.dmv!.split(":").map(Number);
+      const ids = [...dashIds];
+      const i = ids.indexOf(id);
+      [ids[i], ids[i + d]] = [ids[i + d], ids[i]];
+      await setSetting("dash_order", JSON.stringify([...ids, ...boards.filter((b) => b.on_dash === 0).map((b) => b.id)]));
+      notifyChanged("all");
+      renderMemos();
     }),
   );
   // 대시보드 진행 칸에 보일지
