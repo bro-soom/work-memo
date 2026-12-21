@@ -26,15 +26,11 @@ import {
   today,
   shortDate,
   dateDow,
-  getStages,
-  setStages,
-  DEFAULT_STAGES,
-  stageOf,
   birthdayOf,
   BIRTHDAY_MSGS,
   daysSince,
 } from "./types";
-import type { Customer, StageDef } from "./types";
+import type { Customer } from "./types";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -45,6 +41,7 @@ import { refreshLenders } from "./notes-db";
 import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
+  customerBoards,
   createBoard,
   notesOfBoard,
   notesWithoutBoard,
@@ -202,9 +199,6 @@ function armTwice(btn: HTMLButtonElement, armedText: string): boolean {
   return false;
 }
 
-/** 대시보드 '칸 설정' 열림 */
-let stageEdit = false;
-
 /** 진행 칸 색: 앞 칸일수록 연한 파랑 → 진한 파랑, 맨 끝(기표 완료)은 초록 */
 function segStyle(i: number, last: number): string {
   if (i === last) return "--seg:#1f8a5b";
@@ -250,10 +244,19 @@ async function go(v: View) {
 /* ================= 영업 대시보드 ================= */
 
 async function renderDash() {
-  const [all, rules, foldRaw, colRaw, stagesRaw] = await Promise.all([allCustomers(), listRules(), getSetting("dash_fold"), getSetting("stage_cols"), getSetting("stages")]);
-  setStages(stagesRaw);
-  const SD = getStages();
+  const [all, rules, foldRaw, colRaw, boards, custBoard] = await Promise.all([
+    allCustomers(),
+    listRules(),
+    getSetting("dash_fold"),
+    getSetting("stage_cols"),
+    listBoards(),
+    customerBoards(),
+  ]);
+  // 진행 칸 = 진행 보드의 칸(목록) 순서 그대로. 고객은 메모가 들어 있는 칸에 (보드에서 옮기면 여기도 바뀜)
+  const SD = boards.map((b) => ({ name: b.title, id: b.id }));
   const LAST = SD.length - 1; // 맨 끝 칸 = 기표 완료 칸
+  const boardIdx = new Map(SD.map((d, i) => [d.id, i]));
+  const stageOf = (c: Customer) => boardIdx.get(custBoard.get(c.id) ?? -1) ?? -1;
   const ones = SD.map(() => 1);
   // 진행 단계 칸 너비 (숨형이 경계를 끌어서 조정, 설정에 저장). 칸 비율
   let stageCols: number[] = [];
@@ -479,20 +482,7 @@ async function renderDash() {
     <div class="dash">
       <section class="box stages-box"><div class="bh">${foldBtn("stages", "진행 중 고객 · 일정")} <span class="muted thin">${active}명${
             todayGp || todayJs ? ` · <b class="ink">오늘 ${[todayGp ? `기표 ${todayGp}` : "", todayJs ? `자서 ${todayJs}` : ""].filter(Boolean).join(" · ")}</b>` : ""
-          } · 7일 안 일정 ${events.length}건 · ${esc(SD[LAST].name)}는 이번 달만</span><button class="b xs stage-cfg-btn${stageEdit ? " on" : ""}" id="stage-cfg">칸 설정</button></div>
-          ${
-            stageEdit
-              ? `<div class="stage-cfg">
-            <table><thead><tr><th></th><th>칸 제목</th><th>내 메모 상태에 이 글자가 있으면 (쉼표로 여러 개)</th><th>못 찾으면 진행 상태가</th><th></th></tr></thead><tbody>${SD.map(
-              (d, i) => `<tr><td class="mvc"><button class="b xs" data-smv="${i}:-1" ${i === 0 ? "disabled" : ""} aria-label="앞으로">◀</button><button class="b xs" data-smv="${i}:1" ${i === LAST ? "disabled" : ""} aria-label="뒤로">▶</button></td>
-              <td><input class="in" data-sf="${i}:name" value="${esc(d.name)}" /></td><td><input class="in" data-sf="${i}:keys" value="${esc(d.keys)}" placeholder="예: 신조완료, 신조" /></td>
-              <td><input class="in" data-sf="${i}:status" value="${esc(d.status)}" placeholder="예: 승인" /></td><td><button class="b xs" data-sdel="${i}" ${SD.length <= 2 ? "disabled" : ""}>삭제</button></td></tr>`,
-            ).join("")}</tbody></table>
-            <div class="stage-cfg-foot"><button class="b xs p" id="stage-add">+ 칸 추가</button><button class="b xs" id="stage-reset">기본 7칸으로</button>
-            <span class="muted tiny">새 칸은 맨 끝 칸 앞에 생깁니다. 맨 끝 칸은 기표 완료 칸(이번 달 것만, 기표일·기표 금액)으로 씁니다. 글자가 여러 칸에 맞으면 더 길게 맞는 칸으로 갑니다.</span>
-            <button class="b xs" id="stage-close" style="margin-left:auto">닫기</button></div></div>`
-              : ""
-          }
+          } · 7일 안 일정 ${events.length}건 · ${SD.length ? `${esc(SD[LAST].name)}는 이번 달만` : "진행 보드에 칸(목록)이 없습니다"}</span></div>
           ${isOpen("stages") ? `<div class="stages" style="grid-template-columns:${colTpl(stageCols)}">${stages
             .map(
               (g, i) => `<div class="stage" style="${segStyle(i, LAST)}">${i < LAST ? `<span class="stage-rz" data-rz="${i}" title="끌어서 칸 너비 조절 · 두 번 누르면 같은 너비로"></span>` : ""}<div class="stage-h"><span class="stage-no">${i + 1}</span><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
@@ -698,52 +688,6 @@ async function renderDash() {
     </div>`;
 
   const content = $("#content");
-  // 칸 설정: 제목·글자·진행 상태 바꾸기, 순서, 추가·삭제 (바로 저장)
-  const saveStages = async (d: StageDef[], resetWidth: boolean) => {
-    await setSetting("stages", JSON.stringify(d));
-    if (resetWidth) await setSetting("stage_cols", "");
-    renderDash();
-  };
-  $("#stage-cfg", content)?.addEventListener("click", () => {
-    stageEdit = !stageEdit;
-    renderDash();
-  });
-  $("#stage-close", content)?.addEventListener("click", () => {
-    stageEdit = false;
-    renderDash();
-  });
-  $$<HTMLInputElement>("[data-sf]", content).forEach((inp) =>
-    inp.addEventListener("change", () => {
-      const [i, k] = inp.dataset.sf!.split(":");
-      const d = SD.map((x) => ({ ...x }));
-      (d[Number(i)] as unknown as Record<string, string>)[k] = inp.value.trim() || (k === "name" ? `칸 ${Number(i) + 1}` : "");
-      saveStages(d, false);
-    }),
-  );
-  $$<HTMLButtonElement>("[data-smv]", content).forEach((b) =>
-    b.addEventListener("click", () => {
-      const [i, dir] = b.dataset.smv!.split(":").map(Number);
-      const d = SD.map((x) => ({ ...x }));
-      [d[i], d[i + dir]] = [d[i + dir], d[i]];
-      saveStages(d, true);
-    }),
-  );
-  $$<HTMLButtonElement>("[data-sdel]", content).forEach((b) =>
-    b.addEventListener("click", async () => {
-      const i = Number(b.dataset.sdel);
-      if (!armTwice(b, "한 번 더 누르면 삭제")) return;
-      saveStages(SD.filter((_, j) => j !== i), true);
-    }),
-  );
-  $("#stage-add", content)?.addEventListener("click", () => {
-    const d = SD.map((x) => ({ ...x }));
-    d.splice(LAST, 0, { name: "새 칸", keys: "", status: "" });
-    saveStages(d, true);
-  });
-  $<HTMLButtonElement>("#stage-reset", content)?.addEventListener("click", (e) => {
-    if (!armTwice(e.currentTarget as HTMLButtonElement, "한 번 더 누르면 되돌림")) return;
-    saveStages(DEFAULT_STAGES, true);
-  });
   // 진행 단계 칸 너비: 경계를 끌면 양옆 두 칸만 바뀜, 놓으면 저장. 두 번 누르면 모두 같은 너비
   const stagesEl = $(".stages", content) as HTMLElement | null;
   $$<HTMLElement>("[data-rz]", content).forEach((h) => {

@@ -57,6 +57,14 @@ export async function listBoards(): Promise<Board[]> {
   return db().select<Board[]>("SELECT * FROM boards ORDER BY sort, id");
 }
 
+/** 고객마다 진행 보드의 어느 칸(목록)에 있는지: 고객 id → 칸 id (메모가 여럿이면 가장 최근에 고친 메모 기준) */
+export async function customerBoards(): Promise<Map<number, number>> {
+  const r = await db().select<{ customer_id: number; board_id: number }[]>(
+    "SELECT customer_id, board_id FROM notes WHERE customer_id IS NOT NULL AND board_id IS NOT NULL ORDER BY updated_at, id",
+  );
+  return new Map(r.map((x) => [x.customer_id, x.board_id]));
+}
+
 export async function getBoard(id: number): Promise<Board | null> {
   const r = await db().select<Board[]>("SELECT * FROM boards WHERE id = $1", [id]);
   return r[0] ?? null;

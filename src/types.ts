@@ -118,56 +118,6 @@ export function daysSince(s: string): number | null {
   return Math.round((b - a) / 86400000);
 }
 
-/** 대출 절차 칸 (대시보드 분류용). 숨형이 대시보드에서 제목·칸을 바꾸고 더할 수 있음 (설정 stages)
- *  keys: 내 메모 상태에 이 글자가 있으면 이 칸 (쉼표로 여러 개, 띄어쓰기 무시)
- *  status: 내 메모 상태로 못 정하면 진행 상태가 이것인 고객을 이 칸에 (쉼표로 여러 개)
- *  맨 끝 칸 = 기표 완료 칸 (이번 달 것만, 기표일·기표 금액 표시) */
-export interface StageDef {
-  name: string;
-  keys: string;
-  status: string;
-}
-export const DEFAULT_STAGES: StageDef[] = [
-  { name: "접수·신용조회", keys: "신용조회, 접수", status: "" },
-  { name: "신용조회 완료", keys: "조회완료", status: "" },
-  { name: "서류 준비중", keys: "서류, 직견", status: "서류준비중" },
-  { name: "심사중", keys: "심사", status: "접수" },
-  { name: "자서 예정", keys: "자필, 자서", status: "" },
-  { name: "기표 예정", keys: "기표예정", status: "승인" },
-  { name: "기표 완료", keys: "기표완료", status: "기표" },
-];
-let stageDefs: StageDef[] = DEFAULT_STAGES;
-export function getStages(): StageDef[] {
-  return stageDefs;
-}
-/** 설정에 저장된 칸 목록을 읽어 씀 (깨졌거나 없으면 기본 7칸) */
-export function setStages(raw: string | null): void {
-  try {
-    const v = JSON.parse(raw || "null");
-    stageDefs =
-      Array.isArray(v) && v.length && v.every((d) => d && typeof d.name === "string")
-        ? v.map((d) => ({ name: String(d.name), keys: String(d.keys ?? ""), status: String(d.status ?? "") }))
-        : DEFAULT_STAGES;
-  } catch {
-    stageDefs = DEFAULT_STAGES;
-  }
-}
-const words = (s: string) => s.split(",").map((w) => w.replace(/\s/g, "")).filter(Boolean);
-
-/** 내 메모 상태(= 목록 메모 이름) 글자에서 칸을 읽고(가장 길게 맞는 글자 우선), 못 읽으면 진행 상태로. 해당 없으면 -1 */
-export function stageOf(c: { sub_status: string; status: string }): number {
-  const t = c.sub_status.replace(/\s/g, "");
-  if (c.status !== "부결" && c.status !== "보류") {
-    let best = -1;
-    let len = 0;
-    stageDefs.forEach((d, i) => {
-      for (const w of words(d.keys)) if (t.includes(w) && w.length > len) [best, len] = [i, w.length];
-    });
-    if (best >= 0) return best;
-  }
-  return stageDefs.findIndex((d) => words(d.status).includes(c.status));
-}
-
 /** 주민번호(또는 생년월일 6자리) 앞부분에서 생일 읽기 (양력으로 봄). 못 읽으면 null */
 export function birthdayOf(rrn: string): { m: number; d: number } | null {
   const x = rrn.match(/^\d{2}(\d{2})(\d{2})/);
