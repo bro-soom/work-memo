@@ -411,6 +411,8 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         // 어디서든 단축키 (등록은 화면에서 설정값을 읽어 set_hotkeys 로)
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // 설정 화면의 [폴더 고르기] 창
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             backup::default_backup_dir,
             backup::backup_target,

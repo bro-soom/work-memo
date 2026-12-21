@@ -37,6 +37,7 @@ import {
 import type { Customer, StageDef } from "./types";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
 import { aliasKey, normLender, dealAmount, dealKind, deleteAlias, getDirectLenders, listAliases, loadAliases, renameLender, saveAlias, setDirect } from "./lender";
@@ -67,7 +68,8 @@ import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDay
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
-import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras } from "./extras";
+import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras, LK_DEFAULT, localKeys, saveLocalKeys, localComboOf, RESERVED_KEYS } from "./extras";
+import type { LocalKeys } from "./extras";
 import { loadUiFont, saveUiFont, uiFontSettings, UI_SCALES } from "./uifont";
 import { openNoteWindow, openKanbanWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
 
@@ -1555,7 +1557,7 @@ async function renderSettings() {
         <h2>금융사 이름 통일표</h2>
         <p class="muted">메모에 여러 가지로 적는 금융사 이름(예: OK, ok, 오케이저축)을 하나로 묶습니다. <b>직접(내 담당)</b>에 체크한 금융사는 직접, 나머지는 중개로 표시합니다. 금융사 이름을 누르면 이름을 바꿀 수 있습니다.
         진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p>
-        <table class="t rules"><thead><tr><th>금융사 (통일 이름)</th><th style="width:96px">직접(내 담당)</th><th>메모에 쓰는 이름</th></tr></thead>
+        <table class="t rules alias-t"><thead><tr><th>금융사 (통일 이름)</th><th style="width:96px">직접(내 담당)</th><th>메모에 쓰는 이름</th></tr></thead>
           <tbody id="alias-body"></tbody>
           <tfoot><tr>
             <td><input id="new-lender" placeholder="예: 농협캐피탈" list="lender-names" /><datalist id="lender-names"></datalist></td>
@@ -1568,8 +1570,7 @@ async function renderSettings() {
         <h2>관리 창 글꼴 · 글자 크기</h2>
         <p class="muted">대시보드·고객 목록·설정 화면에 쓸 글꼴과 글자 크기입니다. 고르면 바로 적용됩니다. 크기를 바꾸면 글자와 칸이 같이 커지거나 작아집니다.</p>
         <div class="row font-row">
-          <input id="ui-font-filter" placeholder="글꼴 이름 찾기 (예: 나눔, 맑은)" />
-          <select id="ui-font-select" size="8"></select>
+          ${fontPickHtml("ui-font")}
           <label>글자 크기 <select id="ui-scale">${UI_SCALES.map(([n, t]) => `<option value="${n}">${t} (${n}%)</option>`).join("")}</select></label>
           <button id="ui-font-reset" class="mini">처음대로</button>
         </div>
@@ -1578,8 +1579,7 @@ async function renderSettings() {
         <h2>메모 글꼴</h2>
         <p class="muted">바탕화면 메모와 목록 메모에 쓸 글꼴입니다. 이 PC에 설치된 글꼴 중에서 고르면 열려 있는 메모에 바로 적용됩니다.</p>
         <div class="row font-row">
-          <input id="font-filter" placeholder="글꼴 이름 찾기 (예: 나눔, 맑은)" />
-          <select id="font-select" size="8"></select>
+          ${fontPickHtml("font")}
           <label>크기 <select id="font-size">${[11, 12, 13, 14, 15, 16, 17, 18, 20]
             .map((n) => `<option value="${n}">${n}</option>`)
             .join("")}</select></label>
@@ -1589,17 +1589,17 @@ async function renderSettings() {
       <div class="card">
         <h2>고객 서류 폴더 위치</h2>
         <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>차주, 담보제공자 (소개자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: 홍길동, 김영희 (전다연) C-0012)를 붙입니다.</p>
-        <div class="row"><input id="base" value="${esc(dir)}" /><button id="save-base" class="btn-primary">저장</button></div>
+        <div class="row"><input id="base" value="${esc(dir)}" /><button class="mini" data-pick="base">폴더 고르기</button><button id="save-base" class="btn-primary">저장</button></div>
       </div>
       <div class="card">
         <h2>받은 서류 자동 정리</h2>
         <div class="row"><label class="sw"><input type="checkbox" id="doc-auto" ${ds.on ? "checked" : ""} /> 자동 정리</label></div>
-        <div class="row"><span class="lbl">지켜볼 폴더</span><input id="doc-dir" value="${esc(ds.dir)}" /><button id="save-doc-dir" class="btn-primary">저장</button></div>
+        <div class="row"><span class="lbl">지켜볼 폴더</span><input id="doc-dir" value="${esc(ds.dir)}" /><button class="mini" data-pick="doc-dir">폴더 고르기</button><button id="save-doc-dir" class="btn-primary">저장</button></div>
       </div>
       <div class="card">
         <h2>자동 백업</h2>
         <p class="muted">하루 한 번(그날 처음 켤 때) 고객 자료 전체를 아래 폴더에 복사해 둡니다. 최근 ${KEEP}개를 남기고 오래된 것은 정리합니다. PC가 고장 나도 남도록 나중에 USB나 다른 드라이브로 바꾸는 것을 권합니다.</p>
-        <div class="row"><span class="lbl">백업 폴더</span><input id="bk-dir" /><button id="save-bk-dir" class="btn-primary">저장</button></div>
+        <div class="row"><span class="lbl">백업 폴더</span><input id="bk-dir" /><button class="mini" data-pick="bk-dir">폴더 고르기</button><button id="save-bk-dir" class="btn-primary">저장</button></div>
         <div class="row"><button id="bk-now" class="btn-primary small">지금 백업</button><span id="bk-msg" class="muted"></span></div>
         <h3 class="bk-h">백업 되살리기</h3>
         <p class="muted">고른 백업 시점으로 모든 고객·메모 자료를 되돌립니다. 되돌리기 전에 지금 자료를 한 번 더 백업해 두므로, 잘못 골랐으면 그 백업으로 다시 되살리면 됩니다. 되살리면 프로그램이 저절로 다시 켜집니다.</p>
@@ -1622,12 +1622,11 @@ async function renderSettings() {
         <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="hk-new" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-new">끄기</button></div>
         <div class="row hk-row"><span class="lbl">빠른 검색</span><input id="hk-search" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-search">끄기</button></div>
         <div class="row"><button id="hk-save" class="btn-primary small">단축키 저장</button><button id="hk-default" class="mini">처음대로 (${HK_DEFAULT.new_memo} · ${HK_DEFAULT.search})</button><span id="hk-msg" class="muted"></span></div>
-        <p class="muted" style="margin-top:10px">이 프로그램 창 안에서만 되는 단축키</p>
-        <ul class="keys">
-          <li><kbd>Ctrl</kbd> + <kbd>K</kbd> 빠른 검색</li>
-          <li><kbd>Ctrl</kbd> + <kbd>N</kbd> 새 고객 등록</li>
-          <li><kbd>Esc</kbd> 고객 화면에서 목록으로</li>
-        </ul>
+        <h3 class="bk-h">이 프로그램 창 안에서만 되는 단축키</h3>
+        <div class="row hk-row"><span class="lbl">빠른 검색</span><input id="lk-search" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-search">끄기</button></div>
+        <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="lk-new_memo" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-new_memo">끄기</button></div>
+        <div class="row hk-row"><span class="lbl">목록으로</span><input id="lk-back" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-back">끄기</button><span class="muted">고객 화면에서 목록으로 돌아가기</span></div>
+        <div class="row"><button id="lk-save" class="btn-primary small">단축키 저장</button><button id="lk-default" class="mini">처음대로 (${LK_DEFAULT.search} · ${LK_DEFAULT.new_memo} · ${LK_DEFAULT.back})</button><span id="lk-msg" class="muted"></span></div>
       </div>
     </section>`;
 
@@ -1767,14 +1766,16 @@ async function renderSettings() {
       `<option value="" ${uiCur.font === "" ? "selected" : ""}>기본 글꼴</option>` +
       list.map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}'" ${f === uiCur.font ? "selected" : ""}>${esc(f)}</option>`).join("");
   };
+  const uiPick = fontPick("ui-font", "기본 글꼴", drawUiFonts);
+  uiPick.label(uiCur.font);
   const saveUi = async () => {
     uiCur.font = uiSel.value;
+    uiPick.label(uiCur.font);
     uiCur.scale = Number(uiScale.value) || 100;
     await saveUiFont(uiCur.font, uiCur.scale);
   };
   uiSel.addEventListener("change", saveUi);
   uiScale.addEventListener("change", saveUi);
-  $<HTMLInputElement>("#ui-font-filter").addEventListener("input", (e) => drawUiFonts((e.target as HTMLInputElement).value.trim()));
   $("#ui-font-reset").addEventListener("click", async () => {
     uiScale.value = "100";
     uiSel.value = "";
@@ -1784,6 +1785,7 @@ async function renderSettings() {
 
   // 메모 글꼴
   const fontSel = $<HTMLSelectElement>("#font-select");
+  let fontPickRef: ReturnType<typeof fontPick> | null = null;
   const sizeSel = $<HTMLSelectElement>("#font-size");
   const preview = $("#font-preview");
   let fonts: string[] = [];
@@ -1804,15 +1806,17 @@ async function renderSettings() {
         .map((f) => `<option value="${esc(f)}" style="font-family:'${esc(f)}'" ${f === curFont ? "selected" : ""}>${esc(f)}</option>`)
         .join("");
   };
+  fontPickRef = fontPick("font", "기본 글꼴 (맑은 고딕)", drawFonts);
+  fontPickRef.label(curFont);
   drawFonts("");
   const showPreview = () => {
     preview.style.fontFamily = fontSel.value ? `"${fontSel.value}", "Malgun Gothic", sans-serif` : "";
     preview.style.fontSize = sizeSel.value + "px";
   };
   showPreview();
-  $<HTMLInputElement>("#font-filter").addEventListener("input", (e) => drawFonts((e.target as HTMLInputElement).value.trim()));
   const saveFont = async () => {
     showPreview();
+    fontPickRef?.label(fontSel.value);
     await setSetting("memo_font", fontSel.value);
     await setSetting("memo_font_size", sizeSel.value);
     notifyChanged("font");
@@ -1907,6 +1911,34 @@ async function renderSettings() {
       toast(`이 조합은 쓸 수 없습니다 (다른 프로그램이 쓰는 중일 수 있음): ${e}`, true);
     }
   });
+  // 창 안 단축키
+  const lkIds = Object.keys(LK_DEFAULT) as (keyof LocalKeys)[];
+  const lkInp = (k: keyof LocalKeys) => $<HTMLInputElement>("#lk-" + k);
+  const lkFill = (v: LocalKeys) => lkIds.forEach((k) => (lkInp(k).value = v[k]));
+  lkFill(curLocalKeys);
+  for (const k of lkIds) {
+    lkInp(k).addEventListener("keydown", (e) => {
+      if (e.key === "Tab") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const c = localComboOf(e);
+      if (c) lkInp(k).value = c;
+    });
+  }
+  $("#lk-default").addEventListener("click", () => lkFill(LK_DEFAULT));
+  $("#lk-save").addEventListener("click", async () => {
+    const v = Object.fromEntries(lkIds.map((k) => [k, lkInp(k).value])) as LocalKeys;
+    const used = lkIds.map((k) => v[k]).filter(Boolean);
+    if (new Set(used).size !== used.length) return toast("같은 단축키가 두 번 들어 있습니다", true);
+    const bad = used.find((c) => RESERVED_KEYS.includes(c));
+    if (bad) return toast(`${bad}는 복사·붙여넣기 등에 쓰는 키라 쓸 수 없습니다`, true);
+    const g = await hotkeys();
+    const clash = used.find((c) => c === g.new_memo || c === g.search);
+    if (clash) return toast(`${clash}는 어디서든 단축키에서 이미 쓰고 있습니다`, true);
+    await saveLocalKeys(v);
+    curLocalKeys = v;
+    $("#lk-msg").textContent = "저장했습니다";
+  });
   $("#save-bk-dir").addEventListener("click", async () => {
     if (!bkInp.value.trim()) return toast("백업 폴더 위치를 입력해 주세요", true);
     await setBackupDir(bkInp.value);
@@ -1961,22 +1993,109 @@ async function renderSettings() {
     await setSetting("base_dir", v);
     toast("저장했습니다");
   });
+  // [폴더 고르기]: 윈도우 폴더 선택 창에서 고르면 칸에 넣고 바로 저장
+  const pickSave: Record<string, (v: string) => Promise<unknown>> = {
+    base: (v) => setSetting("base_dir", v),
+    "doc-dir": (v) => setDocDir(v),
+    "bk-dir": async (v) => {
+      await setBackupDir(v);
+      await bkInfo();
+    },
+  };
+  $$<HTMLButtonElement>("[data-pick]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const id = b.dataset.pick!;
+      const inp = $<HTMLInputElement>("#" + id);
+      let picked: string | string[] | null = null;
+      try {
+        picked = await openDialog({ directory: true, multiple: false, defaultPath: inp.value.trim() || undefined, title: "폴더 고르기" });
+      } catch (e) {
+        return toast(`폴더 선택 창을 열지 못했습니다: ${e}`, true);
+      }
+      if (!picked || Array.isArray(picked)) return;
+      inp.value = picked;
+      await pickSave[id](picked);
+      toast("폴더를 바꿨습니다");
+    }),
+  );
+}
+
+/** 글꼴 고르기: 평소엔 지금 글꼴 이름만 한 줄, 누르면 찾기 칸과 목록이 펼쳐짐. 고르거나 바깥을 누르면 닫힘 */
+function fontPickHtml(id: string): string {
+  return `<div class="fpick" id="${id}-pick">
+    <button type="button" class="fpick-btn" id="${id}-btn"><span id="${id}-cur"></span><span class="fpick-arr">▾</span></button>
+    <div class="fpick-pop" id="${id}-pop" hidden>
+      <input id="${id}-filter" placeholder="글꼴 이름 찾기 (예: 나눔, 맑은)" />
+      <select id="${id}-select" size="10"></select>
+    </div>
+  </div>`;
+}
+function fontPick(id: string, defName: string, draw: (q: string) => void) {
+  const wrap = $(`#${id}-pick`);
+  const pop = $(`#${id}-pop`);
+  const filter = $<HTMLInputElement>(`#${id}-filter`);
+  const sel = $<HTMLSelectElement>(`#${id}-select`);
+  const cur = $(`#${id}-cur`);
+  const setOpen = (open: boolean) => {
+    pop.hidden = !open;
+    wrap.classList.toggle("open", open);
+    if (open) {
+      filter.value = "";
+      draw("");
+      filter.focus();
+      sel.selectedOptions[0]?.scrollIntoView({ block: "center" });
+    }
+  };
+  $(`#${id}-btn`).addEventListener("click", () => setOpen(!wrap.classList.contains("open")));
+  filter.addEventListener("input", () => draw(filter.value.trim()));
+  filter.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      setOpen(false);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      sel.focus();
+    }
+  });
+  // 마우스로 고르면 닫기 (키보드 위아래로 훑을 때는 열어 둠, Enter로 닫기)
+  sel.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).tagName === "OPTION") setOpen(false);
+  });
+  sel.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === "Escape") {
+      e.stopPropagation();
+      setOpen(false);
+    }
+  });
+  document.addEventListener("mousedown", (e) => {
+    if (wrap.isConnected && !pop.hidden && !wrap.contains(e.target as Node)) setOpen(false);
+  });
+  return {
+    label(font: string) {
+      cur.textContent = font || defName;
+      cur.style.fontFamily = font ? `"${font}", "Malgun Gothic", sans-serif` : "";
+    },
+  };
 }
 
 /* ================= 단축키 ================= */
 
+// 창 안 단축키 (설정에서 바꿈, 설정 lk_search·lk_new_memo·lk_back)
+let curLocalKeys: LocalKeys = { ...LK_DEFAULT };
 document.addEventListener("keydown", async (e) => {
-  const k = e.key.toLowerCase();
-  if (e.ctrlKey && (k === "k" || k === "f")) {
+  const c = localComboOf(e);
+  if (!c) return;
+  const lk = curLocalKeys;
+  if (c === lk.search) {
     e.preventDefault();
     if (state.view.kind === "detail") await go({ kind: "list" });
     const s = $<HTMLInputElement>("#search");
     s.focus();
     s.select();
-  } else if (e.ctrlKey && k === "n") {
+  } else if (c === lk.new_memo) {
     e.preventDefault();
     newStickyNote();
-  } else if (e.key === "Escape" && state.view.kind === "detail") {
+  } else if (c === lk.back && state.view.kind === "detail") {
     go({ kind: "list" });
   }
 });
@@ -1995,6 +2114,7 @@ window.addEventListener("beforeunload", () => {
     const fakeN = await clearFakeOnce().catch(() => 0);
     if (fakeN) toast(`예전 시험판의 가짜 고객 ${fakeN}명을 휴지통으로 옮겼습니다`);
     await loadUiFont().catch(() => {});
+    curLocalKeys = await localKeys().catch(() => ({ ...LK_DEFAULT }));
     // 진행 금융사 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 진행 금융사를 메모에서 다시 읽음
     if ((await getSetting("lender_v")) !== "1") {
       await refreshLenders().catch(() => 0);

@@ -33,6 +33,30 @@ export async function saveHotkeys(new_memo: string, search: string): Promise<voi
   await invoke<void>("set_hotkeys", { newMemo: new_memo, search });
 }
 
+/* ---------- 이 프로그램 창 안에서만 되는 단축키 ---------- */
+
+export const LK_DEFAULT = { search: "Ctrl+K", new_memo: "Ctrl+N", back: "Esc" };
+export type LocalKeys = typeof LK_DEFAULT;
+
+export async function localKeys(): Promise<LocalKeys> {
+  const out = { ...LK_DEFAULT };
+  for (const k of Object.keys(out) as (keyof LocalKeys)[]) {
+    const v = await getSetting("lk_" + k);
+    if (v != null) out[k] = v;
+  }
+  return out;
+}
+export async function saveLocalKeys(keys: LocalKeys): Promise<void> {
+  for (const k of Object.keys(keys) as (keyof LocalKeys)[]) await setSetting("lk_" + k, keys[k]);
+}
+/** 창 안 단축키용: 어디서든 단축키와 같고, Esc 하나만도 됨 */
+export function localComboOf(e: KeyboardEvent): string {
+  if (e.code === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey) return "Esc";
+  return comboOf(e);
+}
+/** 복사·붙여넣기처럼 글 쓸 때 늘 쓰는 키는 막음 */
+export const RESERVED_KEYS = ["Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+A", "Ctrl+Z", "Ctrl+Y", "Ctrl+S"];
+
 /** 누른 키를 "Ctrl+Alt+N" 같은 글로. 조합이 안 되면 "" */
 export function comboOf(e: KeyboardEvent): string {
   const c = e.code;
