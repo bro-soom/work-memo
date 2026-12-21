@@ -1039,6 +1039,50 @@ async function newStickyNote() {
   await openNoteWindow(nid);
 }
 
+/** 표 줄 끌어서 순서 바꾸기 (마우스로 잡고 위아래로 끌면 바로 자리가 바뀜, 놓으면 저장).
+    rows: 순서를 바꿀 줄들(같은 tbody 안), 잡는 곳 = 줄의 .grip 또는 입력칸·버튼이 아닌 곳.
+    done: 놓았을 때 새 순서(각 줄의 key)로 불림. 순서가 안 바뀌었으면 안 불림 */
+function dragRows(rows: HTMLElement[], key: (tr: HTMLElement) => string, done: (keys: string[]) => void): void {
+  if (rows.length < 2) return;
+  const before = rows.map(key).join("\n");
+  rows.forEach((tr) => {
+    tr.classList.add("drag-row");
+    tr.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      const t = e.target as HTMLElement;
+      if (t.closest("input, select, button, label, a, textarea")) return;
+      e.preventDefault();
+      const body = tr.parentElement!;
+      tr.classList.add("drag-on");
+      document.body.classList.add("row-dragging");
+      const move = (ev: PointerEvent) => {
+        const live = rows.filter((r) => r !== tr);
+        for (const r of live) {
+          const b = r.getBoundingClientRect();
+          if (ev.clientY < b.top || ev.clientY > b.bottom) continue;
+          // 위쪽 절반이면 그 줄 앞, 아래쪽 절반이면 그 줄 뒤
+          if (ev.clientY < b.top + b.height / 2) body.insertBefore(tr, r);
+          else body.insertBefore(tr, r.nextSibling);
+          break;
+        }
+      };
+      const up = () => {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+        document.removeEventListener("pointercancel", up);
+        tr.classList.remove("drag-on");
+        document.body.classList.remove("row-dragging");
+        const order = [...body.children].filter((r) => rows.includes(r as HTMLElement)).map((r) => key(r as HTMLElement));
+        if (order.join("\n") !== before) done(order);
+      };
+      // 줄을 옮기면 붙잡기(capture)가 풀리므로 문서 전체에서 받음
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+      document.addEventListener("pointercancel", up);
+    });
+  });
+}
+
 async function renderMemos() {
   await purgeTrash();
   const trash = await listTrash();
@@ -1073,7 +1117,7 @@ async function renderMemos() {
             boards.length
               ? boards
                   .map(
-                    (b, i) => `<tr>
+                    (b, i) => `<tr${b.on_dash !== 0 ? ` data-dashrow="${b.id}"` : ""}>
               <td><span class="swatch-dot" style="background:${colorOf(b.color).bar}"></span>${esc(b.title)}</td>
               <td><select class="in st-sel" data-bstatus="${b.id}" title="이 목록에 넣은 고객의 진행 상태">
                 <option value="" ${b.status ? "" : "selected"}>지정 안 함</option>
@@ -1081,7 +1125,7 @@ async function renderMemos() {
               </select></td>
               <td><label class="sw"><input type="checkbox" data-bdash="${b.id}" ${b.on_dash !== 0 ? "checked" : ""} /> 보이기</label>${
                 b.on_dash !== 0
-                  ? ` <span class="dash-ord"><b>${dashIds.indexOf(b.id) + 1}</b><button class="mini" data-dmv="${b.id}:-1" ${dashIds.indexOf(b.id) === 0 ? "disabled" : ""} aria-label="앞으로">▲</button><button class="mini" data-dmv="${b.id}:1" ${dashIds.indexOf(b.id) === dashIds.length - 1 ? "disabled" : ""} aria-label="뒤로">▼</button>${dashIds.indexOf(b.id) === dashIds.length - 1 ? `<span class="muted small"> 기표 완료 칸</span>` : ""}</span>`
+                  ? ` <span class="dash-ord"><b>${dashIds.indexOf(b.id) + 1}</b><span class="grip" title="줄을 잡고 위아래로 끌어 순서 바꾸기">⠿</span>${dashIds.indexOf(b.id) === dashIds.length - 1 ? `<span class="muted small"> 기표 완료 칸</span>` : ""}</span>`
                   : ""
               }</td>
               <td>${counts[i].length}명</td>
@@ -1140,18 +1184,13 @@ async function renderMemos() {
       toast(sel.value ? `이 목록 고객은 "${sel.value}" 상태로 정리됩니다` : "진행 상태 지정을 뺐습니다");
     }),
   );
-  // 대시보드 진행 칸 순서 (▲ = 대시보드 왼쪽으로)
-  $$<HTMLButtonElement>("[data-dmv]").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      const [id, d] = btn.dataset.dmv!.split(":").map(Number);
-      const ids = [...dashIds];
-      const i = ids.indexOf(id);
-      [ids[i], ids[i + d]] = [ids[i + d], ids[i]];
-      await setSetting("dash_order", JSON.stringify([...ids, ...boards.filter((b) => b.on_dash === 0).map((b) => b.id)]));
-      notifyChanged("all");
-      renderMemos();
-    }),
-  );
+  // 대시보드 진행 칸 순서: 줄을 끌어서 바꿈 (위 = 대시보드 왼쪽)
+  dragRows($$<HTMLElement>("tr[data-dashrow]"), (tr) => tr.dataset.dashrow!, async (keys) => {
+    const ids = keys.map(Number);
+    await setSetting("dash_order", JSON.stringify([...ids, ...boards.filter((b) => b.on_dash === 0).map((b) => b.id)]));
+    notifyChanged("all");
+    renderMemos();
+  });
   // 대시보드 진행 칸에 보일지
   $$<HTMLInputElement>("[data-bdash]").forEach((cb) =>
     cb.addEventListener("change", async () => {
@@ -1674,7 +1713,7 @@ async function renderSettings() {
     const list = statuses();
     $("#st-body").innerHTML = list
       .map(
-        (s, i) => `<tr><td style="width:64px;white-space:nowrap"><button class="mini" data-stmv="${i}:-1" ${i === 0 ? "disabled" : ""} aria-label="위로">▲</button><button class="mini" data-stmv="${i}:1" ${i === list.length - 1 ? "disabled" : ""} aria-label="아래로">▼</button></td>
+        (s, i) => `<tr data-strow="${i}"><td style="width:40px;white-space:nowrap"><span class="grip" title="줄을 잡고 위아래로 끌어 순서 바꾸기">⠿</span></td>
         <td><input data-stname="${i}" value="${esc(s)}" />${i === 0 ? `<span class="muted small"> 새 고객 기본</span>` : ""}${i === list.length - 1 ? `<span class="muted small"> 기표 완료</span>` : ""}</td>
         <td style="width:70px"><button class="mini" data-stdel="${i}" ${list.length <= 2 ? "disabled" : ""}>삭제</button></td></tr>`,
       )
@@ -1696,14 +1735,11 @@ async function renderSettings() {
         toast("바꿨습니다 (그 상태인 고객·목록도 같이)");
       }),
     );
-    $$<HTMLButtonElement>("[data-stmv]").forEach((b) =>
-      b.addEventListener("click", () => {
-        const [i, d] = b.dataset.stmv!.split(":").map(Number);
-        const cur = [...statuses()];
-        [cur[i], cur[i + d]] = [cur[i + d], cur[i]];
-        void saveStatuses(cur);
-      }),
-    );
+    // 순서: 줄을 끌어서 바꿈
+    dragRows($$<HTMLElement>("tr[data-strow]"), (tr) => tr.dataset.strow!, (keys) => {
+      const cur = statuses();
+      void saveStatuses(keys.map((k) => cur[Number(k)]));
+    });
     $$<HTMLButtonElement>("[data-stdel]").forEach((b) =>
       b.addEventListener("click", () => {
         if (!armTwice(b, "한 번 더 누르면 삭제")) return;
