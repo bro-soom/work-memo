@@ -689,3 +689,9 @@ table.st-t td input{height:24px;width:220px !important;padding:0 6px;display:inl
 .dash-ord{margin-left:10px;white-space:nowrap}
 .dash-ord b{display:inline-block;width:16px;text-align:right;margin-right:4px}
 .dash-ord .mini{height:22px;padding:0 6px}
+
+/* 표 줄 끌어서 순서 바꾸기 */
+.drag-row { cursor: grab; }
+.drag-row .grip { cursor: grab; color: var(--muted); font-size: 15px; padding: 0 4px; user-select: none; }
+.drag-row.drag-on { background: var(--blue-soft); box-shadow: inset 3px 0 0 var(--blue); cursor: grabbing; }
+body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-select: none; }
