@@ -1260,7 +1260,7 @@ function escToClose() {
 
 export async function startSticky(params: URLSearchParams) {
   try {
-    await openDb();
+    await openDb(true);
     await applyFont();
     await listen(CHANGED, (e) => {
       if ((e.payload as { kind: string }).kind === "font") applyFont();

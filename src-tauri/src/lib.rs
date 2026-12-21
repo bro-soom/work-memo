@@ -64,7 +64,8 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
         .maximizable(false)
         .skip_taskbar(true)
         .disable_drag_drop_handler()
-        .visible(opts.visible)
+        // 숨긴 채 만들고, 윈도우 창 열림 애니메이션을 끈 다음 보여 줌 (바로 뜨게)
+        .visible(false)
         .focused(opts.visible);
     if opts.transparent {
         b = b.transparent(true).shadow(false);
@@ -77,12 +78,40 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
         _ => b.center(),
     };
     let w = b.build().map_err(|e| format!("창을 열 수 없습니다: {e}"))?;
-    // 숨긴 채 만들라고 했는데 윈도우에서 그냥 보이는 경우가 있어 한 번 더 숨김
-    // (켤 때 끄는 버튼 없는 빈 노란 창이 뜨던 문제 = 내용 보기 팝업)
-    if !opts.visible {
+    no_window_animation(&w);
+    if opts.visible {
+        let _ = w.show();
+        let _ = w.set_focus();
+    } else {
+        // 숨긴 채 만들라고 했는데 윈도우에서 그냥 보이는 경우가 있어 한 번 더 숨김
+        // (켤 때 끄는 버튼 없는 빈 노란 창이 뜨던 문제 = 내용 보기 팝업)
         let _ = w.hide();
     }
     Ok(true)
+}
+
+/// 윈도우의 창 열기·닫기 애니메이션(커지며 나타나기)을 끔. 스티커가 바로 뜨게
+#[cfg(windows)]
+fn no_window_animation(w: &tauri::WebviewWindow) {
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const core::ffi::c_void, size: u32) -> i32;
+    }
+    const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
+    if let Ok(h) = w.hwnd() {
+        let on: i32 = 1;
+        unsafe {
+            DwmSetWindowAttribute(
+                h.0 as isize,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                &on as *const i32 as *const core::ffi::c_void,
+                4,
+            );
+        }
+    }
+}
+#[cfg(not(windows))]
+fn no_window_animation(_w: &tauri::WebviewWindow) {}
 }
 
 /// 열려 있는 메모·목록 창을 모두 앞으로. 돌려주는 값: 창 개수
