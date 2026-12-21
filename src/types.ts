@@ -100,6 +100,8 @@ export interface HistoryItem {
   customer_id: number;
   date: string;
   text: string;
+  /** 'note' = 메모에서 읽어 자동으로 넣은 줄 */
+  src?: string;
 }
 
 /** 체크리스트 한 칸: 완료 여부 + 짧은 메모 */

@@ -97,10 +97,19 @@ pub fn apply_pending_restore(app: &AppHandle) {
     }
     let db = dir.join(DB);
     let keep = dir.join("work-memo.before-restore.db");
+    // WAL 저장 방식: 최근에 바뀐 내용이 옆 파일(-wal)에 남아 있을 수 있어 본 파일과 같이 옮겨 둠
+    let wal = dir.join(format!("{DB}-wal"));
+    let keep_wal = dir.join("work-memo.before-restore.db-wal");
     if db.exists() {
         let _ = std::fs::remove_file(&keep);
+        let _ = std::fs::remove_file(&keep_wal);
+        let _ = std::fs::remove_file(dir.join("work-memo.before-restore.db-shm"));
         if std::fs::rename(&db, &keep).is_err() {
             return; // 바꿔 끼울 수 없으면 아무것도 안 함
+        }
+        if wal.exists() && std::fs::rename(&wal, &keep_wal).is_err() {
+            let _ = std::fs::rename(&keep, &db); // 같이 못 옮기면 원래대로 두고 그만둠
+            return;
         }
     }
     for ext in ["-wal", "-shm"] {
@@ -109,6 +118,7 @@ pub fn apply_pending_restore(app: &AppHandle) {
     if std::fs::copy(&src, &db).is_err() {
         // 실패하면 원래 자료를 되돌려 놓음
         let _ = std::fs::rename(&keep, &db);
+        let _ = std::fs::rename(&keep_wal, &wal);
     }
 }
 

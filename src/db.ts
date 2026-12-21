@@ -35,6 +35,8 @@ export async function renameStatus(oldName: string, newName: string): Promise<vo
 
 export async function openDb(): Promise<void> {
   db = await Database.load("sqlite:work-memo.db");
+  // 저장 속도: 연결을 WAL 저장 방식으로 바꿔 끼움 (fastdb.rs). 실패해도 원래 방식으로 계속
+  await invoke("db_tune").catch(() => {});
   await db.execute("PRAGMA foreign_keys = ON");
   const rows = await db.select<{ n: number }[]>("SELECT COUNT(*) AS n FROM customers");
   const seeded = await getSetting("seeded");
