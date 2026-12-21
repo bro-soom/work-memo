@@ -126,3 +126,36 @@ pub async fn install_update(app: AppHandle, token: String) -> Result<(), String>
     // 윈도우가 아닌 곳에서만 여기까지 옴
     app.restart();
 }
+
+/// 마지막으로 키보드·마우스를 쓴 뒤 몇 초 지났는지 (윈도우 전체 기준, 다른 프로그램 포함).
+/// 자동 업데이트를 쓰는 중이 아닐 때만 설치하려고 씀
+#[tauri::command]
+pub fn idle_seconds() -> u64 {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct LastInputInfo {
+            cb_size: u32,
+            dw_time: u32,
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetLastInputInfo(plii: *mut LastInputInfo) -> i32;
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetTickCount() -> u32;
+        }
+        let mut info = LastInputInfo { cb_size: std::mem::size_of::<LastInputInfo>() as u32, dw_time: 0 };
+        unsafe {
+            if GetLastInputInfo(&mut info) == 0 {
+                return 0;
+            }
+            (GetTickCount().wrapping_sub(info.dw_time) / 1000) as u64
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
