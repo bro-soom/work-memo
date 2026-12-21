@@ -76,7 +76,12 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
         (Some(x), Some(y)) => b.position(x, y),
         _ => b.center(),
     };
-    b.build().map_err(|e| format!("창을 열 수 없습니다: {e}"))?;
+    let w = b.build().map_err(|e| format!("창을 열 수 없습니다: {e}"))?;
+    // 숨긴 채 만들라고 했는데 윈도우에서 그냥 보이는 경우가 있어 한 번 더 숨김
+    // (켤 때 끄는 버튼 없는 빈 노란 창이 뜨던 문제 = 내용 보기 팝업)
+    if !opts.visible {
+        let _ = w.hide();
+    }
     Ok(true)
 }
 
@@ -85,7 +90,8 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
 fn show_all_stickies(app: AppHandle) -> usize {
     let mut n = 0;
     for (label, w) in app.webview_windows() {
-        if label == "main" {
+        // 내용 보기 팝업(peek)은 메모가 아니므로 꺼내지 않음 (꺼내면 빈 노란 창으로 보임)
+        if label == "main" || label == "peek" {
             continue;
         }
         let _ = w.unminimize();

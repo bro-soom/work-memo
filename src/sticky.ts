@@ -1159,10 +1159,13 @@ async function peekView() {
   applyColor("yellow");
   app.innerHTML = `<textarea class="pk" spellcheck="false"></textarea>`;
   const ta = document.querySelector<HTMLTextAreaElement>(".pk")!;
+  // 숨긴 채 만들어도 윈도우에서 보이는 경우가 있어, 줄을 누르기 전까지는 확실히 숨김
+  await win.hide().catch(() => {});
   let id = 0;
   let from = "kanban";
   let shownAt = 0;
   let shown = false;
+  let showing = false; // 띄우는 중 (이때는 숨기지 않음)
   let t: number | undefined;
   let dirty = false;
   const save = async () => {
@@ -1179,7 +1182,11 @@ async function peekView() {
     t = window.setTimeout(save, 600);
   });
   const hide = async () => {
-    if (!shown) return;
+    if (!shown) {
+      // 아무 줄도 누르지 않았는데 창이 보이면(빈 창) 그냥 숨김
+      if (!showing) await win.hide().catch(() => {});
+      return;
+    }
     shown = false;
     await save();
     if (shown) return; // 그 사이 다른 줄을 눌러 다시 띄웠으면 그대로
@@ -1200,6 +1207,7 @@ async function peekView() {
     from = p.from || "kanban";
     const n = await getNote(p.id);
     if (!n) return;
+    showing = true;
     id = p.id;
     applyColor(n.color);
     ta.value = n.body;
@@ -1219,6 +1227,7 @@ async function peekView() {
     ta.setSelectionRange(ta.value.length, ta.value.length);
     ta.scrollTop = 0;
     shown = true;
+    showing = false;
     shownAt = Date.now();
   });
   await win.onFocusChanged(({ payload }) => {
