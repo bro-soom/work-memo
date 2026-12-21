@@ -199,6 +199,37 @@ pub fn drag_cursor(window: tauri::WebviewWindow) -> (f64, f64, bool) {
     (x, y, primary_button_down())
 }
 
+/// 원격 데스크톱(크롬 원격 데스크톱 등)에서 윈도우 기본 끌기가 안 먹을 때: 마우스 버튼을 뗄 때까지
+/// 커서를 따라 창을 옮김 (프로그램 안에서 커서 위치를 직접 읽어 옮기므로 화면 이벤트보다 부드러움)
+static FOLLOWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+pub fn drag_follow(window: tauri::WebviewWindow) {
+    use std::sync::atomic::Ordering;
+    if FOLLOWING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let (Ok(c0), Ok(p0)) = (window.cursor_position(), window.outer_position()) else {
+        FOLLOWING.store(false, Ordering::SeqCst);
+        return;
+    };
+    std::thread::spawn(move || {
+        let mut last = (p0.x, p0.y);
+        while primary_button_down() {
+            if let Ok(c) = window.cursor_position() {
+                let x = p0.x + (c.x - c0.x).round() as i32;
+                let y = p0.y + (c.y - c0.y).round() as i32;
+                if (x, y) != last {
+                    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+                    last = (x, y);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        FOLLOWING.store(false, Ordering::SeqCst);
+    });
+}
+
 #[cfg(windows)]
 fn primary_button_down() -> bool {
     #[link(name = "user32")]
