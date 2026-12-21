@@ -1665,8 +1665,11 @@ async function renderDetail(id: number) {
     }
     clearTimeout(timer);
     flushCurrent = null;
-    await deleteCustomer(c.id);
-    toast(`${c.name || "고객"} 휴지통으로 옮김 (30일 안에 되살리기, 서류 폴더는 그대로)`);
+    const gone = await deleteCustomer(c.id);
+    // 함께 지운 스티커 메모: 열린 창 닫고 진행 보드에서도 빼기
+    for (const nid of gone) notifyChanged("note-deleted", nid);
+    notifyChanged("all");
+    toast(`${c.name || "고객"} 휴지통으로 옮김${gone.length ? ` (스티커 메모 ${gone.length}개 포함)` : ""} (30일 안에 되살리기, 서류 폴더는 그대로)`);
     go({ kind: "list" });
   });
 }

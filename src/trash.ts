@@ -34,17 +34,21 @@ export async function trashNote(id: number): Promise<void> {
   await db().execute("DELETE FROM notes WHERE id = $1", [id]);
 }
 
-/** 고객(견적·이력 포함)을 휴지통으로 */
-export async function trashCustomer(id: number): Promise<void> {
+/** 고객(견적·이력·스티커 메모 포함)을 휴지통으로. 돌려주는 값: 함께 지운 스티커 메모 번호 (열린 창 닫기용)
+ *  메모가 남아 있으면 보드에 그대로 보이고, 메모를 고칠 때 고객이 다시 생기므로 함께 치움 */
+export async function trashCustomer(id: number): Promise<number[]> {
   const c = await db().select<Row[]>("SELECT * FROM customers WHERE id = $1", [id]);
+  const notes = await db().select<Row[]>("SELECT * FROM notes WHERE customer_id = $1", [id]);
   if (c[0]) {
     const quotes = await db().select<Row[]>("SELECT * FROM quotes WHERE customer_id = $1", [id]);
     const history = await db().select<Row[]>("SELECT * FROM history WHERE customer_id = $1", [id]);
-    await put("customer", String(c[0].name ?? "") || "(이름 없음)", { customer: c[0], quotes, history });
+    await put("customer", String(c[0].name ?? "") || "(이름 없음)", { customer: c[0], quotes, history, notes });
   }
+  await db().execute("DELETE FROM notes WHERE customer_id = $1", [id]);
   await db().execute("DELETE FROM quotes WHERE customer_id = $1", [id]);
   await db().execute("DELETE FROM history WHERE customer_id = $1", [id]);
   await db().execute("DELETE FROM customers WHERE id = $1", [id]);
+  return notes.map((n) => Number(n.id));
 }
 
 export async function listTrash(): Promise<TrashItem[]> {
@@ -81,7 +85,7 @@ async function insertRow(table: string, row: Row): Promise<number> {
 export async function restore(id: number): Promise<{ kind: TrashItem["kind"]; id: number } | null> {
   const t = (await db().select<TrashItem[]>("SELECT * FROM trash WHERE id = $1", [id]))[0];
   if (!t) return null;
-  const d = JSON.parse(t.data) as { note?: Row; customer?: Row; quotes?: Row[]; history?: Row[] };
+  const d = JSON.parse(t.data) as { note?: Row; customer?: Row; quotes?: Row[]; history?: Row[]; notes?: Row[] };
   let newId = 0;
   if (t.kind === "note" && d.note) {
     const n: Row = { ...d.note, is_open: 0 };
@@ -102,7 +106,13 @@ export async function restore(id: number): Promise<{ kind: TrashItem["kind"]; id
       delete rest.id;
       await insertRow("history", { ...rest, customer_id: newId });
     }
-    // 이 고객을 가리키던 메모를 다시 연결
+    // 함께 지웠던 스티커 메모도 되살림 (닫힌 채로, 목록이 없어졌으면 목록 없이)
+    for (const nr of d.notes ?? []) {
+      const n: Row = { ...nr, is_open: 0, customer_id: newId };
+      if (n.board_id != null && !(await exists("boards", n.board_id))) n.board_id = null;
+      await insertRow("notes", n);
+    }
+    // 이 고객을 가리키던 메모를 다시 연결 (예전 방식으로 지운 고객)
     if (oldId !== newId) await db().execute("UPDATE notes SET customer_id = $1 WHERE customer_id = $2", [newId, oldId]);
   }
   await db().execute("DELETE FROM trash WHERE id = $1", [id]);
