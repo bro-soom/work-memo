@@ -148,6 +148,42 @@ function confirmBar(text: string, okLabel: string): Promise<boolean> {
   });
 }
 
+/** 스티커 메모 창을 제목줄로 끄는 동안 마우스 위치를 진행 보드에 알려 줌. 손을 떼면 보드가 그 자리의 칸으로 넣고
+    "wm-sticky-dropped"로 알려 주면 이 창은 닫힘 (내용은 저장됨. 진행 보드에서 두 번 누르면 다시 열림) */
+function dropOnBoard(id: number) {
+  let grabbing = false;
+  let polling = false;
+  document.querySelector(".bar")!.addEventListener("mousedown", (e) => {
+    const t = e as MouseEvent;
+    grabbing = t.button === 0 && !!(t.target as HTMLElement).closest("[data-tauri-drag-region]");
+  });
+  const send = (x: number, y: number, done: boolean) => emitTo("kanban", "wm-sticky-drag", { id, x, y, done }).catch(() => {});
+  win.onMoved(() => {
+    if (!grabbing || polling) return;
+    polling = true;
+    const tick = async () => {
+      const [x, y, down] = await invoke<[number, number, boolean]>("drag_cursor").catch(() => [0, 0, false] as [number, number, boolean]);
+      await send(x, y, !down);
+      if (down) window.setTimeout(tick, 80);
+      else {
+        polling = false;
+        grabbing = false;
+      }
+    };
+    void tick();
+  });
+  // 그냥 누르기만 하고 끌지 않았으면 끝 (나중에 창이 저절로 옮겨질 때 잘못 넣지 않게)
+  document.addEventListener("mouseup", () => {
+    if (!polling) grabbing = false;
+  });
+  void listen("wm-sticky-dropped", (e) => {
+    const { id: to, title } = e.payload as { id: number; title: string };
+    if (to !== id) return;
+    toast(`"${title}" 목록에 넣었습니다`);
+    window.setTimeout(() => document.querySelector<HTMLButtonElement>("#close")?.click(), 700);
+  });
+}
+
 /* ======================= 고객 메모 창 ======================= */
 
 async function noteView(id: number) {
@@ -401,6 +437,7 @@ async function noteView(id: number) {
   });
 
   rememberGeometry((g) => updateNote(id, g));
+  dropOnBoard(id);
 
   await listen(CHANGED, async (e) => {
     const p = e.payload as { kind: string; id: number };
@@ -920,6 +957,29 @@ async function kanbanView() {
 
   // 끌어서 옮기기: 고객 줄(칸 안 순서·다른 칸으로), 칸 머리(칸 순서), 카톡 글(새 메모)
   const clearOver = () => colsEl.querySelectorAll(".over, .over-col").forEach((x) => x.classList.remove("over", "over-col"));
+  // 스티커 메모 창을 보드 위로 끌어 와서 놓으면 그 칸(목록)으로 넣음. 끄는 동안 칸 테두리로 표시
+  await listen("wm-sticky-drag", async (e) => {
+    const p = e.payload as { id: number; x: number; y: number; done: boolean };
+    clearOver();
+    if (!(await win.isVisible().catch(() => false)) || (await win.isMinimized().catch(() => false))) return;
+    const f = await win.scaleFactor();
+    const ip = await win.innerPosition();
+    const cx = (p.x - ip.x) / f;
+    const cy = (p.y - ip.y) / f;
+    if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) return;
+    // 칸 위가 아니어도 칸 바로 아래 빈 곳이면 그 칸으로 (칸 길이가 고객 수만큼이라서)
+    const col = [...colsEl.querySelectorAll<HTMLElement>(".kb-col[data-bid]")].find((c) => {
+      const r = c.getBoundingClientRect();
+      return cx >= r.left && cx <= r.right && cy >= r.top;
+    });
+    if (!col) return;
+    if (!p.done) return col.classList.add("over-col");
+    const bid = Number(col.dataset.bid);
+    const title = col.querySelector(".kb-t")?.textContent ?? "";
+    await moveNote(p.id, bid);
+    notifyChanged("all");
+    await emitTo(`note-${p.id}`, "wm-sticky-dropped", { id: p.id, title }).catch(() => {});
+  });
   let dragKind: "note" | "col" | "" = "";
   // ⠿(보드 옮기기)를 잡고 끌 때는 칸 순서 바꾸기가 시작되지 않게
   let gripDown = false;

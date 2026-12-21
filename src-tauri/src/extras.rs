@@ -180,3 +180,29 @@ pub fn start_click_through(app: &AppHandle) {
         }
     });
 }
+
+/// 스티커 메모를 끄는 동안: 마우스 위치(화면 기준 물리 픽셀)와 왼쪽 버튼이 아직 눌려 있는지.
+/// 손을 떼면(눌림 false) 스티커가 진행 보드의 어느 칸 위에 놓였는지 봄
+#[tauri::command]
+pub fn drag_cursor(window: tauri::WebviewWindow) -> (f64, f64, bool) {
+    let (x, y) = window.cursor_position().map(|p| (p.x, p.y)).unwrap_or((0.0, 0.0));
+    (x, y, primary_button_down())
+}
+
+#[cfg(windows)]
+fn primary_button_down() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetAsyncKeyState(vkey: i32) -> i16;
+        fn GetSystemMetrics(index: i32) -> i32;
+    }
+    unsafe {
+        // 마우스 왼쪽·오른쪽을 바꿔 쓰는 설정이면 오른쪽 버튼이 주 버튼
+        let vk = if GetSystemMetrics(23) != 0 { 0x02 } else { 0x01 };
+        (GetAsyncKeyState(vk) as u16 & 0x8000) != 0
+    }
+}
+#[cfg(not(windows))]
+fn primary_button_down() -> bool {
+    false
+}

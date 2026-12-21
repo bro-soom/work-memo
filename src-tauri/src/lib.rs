@@ -423,6 +423,7 @@ pub fn run() {
             extras::set_hotkeys,
             extras::restore_backup,
             extras::set_hit_rects,
+            extras::drag_cursor,
             update::check_update,
             update::install_update,
             update::idle_seconds,
