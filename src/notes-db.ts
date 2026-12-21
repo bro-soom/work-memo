@@ -222,7 +222,6 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
   set("carrier", parsed.carrier);
   set("nice", parsed.nice);
   set("kcb", parsed.kcb);
-  set("grade", parsed.grade);
   set("referrer", parsed.referrer);
   set("provider", parsed.providers.join(", ")); // 담제 = 둘째·셋째 줄 사람
   set("wrapper", parsed.referrer); // 래퍼 = 소개자 (같은 사람)

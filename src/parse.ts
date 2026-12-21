@@ -28,8 +28,6 @@ export interface Parsed {
   carrier: string;
   nice: string;
   kcb: string;
-  /** 신용등급 숫자 */
-  grade: string;
   referrer: string;
   addr_jibun: string;
   addr_road: string;
@@ -81,7 +79,6 @@ function empty(): Parsed {
     carrier: "",
     nice: "",
     kcb: "",
-    grade: "",
     referrer: "",
     addr_jibun: "",
     addr_road: "",
@@ -263,7 +260,6 @@ export function parseNote(body: string): Parsed {
       // 점수가 바뀌면 "> N769 K735"처럼 뒤에 덧붙이므로 마지막 것을 씀. 소문자·순서 반대(k741n788)도 읽음
       const last = (re: RegExp) => [...line.matchAll(re)].pop()?.[1] ?? "";
       p.nice = last(/(?<![A-Za-z])[Nn]\s?(\d{3,4})(?!\d)/g) || last(/[Nn]\s?(\d{3,4})(?!\d)/g);
-      p.grade = last(/(?<!\d)(\d{1,2})\s*등급/g);
       p.kcb = last(/(?<![A-Za-z])[Kk]\s?(\d{3,4})(?!\d)/g) || last(/[Kk]\s?(\d{3,4})(?!\d)/g);
       phoneIdx = i;
       continue;

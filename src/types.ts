@@ -54,8 +54,6 @@ export interface Customer {
   ch_kakao: number;
   nice: string;
   kcb: string;
-  /** BNK캐피탈 기준 신용등급 숫자 (예 "4"), 참고용 */
-  grade: string;
   partner: string;
   wrapper: string;
   referrer: string;

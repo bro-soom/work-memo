@@ -85,8 +85,8 @@ const state = {
   query: "",
   filter: "전체",
   deal: "전체" as "전체" | "직접" | "중개",
-  /** 고객 목록 정렬: "" = 기본, "score" = 신용점수 높은 순 */
-  sort: "" as "" | "score",
+  /** 고객 목록 정렬: "" = 기본, "nice"/"kcb" = 그 점수 높은 순 */
+  sort: "" as "" | "nice" | "kcb",
 };
 
 /** [직접]/[중개] 꼬리표 */
@@ -941,21 +941,14 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
   wrapper: { label: "소개자", cell: (c) => esc(c.wrapper || c.referrer) },
   deal: { label: "직접/중개", cell: (c) => `${dealTag(dealKind(c.lender), c.lender)} <span class="muted">${esc(c.lender)}</span>` },
   addr: { label: "담보물", cell: (c) => esc(c.addr_jibun || c.addr_road) },
-  score: {
-    label: "신용점수",
-    cell: (c) =>
-      c.nice || c.kcb
-        ? `<b>${c.nice ? "N" + esc(c.nice) : ""}${c.kcb ? " K" + esc(c.kcb) : ""}</b> <span class="muted">${
-            c.grade ? `BNK ${esc(c.grade)}등급` : ""
-          }${c.received_at ? ` · ${esc(shortDate(c.received_at))}` : ""}</span>`
-        : "",
-  },
+  nice: { label: "NICE", cell: (c) => esc(c.nice) },
+  kcb: { label: "KCB", cell: (c) => esc(c.kcb) },
 };
 
-/** 신용점수 높은 순: NICE 점수 → 같으면 KCB 점수. 점수 없으면 맨 아래. (등급은 BNK 기준이라 정렬에 안 씀) */
+/** 정렬할 수 있는 칸: NICE·KCB 점수 높은 순 (점수 없으면 맨 아래) */
+const SORT_COLS = ["nice", "kcb"] as const;
 const scoreOf = (v: string) => (v ? Number(v) : -1);
-const byScore = (a: Customer, b: Customer) =>
-  scoreOf(b.nice || b.kcb) - scoreOf(a.nice || a.kcb) || scoreOf(b.kcb) - scoreOf(a.kcb);
+const byScore = (k: "nice" | "kcb") => (a: Customer, b: Customer) => scoreOf(b[k]) - scoreOf(a[k]);
 
 async function listColOrder(): Promise<string[]> {
   const keys = Object.keys(LIST_COLS);
@@ -974,7 +967,7 @@ async function renderList() {
   const aliases = await loadAliases();
   const kOf = (c: Customer) => dealKind(c.lender, aliases);
   const rows = (await listCustomers(state.query, filter)).filter((c) => state.deal === "전체" || kOf(c) === state.deal);
-  if (state.sort === "score") rows.sort(byScore);
+  if (state.sort) rows.sort(byScore(state.sort));
   const all = await allCustomers();
   const order = await listColOrder();
   const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
@@ -995,9 +988,9 @@ async function renderList() {
       <thead><tr>${order
         .map(
           (k, i) =>
-            `<th draggable="true" data-col="${k}" title="${k === "score" ? "누르면 신용점수(NICE→KCB) 높은 순으로 정렬 (한 번 더 누르면 원래대로) · " : ""}끌어서 순서 바꾸기"${
+            `<th draggable="true" data-col="${k}" title="${(SORT_COLS as readonly string[]).includes(k) ? "누르면 점수 높은 순으로 정렬 (한 번 더 누르면 원래대로) · " : ""}끌어서 순서 바꾸기"${
               i === order.length - 1 ? ' class="last"' : ""
-            }>${LIST_COLS[k].label}${k === "score" && state.sort === "score" ? " ▼" : ""}</th>`,
+            }>${LIST_COLS[k].label}${k === state.sort ? " ▼" : ""}</th>`,
         )
         .join("")}</tr></thead>
       <tbody>${
@@ -1022,11 +1015,13 @@ async function renderList() {
   $$<HTMLTableRowElement>("[data-row]").forEach((tr) =>
     tr.addEventListener("click", () => go({ kind: "detail", id: Number(tr.dataset.row) })),
   );
-  // '신용점수' 제목 누르면 점수 높은 순 ↔ 원래 순서
-  $<HTMLTableCellElement>('th[data-col="score"]')?.addEventListener("click", () => {
-    state.sort = state.sort === "score" ? "" : "score";
-    renderList();
-  });
+  // 'NICE'·'KCB' 제목 누르면 그 점수 높은 순 ↔ 원래 순서
+  for (const k of SORT_COLS) {
+    $<HTMLTableCellElement>(`th[data-col="${k}"]`)?.addEventListener("click", () => {
+      state.sort = state.sort === k ? "" : k;
+      renderList();
+    });
+  }
   // 열 제목 끌어서 순서 바꾸기
   let drag = "";
   $$<HTMLTableCellElement>("th[data-col]").forEach((th) => {
