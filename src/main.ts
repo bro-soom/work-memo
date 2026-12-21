@@ -68,7 +68,8 @@ import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDay
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
-import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras } from "./extras";
+import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras, LK_DEFAULT, localKeys, saveLocalKeys, localComboOf, RESERVED_KEYS } from "./extras";
+import type { LocalKeys } from "./extras";
 import { loadUiFont, saveUiFont, uiFontSettings, UI_SCALES } from "./uifont";
 import { openNoteWindow, openKanbanWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
 
@@ -1621,12 +1622,11 @@ async function renderSettings() {
         <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="hk-new" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-new">끄기</button></div>
         <div class="row hk-row"><span class="lbl">빠른 검색</span><input id="hk-search" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-search">끄기</button></div>
         <div class="row"><button id="hk-save" class="btn-primary small">단축키 저장</button><button id="hk-default" class="mini">처음대로 (${HK_DEFAULT.new_memo} · ${HK_DEFAULT.search})</button><span id="hk-msg" class="muted"></span></div>
-        <p class="muted" style="margin-top:10px">이 프로그램 창 안에서만 되는 단축키</p>
-        <ul class="keys">
-          <li><kbd>Ctrl</kbd> + <kbd>K</kbd> 빠른 검색</li>
-          <li><kbd>Ctrl</kbd> + <kbd>N</kbd> 새 고객 등록</li>
-          <li><kbd>Esc</kbd> 고객 화면에서 목록으로</li>
-        </ul>
+        <h3 class="bk-h">이 프로그램 창 안에서만 되는 단축키</h3>
+        <div class="row hk-row"><span class="lbl">빠른 검색</span><input id="lk-search" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-search">끄기</button></div>
+        <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="lk-new_memo" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-new_memo">끄기</button></div>
+        <div class="row hk-row"><span class="lbl">목록으로</span><input id="lk-back" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-back">끄기</button><span class="muted">고객 화면에서 목록으로 돌아가기</span></div>
+        <div class="row"><button id="lk-save" class="btn-primary small">단축키 저장</button><button id="lk-default" class="mini">처음대로 (${LK_DEFAULT.search} · ${LK_DEFAULT.new_memo} · ${LK_DEFAULT.back})</button><span id="lk-msg" class="muted"></span></div>
       </div>
     </section>`;
 
@@ -1911,6 +1911,34 @@ async function renderSettings() {
       toast(`이 조합은 쓸 수 없습니다 (다른 프로그램이 쓰는 중일 수 있음): ${e}`, true);
     }
   });
+  // 창 안 단축키
+  const lkIds = Object.keys(LK_DEFAULT) as (keyof LocalKeys)[];
+  const lkInp = (k: keyof LocalKeys) => $<HTMLInputElement>("#lk-" + k);
+  const lkFill = (v: LocalKeys) => lkIds.forEach((k) => (lkInp(k).value = v[k]));
+  lkFill(curLocalKeys);
+  for (const k of lkIds) {
+    lkInp(k).addEventListener("keydown", (e) => {
+      if (e.key === "Tab") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const c = localComboOf(e);
+      if (c) lkInp(k).value = c;
+    });
+  }
+  $("#lk-default").addEventListener("click", () => lkFill(LK_DEFAULT));
+  $("#lk-save").addEventListener("click", async () => {
+    const v = Object.fromEntries(lkIds.map((k) => [k, lkInp(k).value])) as LocalKeys;
+    const used = lkIds.map((k) => v[k]).filter(Boolean);
+    if (new Set(used).size !== used.length) return toast("같은 단축키가 두 번 들어 있습니다", true);
+    const bad = used.find((c) => RESERVED_KEYS.includes(c));
+    if (bad) return toast(`${bad}는 복사·붙여넣기 등에 쓰는 키라 쓸 수 없습니다`, true);
+    const g = await hotkeys();
+    const clash = used.find((c) => c === g.new_memo || c === g.search);
+    if (clash) return toast(`${clash}는 어디서든 단축키에서 이미 쓰고 있습니다`, true);
+    await saveLocalKeys(v);
+    curLocalKeys = v;
+    $("#lk-msg").textContent = "저장했습니다";
+  });
   $("#save-bk-dir").addEventListener("click", async () => {
     if (!bkInp.value.trim()) return toast("백업 폴더 위치를 입력해 주세요", true);
     await setBackupDir(bkInp.value);
@@ -2052,18 +2080,22 @@ function fontPick(id: string, defName: string, draw: (q: string) => void) {
 
 /* ================= 단축키 ================= */
 
+// 창 안 단축키 (설정에서 바꿈, 설정 lk_search·lk_new_memo·lk_back)
+let curLocalKeys: LocalKeys = { ...LK_DEFAULT };
 document.addEventListener("keydown", async (e) => {
-  const k = e.key.toLowerCase();
-  if (e.ctrlKey && (k === "k" || k === "f")) {
+  const c = localComboOf(e);
+  if (!c) return;
+  const lk = curLocalKeys;
+  if (c === lk.search) {
     e.preventDefault();
     if (state.view.kind === "detail") await go({ kind: "list" });
     const s = $<HTMLInputElement>("#search");
     s.focus();
     s.select();
-  } else if (e.ctrlKey && k === "n") {
+  } else if (c === lk.new_memo) {
     e.preventDefault();
     newStickyNote();
-  } else if (e.key === "Escape" && state.view.kind === "detail") {
+  } else if (c === lk.back && state.view.kind === "detail") {
     go({ kind: "list" });
   }
 });
@@ -2082,6 +2114,7 @@ window.addEventListener("beforeunload", () => {
     const fakeN = await clearFakeOnce().catch(() => 0);
     if (fakeN) toast(`예전 시험판의 가짜 고객 ${fakeN}명을 휴지통으로 옮겼습니다`);
     await loadUiFont().catch(() => {});
+    curLocalKeys = await localKeys().catch(() => ({ ...LK_DEFAULT }));
     // 진행 금융사 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 진행 금융사를 메모에서 다시 읽음
     if ((await getSetting("lender_v")) !== "1") {
       await refreshLenders().catch(() => 0);

@@ -681,7 +681,10 @@ td .deal, .settle-split .deal { margin-left: 0; }
 .bk-h { margin: 16px 0 4px; font-size: 13px; font-weight: 700; }
 .bk-list { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
 .bk-list .t td { padding: 4px 10px; }
+.hk-row { align-items: center; margin-bottom: 4px; }
 .hk-row .lbl { width: 84px; }
+.hk-row .hk { height: 28px; padding: 0 8px; }
+.hk-row .mini { height: 28px; }
 .hk { width: 160px; height: 26px; border: 1px solid var(--input-line); border-radius: 4px; padding: 0 8px; background: #fafbfc; font-weight: 700; cursor: pointer; }
 .hk:focus { outline: 2px solid var(--blue); background: #fff; }
 .row .hk { flex: 0 0 180px; }
