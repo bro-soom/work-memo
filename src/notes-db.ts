@@ -272,11 +272,18 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
     }
   }
   // 접수 이력: 메모에서 읽은 줄만 다시 만듦 (직접 넣은 이력은 그대로)
-  await db().execute("DELETE FROM history WHERE customer_id = $1 AND src = 'note'", [cid]);
-  const others = (await listHistory(cid)).map((h) => h.date + "|" + h.text);
-  for (const h of parsed.history)
-    if (!others.includes(h.date + "|" + h.text))
-      await db().execute("INSERT INTO history (customer_id, date, text, src) VALUES ($1,$2,$3,'note')", [cid, h.date, h.text]);
+  // 메모의 이력 줄이 지난번과 같으면 지우고 다시 쓰지 않음 (저장 속도)
+  const hk = (h: { date: string; text: string }) => h.date + "|" + h.text;
+  const hist = await listHistory(cid);
+  const others = hist.filter((h) => h.src !== "note").map(hk);
+  const want = parsed.history.filter((h) => !others.includes(hk(h))).map(hk);
+  const have = hist.filter((h) => h.src === "note").sort((a, b) => a.id - b.id).map(hk);
+  if (want.join("\n") !== have.join("\n")) {
+    await db().execute("DELETE FROM history WHERE customer_id = $1 AND src = 'note'", [cid]);
+    for (const h of parsed.history)
+      if (!others.includes(hk(h)))
+        await db().execute("INSERT INTO history (customer_id, date, text, src) VALUES ($1,$2,$3,'note')", [cid, h.date, h.text]);
+  }
 
   return { parsed, customer: await getCustomer(cid) };
 }

@@ -7,6 +7,7 @@ use tauri_plugin_sql::{Migration, MigrationKind};
 
 mod backup;
 mod extras;
+mod fastdb;
 mod update;
 
 /// 같은 메모 창이 두 번 만들어지지 않도록 창 열기를 한 번에 하나씩 처리
@@ -441,6 +442,7 @@ pub fn run() {
             extras::restore_backup,
             extras::set_hit_rects,
             extras::drag_cursor,
+            fastdb::db_tune,
             update::check_update,
             update::install_update,
             update::idle_seconds,
