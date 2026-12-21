@@ -17,13 +17,14 @@ export function reportStatus(c: Customer, rules: Rule[]): string {
   return c.report_text.trim() || convert(myStatus(c), rules);
 }
 
-/** 아침 보고 대상: 기표 금융사가 BNK이고 진행 상태가 "서류준비중"부터 맨 끝(기표 완료)까지인 고객.
+/** 아침 보고 대상: BNK 진행건(메모 색이 노랑이면 BNK, 보라·빨강이면 아님, 다른 색이면 진행 금융사로 판단)이고 진행 상태가 "서류준비중"부터 맨 끝(기표 완료)까지인 고객.
  *  진행 상태 목록에 "서류준비중"이 없으면 맨 앞(접수) 상태만 빼고 모두 */
-export function isReportTarget(c: Customer): boolean {
+export function isReportTarget(c: Customer, colorKind?: string): boolean {
   const list = statuses();
   const i = list.indexOf(c.status);
   const from = Math.max(1, list.indexOf("서류준비중"));
-  return c.lender.trim().toUpperCase().startsWith("BNK") && (i >= from || c.status === "기표");
+  const bnk = colorKind ? colorKind === "직접" : c.lender.trim().toUpperCase().startsWith("BNK");
+  return bnk && (i >= from || c.status === "기표");
 }
 
 /** 소개자(래퍼)별로 묶기 */

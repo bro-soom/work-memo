@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { normalizeScheduleText } from "./schedule";
 import { openDb, loadStatuses, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers } from "./db";
-import { loadAliases, dealKind } from "./lender";
+import { loadAliases } from "./lender";
 import {
   COLORS,
   colorOf,
@@ -25,6 +25,12 @@ import {
   deleteBoard,
   createBoard,
   firstLine,
+  kindWithColor,
+  colorMismatch,
+  ackColor,
+  mismatchText,
+  colorForKind,
+  noteOfCustomer,
 } from "./notes-db";
 import type { Note, Board } from "./notes-db";
 import { parseNote } from "./parse";
@@ -244,6 +250,36 @@ async function noteView(id: number) {
   await fillBoards();
   await refreshRecognized();
 
+  // 메모 색(노랑=BNK, 보라=중개)과 메모에 적힌 진행 금융사가 다르면 위에 띄워 물어봄. 색이 우선
+  async function askColor() {
+    const old = document.querySelector<HTMLElement>(".s-color-ask");
+    const c = note.customer_id ? await getCustomer(note.customer_id) : null;
+    const latest = c ? await noteOfCustomer(c.id) : null; // 고객의 가장 새 메모만 기준
+    const m = c && latest?.id === id ? await colorMismatch(c, note.color, await loadAliases()) : null;
+    if (!m || !c) return old?.remove();
+    const text = mismatchText(m);
+    if (old?.dataset.text === text) return;
+    old?.remove();
+    const to = colorForKind(m.autoKind);
+    const bar = document.createElement("div");
+    bar.className = "s-confirm s-color-ask";
+    bar.dataset.text = text;
+    bar.innerHTML = `<div class="msg">${esc(text)}\n어느 쪽이 맞나요?</div><div class="btns"><button class="ok">${esc(colorOf(to).name)}(${esc(m.autoKind)})${m.autoKind === "중개" ? "로" : "으로"} 바꾸기</button><button class="no">색 그대로 (${esc(m.colorKind === "직접" ? "BNK" : m.colorKind)})</button></div>`;
+    document.body.appendChild(bar);
+    bar.querySelector(".ok")!.addEventListener("click", async () => {
+      bar.remove();
+      note.color = to;
+      applyColor(to);
+      await updateNote(id, { color: to });
+      notifyChanged("note", id);
+    });
+    bar.querySelector(".no")!.addEventListener("click", async () => {
+      bar.remove();
+      await ackColor(c.id, m.color, m.lender);
+    });
+  }
+  askColor();
+
   // 자동 저장: 글을 멈추고 0.6초 뒤
   let t: number | undefined;
   let dirty = false;
@@ -259,6 +295,7 @@ async function noteView(id: number) {
     showWho(r.parsed);
     await win.setTitle(firstLine(ta.value).slice(0, 40) || "메모").catch(() => {});
     notifyChanged("note", id);
+    askColor();
   }
   ta.addEventListener("input", () => {
     dirty = true;
@@ -334,6 +371,7 @@ async function noteView(id: number) {
       note.color = k;
       applyColor(k);
       await updateNote(id, { color: k });
+      askColor();
     });
   });
 
@@ -439,6 +477,7 @@ async function noteView(id: number) {
       if (!fresh) return;
       note = fresh;
       applyColor(note.color);
+      askColor();
       if (fresh.body !== ta.value) {
         const pos = ta.selectionStart;
         ta.value = fresh.body;
@@ -747,7 +786,7 @@ async function kanbanView(only = 0) {
             const cu = n.customer_id ? custs.get(n.customer_id) : undefined;
             const p = parseNote(n.body);
             const name = (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
-            const kind = cu ? dealKind(cu.lender) : "";
+            const kind = cu ? kindWithColor(cu, n.color) : "";
             const tag = kind === "중개" ? `<span class="kb-tag">중개·${esc(cu!.lender)}</span>` : "";
             const sub = cu?.sub_status ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
             // 줄 색 = 그 스티커 메모의 제목줄 색 (보드 칸 색과 관계없이)

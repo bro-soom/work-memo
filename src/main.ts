@@ -43,7 +43,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
-import { aliasKey, normLender, dealAmount, dealKind, deleteAlias, getDirectLenders, listAliases, loadAliases, renameLender, saveAlias, setDirect } from "./lender";
+import { COLOR_KIND, aliasKey, normLender, dealAmount, deleteAlias, getDirectLenders, listAliases, loadAliases, renameLender, saveAlias, setDirect } from "./lender";
 import { refreshLenders } from "./notes-db";
 import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
@@ -67,7 +67,15 @@ import {
   sampleBody,
   firstLine,
   colorOf,
+  customerColors,
+  kindWithColor,
+  colorMismatch,
+  ackColor,
+  mismatchText,
+  colorForKind,
+  isOwn,
 } from "./notes-db";
+import type { ColorMismatch } from "./notes-db";
 import { parseNote } from "./parse";
 import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDays, addMonths, upcomingHoliday, AFTER_MSGS } from "./schedule";
 import type { SchedEvent } from "./schedule";
@@ -84,14 +92,20 @@ const state = {
   view: { kind: "dash" } as View,
   query: "",
   filter: "전체",
-  deal: "전체" as "전체" | "직접" | "중개",
+  deal: "전체" as "전체" | "직접" | "중개" | "자건",
   /** 고객 목록 정렬: "" = 기본, "nice"/"kcb" = 그 점수 높은 순 */
   sort: "" as "" | "nice" | "kcb",
 };
 
 /** [직접]/[중개] 꼬리표 */
 const dealTag = (kind: string, lender = "") =>
-  kind ? `<span class="deal ${kind === "직접" ? "d" : "j"}" title="${esc(lender)}">${kind}</span>` : "";
+  kind ? `<span class="deal ${kind === "직접" ? "d" : kind === "자건" ? "z" : "j"}" title="${esc(lender || (kind === "자건" ? "자건·반자건" : ""))}">${kind}</span>` : "";
+
+/** 고객마다 가장 새 메모의 색 (대시보드·목록을 그릴 때 새로 읽음). 노랑=BNK(직접), 보라=중개, 빨강=자건·반자건 */
+let noteColors = new Map<number, string>();
+const kindOfC = (c: Customer, aliases?: Parameters<typeof kindWithColor>[2]) => kindWithColor(c, noteColors.get(c.id), aliases);
+/** 자건·반자건 표시 (메모가 빨강) */
+const ownTag = (c: Customer, color = noteColors.get(c.id)) => (isOwn(color) ? dealTag("자건") : "");
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
@@ -272,7 +286,7 @@ function dashSorted<T extends { id: number }>(boards: T[], raw: string | null): 
 }
 
 async function renderDash() {
-  const [all, rules, foldRaw, colRaw, boards, custBoard, orderRaw] = await Promise.all([
+  const [all, rules, foldRaw, colRaw, boards, custBoard, orderRaw, colorsNow] = await Promise.all([
     allCustomers(),
     listRules(),
     getSetting("dash_fold"),
@@ -280,7 +294,9 @@ async function renderDash() {
     listBoards(),
     customerBoards(),
     getSetting("dash_order"),
+    customerColors(),
   ]);
+  noteColors = colorsNow;
   // 진행 칸 = 진행 보드의 칸(목록) 순서 그대로. 고객은 메모가 들어 있는 칸에 (보드에서 옮기면 여기도 바뀜)
   // 숨형이 '대시보드에 보이기'로 고른 칸만 (스티커 메모 화면 표 / 보드 칸 메뉴에서)
   // 순서는 숨형이 스티커 메모 화면 표에서 ▲▼로 정함(dash_order)
@@ -323,7 +339,7 @@ async function renderDash() {
   // 정렬: 대출 절차 역순(기표 완료 → 접수·신용조회). 같은 단계는 이름순
   const rank = (c: Customer) => stageOf(c);
   const targets = all
-    .filter(isReportTarget)
+    .filter((c) => isReportTarget(c, COLOR_KIND[noteColors.get(c.id) ?? ""]))
     .sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, "ko"));
   // 소개자 카드도 가장 앞선 단계의 고객이 있는 순서로
   const groups = groupByWrapper(targets).sort(
@@ -426,7 +442,13 @@ async function renderDash() {
     if (n) amtMap.set(c.id, n);
   }
   const amtOf = (c: Customer) => amtMap.get(c.id) ?? 0;
-  const kindOf = (c: Customer) => dealKind(c.lender, aliases);
+  const kindOf = (c: Customer) => kindOfC(c, aliases);
+  // 메모 색과 메모 글(진행 금융사)이 어긋나는 고객 → 위에 '색 확인' 카드로 물어봄
+  const mismatches: { c: Customer; m: ColorMismatch }[] = [];
+  for (const c of all) {
+    const m = await colorMismatch(c, noteColors.get(c.id), aliases);
+    if (m) mismatches.push({ c, m });
+  }
   // 중개 보고: 진행 중(대시보드 진행 칸에 있는) 중개 건을 소개자 이름으로 골라 "고객 - 상태 (금융사)"로
   const brokerAll = staged.map((x) => x.c).filter((c) => kindOf(c) === "중개");
   const whoOf = (c: Customer) => (c.wrapper || c.referrer).trim() || "(소개자 없음)";
@@ -462,6 +484,9 @@ async function renderDash() {
   };
   const smDirect = smPart("직접");
   const smBroker = smPart("중개");
+  // 자건·반자건(빨강)은 직접/중개와 겹쳐 셈 (참고)
+  const smOwnL = smList.filter((c) => isOwn(noteColors.get(c.id)));
+  const smOwn = { n: smOwnL.length, sum: smOwnL.reduce((t, c) => t + amtOf(c), 0) };
   const byLender = new Map<string, { n: number; sum: number }>();
   for (const c of smList) {
     const k = normLender(c.lender, aliases) || "금융사 없음";
@@ -511,6 +536,22 @@ async function renderDash() {
   );
   $("#content").innerHTML = `
     <div class="dash">
+      ${
+        mismatches.length
+          ? `<section class="box color-check"><div class="bh"><b>색 확인</b> <span class="muted thin">메모 색과 메모에 적힌 진행 금융사가 다릅니다 ${mismatches.length}건 · 색이 우선입니다</span>${
+              mismatches.length > 1 ? `<button class="b" id="cc-all" title="아래 고객 모두 메모 글에 맞는 색으로 바꿈">모두 글에 맞게 색 바꾸기</button>` : ""
+            }</div>
+            <div class="cc-list">${mismatches
+              .slice(0, 30)
+              .map(
+                ({ c, m }) =>
+                  `<div class="cc-row"><a href="#" data-open="${c.id}"><b>${esc(c.name)}</b></a> <span class="muted">${esc(mismatchText(m))}</span>
+                    <button class="b" data-cc-fix="${c.id}">${esc(colorOf(colorForKind(m.autoKind)).name)}(${esc(m.autoKind)})${m.autoKind === "중개" ? "로" : "으로"} 바꾸기</button>
+                    <button class="b" data-cc-keep="${c.id}">색 그대로 (${esc(m.colorKind === "직접" ? "BNK" : m.colorKind)})</button></div>`,
+              )
+              .join("")}${mismatches.length > 30 ? `<div class="muted">… 외 ${mismatches.length - 30}건</div>` : ""}</div></section>`
+          : ""
+      }
       <section class="box stages-box"><div class="bh">${foldBtn("stages", "진행 중 고객 · 일정")} <span class="muted thin">${active}명${
             todayGp || todayJs ? ` · <b class="ink">오늘 ${[todayGp ? `기표 ${todayGp}` : "", todayJs ? `자서 ${todayJs}` : ""].filter(Boolean).join(" · ")}</b>` : ""
           } · 7일 안 일정 ${events.length}건 · ${SD.length ? `${esc(SD[LAST].name)}는 이번 달만` : "진행 보드에 칸(목록)이 없습니다"}</span></div>
@@ -524,7 +565,7 @@ async function renderDash() {
                       .map((c) => {
                         const sub = [c.wrapper || c.referrer, i === LAST ? "" : c.sub_status].filter(Boolean).join(" · "); // 기표 완료 칸은 이름 옆에 기표일이 있으니 상태 글은 뺌
                         const ev = evOf.get(c.id) ?? [];
-                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${kindOf(c) === "중개" ? dealTag("중개", c.lender) : ""}${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}${ev.map(evTag).join("")}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
+                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${kindOf(c) === "중개" ? dealTag("중개", c.lender) : ""}${ownTag(c)}${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}${ev.map(evTag).join("")}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`
@@ -544,7 +585,9 @@ async function renderDash() {
             ? `<div class="settle">
           <div class="settle-left">
             <div class="settle-info"><div class="settle-kpi"><div><small>${Number(sm.slice(5))}월 기표</small><b>${smList.length}<i>건</i></b></div><div><small>${Number(sm.slice(5))}월 기표 금액</small><b>${eok(smSum)}</b></div></div>
-            <div class="settle-split"><div>${dealTag("직접")} ${smDirect.n}건 · ${smDirect.sum ? eok(smDirect.sum) : "0"}</div><div>${dealTag("중개")} ${smBroker.n}건 · ${smBroker.sum ? eok(smBroker.sum) : "0"}</div></div>
+            <div class="settle-split"><div>${dealTag("직접")} ${smDirect.n}건 · ${smDirect.sum ? eok(smDirect.sum) : "0"}</div><div>${dealTag("중개")} ${smBroker.n}건 · ${smBroker.sum ? eok(smBroker.sum) : "0"}</div>${
+              smOwn.n ? `<div title="자건·반자건은 위 직접·중개에 이미 포함된 건입니다">${dealTag("자건")} ${smOwn.n}건 · ${smOwn.sum ? eok(smOwn.sum) : "0"} <span class="muted">(포함)</span></div>` : ""
+            }</div>
             ${
               planned.length
                 ? `<div class="settle-plan"><div><span class="plan-k">+ 이번 달 기표 예정</span> <b class="plan-v">${planSum ? eok(planSum) : "0"}</b> <span class="muted">${planned.length}건${planNoAmt ? ` · 금액 없음 ${planNoAmt}` : ""}</span></div><div><span class="plan-k">= 마감 예상</span> <b>${eok(smSum + planSum)}</b> <span class="muted">${smList.length + planned.length}건</span></div></div>`
@@ -562,7 +605,7 @@ async function renderDash() {
               smList.length
                 ? smList
                     .map(
-                      (c) => `<tr><td>${esc(mdLabel(gpOf(c)))}</td><td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td><td>${dealTag(kindOf(c), c.lender)}</td><td>${esc(c.lender)}</td><td>${esc(c.wrapper || c.referrer)}</td><td class="r">${amtOf(c) ? won(amtOf(c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
+                      (c) => `<tr><td>${esc(mdLabel(gpOf(c)))}</td><td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td><td>${dealTag(kindOf(c), c.lender)}${ownTag(c)}</td><td>${esc(c.lender)}</td><td>${esc(c.wrapper || c.referrer)}</td><td class="r">${amtOf(c) ? won(amtOf(c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
                     )
                     .join("")
                 : `<tr><td colspan="6" class="muted">이 달 기표 고객이 없습니다</td></tr>`
@@ -570,7 +613,7 @@ async function renderDash() {
               planned.length
                 ? `<tbody class="plan">${planned
                     .map(
-                      (x) => `<tr><td>${esc(mdLabel(x.date))} ${x.date < now ? `<span class="muted">지남</span>` : "예정"}</td><td><a href="#" data-open="${x.c.id}">${esc(x.c.name)}</a></td><td>${dealTag(kindOf(x.c), x.c.lender)}</td><td>${esc(x.c.lender)}</td><td>${esc(x.c.wrapper || x.c.referrer)}</td><td class="r">${amtOf(x.c) ? won(amtOf(x.c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
+                      (x) => `<tr><td>${esc(mdLabel(x.date))} ${x.date < now ? `<span class="muted">지남</span>` : "예정"}</td><td><a href="#" data-open="${x.c.id}">${esc(x.c.name)}</a></td><td>${dealTag(kindOf(x.c), x.c.lender)}${ownTag(x.c)}</td><td>${esc(x.c.lender)}</td><td>${esc(x.c.wrapper || x.c.referrer)}</td><td class="r">${amtOf(x.c) ? won(amtOf(x.c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
                     )
                     .join("")}</tbody><tbody class="sum plan"><tr><td colspan="5">예정 합계 ${planned.length}건 <span class="muted thin">· 마감 예상 ${smList.length + planned.length}건</span></td><td class="r">${won(planSum)} → ${won(smSum + planSum)}</td></tr></tbody>`
                 : ""
@@ -772,6 +815,40 @@ async function renderDash() {
       go({ kind: "detail", id: Number(a.dataset.open) });
     }),
   );
+  // 색 확인: 글에 맞는 색으로 바꾸기 / 색 그대로 두기 (같은 조합은 다시 묻지 않음)
+  const fixColor = async (x: { c: Customer; m: ColorMismatch }) => {
+    const n = await noteOfCustomer(x.c.id);
+    const to = colorForKind(x.m.autoKind);
+    if (!n || !to) return;
+    await updateNote(n.id, { color: to });
+    notifyChanged("note", n.id);
+  };
+  $$<HTMLButtonElement>("[data-cc-fix]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const x = mismatches.find((y) => y.c.id === Number(b.dataset.ccFix));
+      if (x) await fixColor(x);
+      renderDash();
+    }),
+  );
+  $$<HTMLButtonElement>("[data-cc-keep]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const x = mismatches.find((y) => y.c.id === Number(b.dataset.ccKeep));
+      if (x) await ackColor(x.c.id, x.m.color, x.m.lender);
+      renderDash();
+    }),
+  );
+  // 모두 바꾸기: 실수 방지로 두 번 눌러야 함
+  $<HTMLButtonElement>("#cc-all")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (!btn.dataset.sure) {
+      btn.dataset.sure = "1";
+      btn.textContent = `${mismatches.length}명 색 바꾸기 — 한 번 더 누르세요`;
+      return;
+    }
+    btn.disabled = true;
+    for (const x of mismatches) await fixColor(x);
+    renderDash();
+  });
   // ▾ : 그 소개자 카드 안에 카톡 문구 펼치기/접기
   $$<HTMLButtonElement>("[data-rtoggle]", content).forEach((b) =>
     b.addEventListener("click", () => {
@@ -939,7 +1016,7 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
     },
   },
   wrapper: { label: "소개자", cell: (c) => esc(c.wrapper || c.referrer) },
-  deal: { label: "직접/중개", cell: (c) => `${dealTag(dealKind(c.lender), c.lender)} <span class="muted">${esc(c.lender)}</span>` },
+  deal: { label: "직접/중개", cell: (c) => `${dealTag(kindOfC(c), c.lender)}${ownTag(c)} <span class="muted">${esc(c.lender)}</span>` },
   addr: { label: "담보물", cell: (c) => esc(c.addr_jibun || c.addr_road) },
   nice: { label: "NICE", cell: (c) => esc(c.nice) },
   kcb: { label: "KCB", cell: (c) => esc(c.kcb) },
@@ -965,8 +1042,11 @@ async function listColOrder(): Promise<string[]> {
 async function renderList() {
   const filter = state.filter === "전체" ? "" : state.filter;
   const aliases = await loadAliases();
-  const kOf = (c: Customer) => dealKind(c.lender, aliases);
-  const rows = (await listCustomers(state.query, filter)).filter((c) => state.deal === "전체" || kOf(c) === state.deal);
+  noteColors = await customerColors();
+  const kOf = (c: Customer) => kindOfC(c, aliases);
+  // 거르기: 직접 / 중개 / 자건(빨강 메모, 직접·중개와 겹침)
+  const dealHit = (c: Customer, d: string) => (d === "자건" ? isOwn(noteColors.get(c.id)) : kOf(c) === d);
+  const rows = (await listCustomers(state.query, filter)).filter((c) => state.deal === "전체" || dealHit(c, state.deal));
   if (state.sort) rows.sort(byScore(state.sort));
   const all = await allCustomers();
   const order = await listColOrder();
@@ -978,10 +1058,10 @@ async function renderList() {
         (s) =>
           `<button class="filter ${state.filter === s ? "on" : ""}" data-filter="${s}">${s} <span class="n">${countOf(s)}</span></button>`,
       )
-      .join("")}<span class="fsep"></span>${(["전체", "직접", "중개"] as const)
+      .join("")}<span class="fsep"></span>${(["전체", "직접", "중개", "자건"] as const)
       .map(
         (d) =>
-          `<button class="filter ${state.deal === d ? "on" : ""}" data-deal="${d}">${d === "전체" ? "직접+중개" : d} <span class="n">${d === "전체" ? all.length : all.filter((c) => kOf(c) === d).length}</span></button>`,
+          `<button class="filter ${state.deal === d ? "on" : ""}" data-deal="${d}">${d === "전체" ? "직접+중개" : d === "자건" ? "자건·반자건" : d} <span class="n">${d === "전체" ? all.length : all.filter((c) => dealHit(c, d)).length}</span></button>`,
       )
       .join("")}</div>
     <table class="t list">
@@ -1379,7 +1459,7 @@ async function renderDetail(id: number) {
             <label><input type="checkbox" name="ch_kakao" ${c.ch_kakao ? "checked" : ""}/> 카톡</label></dd>
           <dt>접수일</dt><dd>${esc(notes.length ? dateDow(notes[0].created_at) : "")}</dd>
           <dt>최종상태</dt><dd id="final">${esc(finalText())}</dd>
-          <dt>진행 금융사</dt><dd class="inline"><input name="lender" class="in" value="${esc(c.lender)}" title="메모의 최근 접수 줄 → 머리줄 태그 → 첫 견적 순으로 자동으로 읽습니다" /> ${dealTag(dealKind(c.lender))}</dd>
+          <dt>진행 금융사</dt><dd class="inline"><input name="lender" class="in" value="${esc(c.lender)}" title="메모의 최근 접수 줄 → 머리줄 태그 → 첫 견적 순으로 자동으로 읽습니다" /> ${dealTag(kindWithColor(c, notes[0]?.color))}${ownTag(c, notes[0]?.color)}</dd>
           <dt>서류 폴더</dt><dd id="folder-path" title="${esc(c.folder_path)}">${esc(c.folder_path || "아직 없음")}</dd>
         </dl>
         <div class="remark"><label for="remark" class="muted">특이사항</label>
