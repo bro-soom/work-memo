@@ -24,13 +24,12 @@ export async function openNoteWindow(id: number, at?: { x: number; y: number }):
   await invoke("open_sticky", {
     opts: {
       label: `note-${id}`,
-      url: `index.html?note=${id}${at ? "&grow=1" : ""}`,
+      url: `index.html?note=${id}`,
       title: firstLine(n.body).slice(0, 40) || "메모",
       x: n.x,
       y: n.y,
-      // 진행 보드에서 열 때는 작게 만들어 메모 창이 스스로 펼침
-      w: at ? 220 : n.w,
-      h: at ? 140 : n.h,
+      w: n.w,
+      h: n.h,
       min_w: 220,
       min_h: 140,
       reposition: !!at,
@@ -82,23 +81,23 @@ export async function openKanbanWindow(): Promise<void> {
   });
 }
 
-/** 내용 보기 팝업 (테두리 없는 작은 창, 다른 곳을 누르면 닫힘). 한 번에 하나만 */
-export async function openPeekWindow(noteId: number, x: number, y: number): Promise<void> {
+/** 내용 보기 팝업 창을 숨긴 채 미리 만들어 둠 (진행 보드를 열 때). 누르면 새로 만들지 않고 바로 보여 줌 */
+export async function preparePeekWindow(): Promise<void> {
   const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-  const old = await WebviewWindow.getByLabel("peek");
-  if (old) await old.destroy().catch(() => {});
+  if (await WebviewWindow.getByLabel("peek")) return;
   await invoke("open_sticky", {
     opts: {
       label: "peek",
-      url: `index.html?peek=${noteId}`,
+      url: "index.html?peek=1",
       title: "메모 내용",
-      x,
-      y,
+      x: -10000,
+      y: -10000,
       w: 340,
       h: 120,
       min_w: 200,
       min_h: 60,
       on_top: true,
+      visible: false,
     },
   });
 }

@@ -32,6 +32,12 @@ struct StickyOpts {
     /// 항상 위 (내용 보기 팝업)
     #[serde(default)]
     on_top: bool,
+    /// false면 숨긴 채로 미리 만들어 둠 (내용 보기 팝업을 바로 띄우려고)
+    #[serde(default = "yes")]
+    visible: bool,
+}
+fn yes() -> bool {
+    true
 }
 
 /// 스티커 메모·목록 창 열기. 이미 열려 있으면 새로 만들지 않고 앞으로 가져옵니다.
@@ -57,7 +63,8 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
         .maximizable(false)
         .skip_taskbar(true)
         .disable_drag_drop_handler()
-        .focused(true);
+        .visible(opts.visible)
+        .focused(opts.visible);
     if opts.transparent {
         b = b.transparent(true).shadow(false);
     }

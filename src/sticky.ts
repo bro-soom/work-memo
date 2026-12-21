@@ -27,7 +27,7 @@ import {
 } from "./notes-db";
 import type { Note, Board } from "./notes-db";
 import { parseNote } from "./parse";
-import { openNoteWindow, openPeekWindow, notifyChanged, CHANGED } from "./windows";
+import { openNoteWindow, preparePeekWindow, notifyChanged, CHANGED } from "./windows";
 import { STATUSES } from "./types";
 
 const win = getCurrentWindow();
@@ -742,6 +742,14 @@ async function kanbanView() {
   await listen("wm-peek-closed", (e) => {
     peekClosed = { id: Number((e.payload as { id: number }).id), at: Date.now() };
   });
+  // 팝업을 열자마자 한 번 더 누르면(두 번 누르기) 팝업이 알려 줌 → 그 자리에 스티커로 열기
+  await listen("wm-peek-open", (e) => {
+    const nid = Number((e.payload as { id: number }).id);
+    const li = colsEl.querySelector<HTMLElement>(`li[data-id="${nid}"]`);
+    if (li) void openAtRow(li);
+    else void openNoteWindow(nid);
+  });
+  void preparePeekWindow().catch(() => {});
 
   async function render() {
     await loadAliases();
@@ -814,8 +822,8 @@ async function kanbanView() {
     await openNoteWindow(nid, { x, y });
   }
 
-  // 한 번 누르면 내용 보기(다시 누르면 접기), 두 번 누르면 그 자리에서 스티커로 펼침
-  let ct: number | undefined;
+  // 한 번 누르면 바로 내용 보기 팝업(고칠 수 있음, 다시 누르면 접기), 두 번 누르면 그 자리에서 스티커로 열기.
+  // 기다리지 않고 바로 띄우므로, 두 번째 누름은 팝업이 받아서 "wm-peek-open"으로 알려 줌
   colsEl.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     if (t.closest("[data-addcol]")) return void document.querySelector<HTMLButtonElement>("#kb-addcol")!.click();
@@ -825,20 +833,21 @@ async function kanbanView() {
     if (more) return void colMenu(Number(more.dataset.more), more);
     const li = t.closest<HTMLLIElement>("li[data-id]");
     if (!li || e.detail > 1) return;
-    clearTimeout(ct);
-    ct = window.setTimeout(async () => {
+    void (async () => {
       const nid = Number(li.dataset.id);
       // 열린 팝업이 있는 줄을 다시 누르면 닫기만 함
       if (peekClosed.id === nid && Date.now() - peekClosed.at < 500) return;
+      // 이미 스티커 창으로 열려 있는 메모는 그 창을 앞으로 (두 곳에서 고치다 내용이 엇갈리지 않게)
+      if ((await getNote(nid))?.is_open) return void openNoteWindow(nid);
       const at = await rowScreen(li);
-      await openPeekWindow(nid, at.x, at.y);
-    }, 230);
+      await emitTo("peek", "wm-peek-show", { id: nid, x: at.x, y: at.y }).catch(() => {});
+    })();
   });
   colsEl.addEventListener("dblclick", (e) => {
     const t = e.target as HTMLElement;
     const li = t.closest<HTMLLIElement>("li[data-id]");
     if (li) {
-      clearTimeout(ct);
+      void emitTo("peek", "wm-peek-hide", {}).catch(() => {});
       openAtRow(li);
       return;
     }
@@ -1109,43 +1118,83 @@ async function kanbanView() {
 
 /* ======================= 내용 보기 팝업 (진행 보드에서 한 번 클릭) ======================= */
 
-async function peekView(id: number) {
-  const n = await getNote(id);
+/** 진행 보드를 열 때 숨긴 채 미리 만들어 두고, 줄을 누르면("wm-peek-show") 내용을 넣어 바로 보여 줌.
+    내용을 바로 고칠 수 있음(0.6초 뒤 자동 저장). 다른 곳을 누르거나 ESC면 저장하고 숨김 */
+async function peekView() {
   document.body.classList.add("peek");
-  applyColor(n?.color ?? "yellow");
-  app.innerHTML = `<pre class="pk">${esc(n?.body ?? "") || "(빈 메모)"}</pre>`;
-  const close = async () => {
-    await emitTo("kanban", "wm-peek-closed", { id }).catch(() => {});
-    await win.destroy();
+  applyColor("yellow");
+  app.innerHTML = `<textarea class="pk" spellcheck="false"></textarea>`;
+  const ta = document.querySelector<HTMLTextAreaElement>(".pk")!;
+  let id = 0;
+  let shownAt = 0;
+  let shown = false;
+  let t: number | undefined;
+  let dirty = false;
+  const save = async () => {
+    clearTimeout(t);
+    if (!dirty || !id) return;
+    dirty = false;
+    await updateNote(id, { body: ta.value }, true);
+    await syncNote(id);
+    notifyChanged("note", id);
   };
-  // 내용 길이에 맞춰 높이, 화면 아래로 넘치면 위로 올림
-  const pk = document.querySelector<HTMLPreElement>(".pk")!;
-  const s = window.screen as Screen & { availTop?: number };
-  const T = s.availTop ?? 0;
-  const maxH = Math.min(640, s.availHeight - 20);
-  const h = Math.min(maxH, pk.scrollHeight + 2);
-  await win.setSize(new LogicalSize(340, h)).catch(() => {});
-  const f = await win.scaleFactor();
-  const p = (await win.outerPosition()).toLogical(f);
-  if (p.y + h > T + s.availHeight) await win.setPosition(new LogicalPosition(p.x, Math.max(T, T + s.availHeight - h))).catch(() => {});
-  await win.setFocus().catch(() => {});
-  await win.onFocusChanged(({ payload }) => {
-    if (!payload) close();
+  ta.addEventListener("input", () => {
+    dirty = true;
+    clearTimeout(t);
+    t = window.setTimeout(save, 600);
   });
-  document.addEventListener("keydown", (e) => e.key === "Escape" && close());
-}
-
-/** 진행 보드에서 두 번 눌러 열 때: 작게 시작해 원래 크기로 펼침 */
-async function growIn() {
-  const n = await getNote(Number(new URLSearchParams(location.search).get("note")));
-  if (!n) return;
-  const W = n.w, H = n.h;
-  const w0 = 220, h0 = 140, steps = 9;
-  for (let i = 1; i <= steps; i++) {
-    const k = 1 - Math.pow(1 - i / steps, 3);
-    await win.setSize(new LogicalSize(Math.round(w0 + (W - w0) * k), Math.round(h0 + (H - h0) * k))).catch(() => {});
-    await new Promise((r) => setTimeout(r, 16));
-  }
+  const hide = async () => {
+    if (!shown) return;
+    shown = false;
+    await save();
+    if (shown) return; // 그 사이 다른 줄을 눌러 다시 띄웠으면 그대로
+    await win.hide().catch(() => {});
+    await emitTo("kanban", "wm-peek-closed", { id }).catch(() => {});
+  };
+  // 띄우자마자 또 누르면 = 보드에서 두 번 누른 것 → 스티커로 열기
+  ta.addEventListener("mousedown", (e) => {
+    if (Date.now() - shownAt > 450) return;
+    e.preventDefault();
+    const nid = id;
+    void hide().then(() => emitTo("kanban", "wm-peek-open", { id: nid }));
+  });
+  await listen("wm-peek-show", async (e) => {
+    const p = e.payload as { id: number; x: number; y: number };
+    if (shown) await save();
+    const n = await getNote(p.id);
+    if (!n) return;
+    id = p.id;
+    applyColor(n.color);
+    ta.value = n.body;
+    ta.scrollTop = 0;
+    // 내용 길이에 맞춰 높이, 화면 아래로 넘치면 위로 올림
+    const s = window.screen as Screen & { availTop?: number };
+    const T = s.availTop ?? 0;
+    const maxH = Math.min(640, s.availHeight - 20);
+    ta.style.height = "auto";
+    const h = Math.max(60, Math.min(maxH, ta.scrollHeight + 4));
+    ta.style.height = "";
+    const y = p.y + h > T + s.availHeight ? Math.max(T, T + s.availHeight - h) : p.y;
+    await Promise.all([win.setSize(new LogicalSize(340, h)), win.setPosition(new LogicalPosition(p.x, y))]).catch(() => {});
+    await win.show().catch(() => {});
+    await win.setFocus().catch(() => {});
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    ta.scrollTop = 0;
+    shown = true;
+    shownAt = Date.now();
+  });
+  await win.onFocusChanged(({ payload }) => {
+    if (!payload) void hide();
+  });
+  await listen("wm-peek-hide", () => void hide());
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !e.isComposing) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void hide();
+    }
+  }, true);
 }
 
 /** ESC: 열린 확인 막대·메뉴·색 고르기·이름 바꾸기가 있으면 그것만 닫고, 없으면 이 스티커 창을 닫음(✕와 같음) */
@@ -1170,11 +1219,8 @@ export async function startSticky(params: URLSearchParams) {
     await listen(CHANGED, (e) => {
       if ((e.payload as { kind: string }).kind === "font") applyFont();
     });
-    if (params.get("peek")) return void (await peekView(Number(params.get("peek"))));
-    if (params.get("note")) {
-      if (params.get("grow")) void growIn();
-      await noteView(Number(params.get("note")));
-    }
+    if (params.get("peek")) return void (await peekView());
+    if (params.get("note")) await noteView(Number(params.get("note")));
     else if (params.get("board")) await boardView(Number(params.get("board")));
     else if (params.get("kanban")) await kanbanView();
     escToClose();
