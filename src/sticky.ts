@@ -771,7 +771,8 @@ async function kanbanView() {
             const kind = cu ? dealKind(cu.lender) : "";
             const tag = kind === "중개" ? `<span class="kb-tag">중개·${esc(cu!.lender)}</span>` : "";
             const sub = cu?.sub_status ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
-            return `<li draggable="true" data-id="${n.id}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}</div></li>`;
+            // 줄 색 = 그 스티커 메모의 제목줄 색 (보드 칸 색과 관계없이)
+            return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}</div></li>`;
           })
           .join("");
         return `<section class="kb-col" data-bid="${b.id}" style="--bar:${c.bar};--body:${c.body};--row:${c.row}">
