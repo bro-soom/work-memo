@@ -156,6 +156,74 @@ function confirmBar(text: string, okLabel: string): Promise<boolean> {
   });
 }
 
+/** 제목줄 끌기 예비 방법: 크롬 원격 데스크톱·터치 화면처럼 윈도우 기본 끌기(start_dragging)가 안 먹는 경우.
+ *  기본 끌기가 되면 창이 마우스를 가져가서 여기로는 움직임이 안 오고, 안 되면 움직임이 계속 오므로 그때 직접 창을 옮김.
+ *  터치는 기본 끌기가 아예 시작되지 않으므로 항상 직접 옮김 */
+let manualDragging = false;
+let manualDragHook: ((x: number, y: number, done: boolean) => void) | null = null;
+function dragFallback() {
+  let st: { pid: number; sx: number; sy: number; pos: Promise<{ x: number; y: number; f: number }>; moved: boolean } | null = null;
+  let raf = 0;
+  let want: { x: number; y: number } | null = null;
+  const isDragTarget = (t: HTMLElement) =>
+    t.hasAttribute?.("data-tauri-drag-region") && !t.closest("button, input, select, textarea, a, [contenteditable='true']");
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.button !== 0 || !isDragTarget(e.target as HTMLElement)) return;
+      const pos = (async () => {
+        const f = await win.scaleFactor();
+        const p = (await win.outerPosition()).toLogical(f);
+        return { x: p.x, y: p.y, f };
+      })();
+      st = { pid: e.pointerId, sx: e.screenX, sy: e.screenY, pos, moved: false };
+      if (e.pointerType !== "mouse") {
+        try {
+          (e.target as HTMLElement).setPointerCapture(e.pointerId);
+        } catch {
+          /* 잡지 못해도 문서 전체에서 움직임을 받음 */
+        }
+      }
+    },
+    true,
+  );
+  document.addEventListener(
+    "pointermove",
+    async (e) => {
+      if (!st || e.pointerId !== st.pid) return;
+      if (e.pointerType === "mouse" && !(e.buttons & 1)) return finish(e);
+      const dx = e.screenX - st.sx;
+      const dy = e.screenY - st.sy;
+      if (!st.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+      st.moved = true;
+      manualDragging = true;
+      const cur = st;
+      const p = await cur.pos;
+      if (st !== cur) return;
+      want = { x: p.x + dx, y: p.y + dy };
+      manualDragHook?.(e.screenX * p.f, e.screenY * p.f, false);
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          if (want) void win.setPosition(new LogicalPosition(Math.round(want.x), Math.round(want.y))).catch(() => {});
+        });
+    },
+    true,
+  );
+  const finish = async (e: PointerEvent) => {
+    const cur = st;
+    if (!cur || e.pointerId !== cur.pid) return;
+    st = null;
+    if (cur.moved) {
+      const p = await cur.pos;
+      manualDragHook?.(e.screenX * p.f, e.screenY * p.f, true);
+    }
+    manualDragging = false;
+  };
+  document.addEventListener("pointerup", (e) => void finish(e), true);
+  document.addEventListener("pointercancel", (e) => void finish(e), true);
+}
+
 /** 스티커 메모 창을 제목줄로 끄는 동안 마우스 위치를 진행 보드에 알려 줌. 손을 떼면 보드가 그 자리의 칸으로 넣고
     "wm-sticky-dropped"로 알려 주면 이 창은 닫힘 (내용은 저장됨. 진행 보드에서 두 번 누르면 다시 열림) */
 function dropOnBoard(id: number) {
@@ -166,8 +234,13 @@ function dropOnBoard(id: number) {
     grabbing = t.button === 0 && !!(t.target as HTMLElement).closest("[data-tauri-drag-region]");
   });
   const send = (x: number, y: number, done: boolean) => emit("wm-sticky-drag", { id, x, y, done }).catch(() => {}); // 진행 보드·떼어 낸 칸 창 모두에
+  // 예비 끌기(원격 데스크톱·터치)로 옮길 때는 그쪽에서 바로 알려 줌
+  manualDragHook = (x, y, done) => {
+    grabbing = false;
+    void send(x, y, done);
+  };
   win.onMoved(() => {
-    if (!grabbing || polling) return;
+    if (!grabbing || polling || manualDragging) return;
     polling = true;
     const tick = async () => {
       const [x, y, down] = await invoke<[number, number, boolean]>("drag_cursor").catch(() => [0, 0, false] as [number, number, boolean]);
@@ -1301,6 +1374,7 @@ export async function startSticky(params: URLSearchParams) {
   try {
     await openDb(true);
     await applyFont();
+    dragFallback();
     await listen(CHANGED, (e) => {
       if ((e.payload as { kind: string }).kind === "font") applyFont();
     });

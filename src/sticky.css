@@ -455,3 +455,6 @@ body.sticky.kanban > #app > .bar { display: none; }
   user-select: none;
 }
 .kb-grip:hover { color: rgba(0, 0, 0, 0.8); }
+
+/* 터치·원격 데스크톱에서 제목줄을 끌 때 화면이 스크롤로 가로채지 않게 (sticky.ts dragFallback) */
+[data-tauri-drag-region] { touch-action: none; }
