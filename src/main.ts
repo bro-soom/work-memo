@@ -1,5 +1,6 @@
 import {
   openDb,
+  clearFakeOnce,
   allCustomers,
   listCustomers,
   getCustomer,
@@ -144,7 +145,7 @@ function shell(): void {
       <button class="nav-new" id="new-btn" title="Ctrl + N">+ 새 고객 메모</button>
       <div class="grow"></div>
       <button class="nav" data-nav="settings">설정</button>
-      <div class="side-foot">시험판 · 이 PC에만 저장</div>
+      <div class="side-foot">이 PC에만 저장</div>
     </nav>
     <main class="main">
       <div class="top" id="top">
@@ -220,7 +221,7 @@ let detailNoteChanged: ((noteId: number) => void) | null = null;
 /** 위 줄(40px): 화면 제목 + 개수. 고객 상세는 html로 통째로 채움 */
 function setTop(title: string, count = "", html = "", extra = "") {
   $("#top").classList.toggle("detail-mode", !!html);
-  $("#top-extra").innerHTML = extra || `<span class="pill-warn">시험판 · 가짜 데이터</span>`;
+  $("#top-extra").innerHTML = extra || "";
   $("#top-slot").innerHTML = html || `<h1>${esc(title)}</h1>${count ? `<span class="cnt">${esc(count)}</span>` : ""}`;
 }
 
@@ -1587,8 +1588,7 @@ async function renderSettings() {
       </div>
       <div class="card">
         <h2>고객 서류 폴더 위치</h2>
-        <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>차주, 담보제공자 (소개자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: 홍길동, 김영희 (전다연) C-0012)를 붙입니다.
-        시험판에서는 실제 고객자료 폴더와 섞이지 않도록 별도 폴더를 씁니다.</p>
+        <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>차주, 담보제공자 (소개자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: 홍길동, 김영희 (전다연) C-0012)를 붙입니다.</p>
         <div class="row"><input id="base" value="${esc(dir)}" /><button id="save-base" class="btn-primary">저장</button></div>
       </div>
       <div class="card">
@@ -1991,6 +1991,9 @@ window.addEventListener("beforeunload", () => {
   shell();
   try {
     await openDb();
+    // 예전 시험판의 가짜 고객이 남아 있으면 한 번 휴지통으로 (30일 안에 되살리기 가능)
+    const fakeN = await clearFakeOnce().catch(() => 0);
+    if (fakeN) toast(`예전 시험판의 가짜 고객 ${fakeN}명을 휴지통으로 옮겼습니다`);
     await loadUiFont().catch(() => {});
     // 진행 금융사 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 진행 금융사를 메모에서 다시 읽음
     if ((await getSetting("lender_v")) !== "1") {

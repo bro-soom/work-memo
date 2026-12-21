@@ -16,7 +16,8 @@ export async function openDb(): Promise<void> {
   await db.execute("PRAGMA foreign_keys = ON");
   const rows = await db.select<{ n: number }[]>("SELECT COUNT(*) AS n FROM customers");
   const seeded = await getSetting("seeded");
-  if (rows[0].n === 0 && !seeded) {
+  // 가짜 고객은 개발 미리보기에서만. 실제 프로그램은 빈 상태로 시작
+  if (import.meta.env.DEV && rows[0].n === 0 && !seeded) {
     for (const f of FAKE_CUSTOMERS) {
       const id = await insertCustomer(f.customer);
       for (const q of f.quotes) await addQuote(id, q);
@@ -24,6 +25,20 @@ export async function openDb(): Promise<void> {
     }
     await setSetting("seeded", "1");
   }
+}
+
+/** 예전 시험판이 넣어 둔 가짜 고객(메모에 "시험판 가짜 데이터")과 그 스티커 메모를 휴지통으로. 한 번만. 돌려주는 값: 옮긴 고객 수 */
+export async function clearFakeOnce(): Promise<number> {
+  if (import.meta.env.DEV || (await getSetting("fake_cleared"))) return 0;
+  const fakes = await db.select<{ id: number }[]>("SELECT id FROM customers WHERE memo LIKE '%시험판 가짜 데이터%'");
+  const { trashCustomer, trashNote } = await import("./trash");
+  for (const f of fakes) {
+    const notes = await db.select<{ id: number }[]>("SELECT id FROM notes WHERE customer_id = $1", [f.id]);
+    for (const n of notes) await trashNote(n.id);
+    await trashCustomer(f.id);
+  }
+  await setSetting("fake_cleared", "1");
+  return fakes.length;
 }
 
 export async function getSetting(key: string): Promise<string | null> {

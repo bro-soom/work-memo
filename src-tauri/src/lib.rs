@@ -136,18 +136,18 @@ fn list_fonts() -> Vec<String> {
     }
 }
 
-/// 시험판 기본 서류 폴더. 실제 고객자료 폴더(D:\고객자료)와 섞이지 않도록 별도 이름을 씁니다.
+/// 기본 서류 폴더: D:\고객자료 (D 드라이브가 없으면 문서\고객자료). 설정에서 바꿀 수 있음
 #[tauri::command]
 fn default_base_dir() -> String {
     if cfg!(windows) && Path::new("D:\\").exists() {
-        return "D:\\고객자료_시험판".to_string();
+        return "D:\\고객자료".to_string();
     }
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home)
         .join("Documents")
-        .join("고객자료_시험판")
+        .join("고객자료")
         .to_string_lossy()
         .to_string()
 }
