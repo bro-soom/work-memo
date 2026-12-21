@@ -6,7 +6,7 @@ import type { Parsed } from "./parse";
 import type { Customer } from "./types";
 import { loadAliases, normLender, pickLender } from "./lender";
 import type { AliasMap } from "./lender";
-import { CHECK_ITEMS, STATUSES, parseChecklist, today, shortDate } from "./types";
+import { CHECK_ITEMS, statuses, parseChecklist, today, shortDate } from "./types";
 
 export interface Board {
   id: number;
@@ -77,14 +77,9 @@ export async function getBoard(id: number): Promise<Board | null> {
 /** 목록 이름으로 진행 상태를 짐작 (목록 메뉴에서 바꿀 수 있음) */
 export function guessStatus(title: string): string {
   const t = title.replace(/\s/g, "");
-  if (/기표완료|완료/.test(t)) return "기표";
-  if (/기표예정|자필|승인|신조/.test(t)) return "승인";
-  if (/심사|접수|진행|용도|용증/.test(t)) return "접수";
-  if (/부결/.test(t)) return "부결";
-  if (/보류/.test(t)) return "보류";
-  if (/서류|견적|신용조회/.test(t)) return "서류준비중";
-  if (/상담/.test(t)) return "상담";
-  return "";
+  // 목록 이름과 같거나 들어 있는 진행 상태가 있으면 그것 (긴 이름 먼저)
+  const hit = [...statuses()].sort((a, b) => b.length - a.length).find((s) => t.includes(s.replace(/\s/g, "")));
+  return hit ?? "";
 }
 
 export async function createBoard(title: string, color = "yellow", x?: number, y?: number): Promise<number> {
@@ -248,7 +243,7 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
   }
   if (board) {
     patch.sub_status = board.title;
-    if (board.status && (STATUSES as readonly string[]).includes(board.status) && board.status !== old?.status) {
+    if (board.status && statuses().includes(board.status) && board.status !== old?.status) {
       patch.status = board.status;
       patch.changed_at = today();
     }
@@ -256,7 +251,7 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
 
   if (cid) await updateCustomer(cid, patch);
   else {
-    if (!patch.status) patch.status = "상담";
+    if (!patch.status) patch.status = statuses()[0];
     cid = await insertCustomer(patch);
   }
   if (note.customer_id !== cid) await updateNote(noteId, { customer_id: cid });
@@ -339,7 +334,7 @@ export async function seedNotesOnce(all: Customer[]): Promise<boolean> {
     const ids: Record<string, number> = {};
     for (let i = 0; i < defs.length; i++) ids[defs[i][0]] = await createBoard(defs[i][0], defs[i][1], 40 + i * 215, 60);
     await updateBoard(ids["진행중"], { status: "서류준비중" });
-    const statusBoard: Record<string, string> = { 서류준비중: "진행중", 접수: "1차 심사중", 승인: "기표 예정", 기표: "기표 완료" };
+    const statusBoard: Record<string, string> = { 서류준비중: "진행중", 심사중: "1차 심사중", 기표예정: "기표 예정", 기표완료: "기표 완료" };
     for (const c of all) {
       const b = statusBoard[c.status];
       const boardId = b ? ids[b] : null;

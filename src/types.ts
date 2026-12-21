@@ -1,6 +1,34 @@
-export const STATUSES = ["상담", "서류준비중", "접수", "승인", "기표", "부결", "보류"] as const;
-/** 진행 중으로 보는 상태 */
-export const ACTIVE = ["서류준비중", "접수", "승인"];
+/** 진행 상태 목록 (숨형이 설정 화면에서 더하고·이름 바꾸고·순서 바꿈, 설정 statuses).
+ *  맨 앞 = 새 고객의 기본 상태, 맨 끝 = 기표 완료(월 정산·사후관리 기준) */
+export const DEFAULT_STATUSES = ["신용조회(접수)", "신용조회완료", "서류준비중", "심사중", "자서예정", "기표예정", "기표완료"];
+let statusList: string[] = [...DEFAULT_STATUSES];
+export function statuses(): string[] {
+  return statusList;
+}
+export function setStatusList(raw: string | null): void {
+  try {
+    const v = JSON.parse(raw || "null");
+    statusList = Array.isArray(v) && v.length && v.every((x) => typeof x === "string" && x.trim()) ? v.map((x: string) => x.trim()) : [...DEFAULT_STATUSES];
+  } catch {
+    statusList = [...DEFAULT_STATUSES];
+  }
+}
+/** 기표 완료 상태인지 (맨 끝 상태, 예전 이름 "기표"도) */
+export function isDone(status: string): boolean {
+  return status === statusList[statusList.length - 1] || status === "기표";
+}
+/** 고르는 칸에 쓸 목록: 지금 값이 목록에 없으면(예전 이름·지운 상태) 맨 끝에 그대로 붙임 */
+export function statusOptions(current: string): string[] {
+  return current && !statusList.includes(current) ? [...statusList, current] : statusList;
+}
+/** 상태 표시 색: 목록 순서대로 연한 파랑 → 초록(맨 끝), 목록에 없으면 회색 */
+export function statusColor(s: string): string {
+  const i = statusList.indexOf(s);
+  if (i < 0) return "background:#eceef2;color:#3a4352";
+  if (i === statusList.length - 1) return "background:#ddf5e5;color:#14532d";
+  const hue = 230 - Math.round((i / Math.max(1, statusList.length - 2)) * 200);
+  return `background:hsl(${hue} 80% 93%);color:hsl(${hue} 60% 28%)`;
+}
 export const RELATIONS = ["", "거래처", "자건", "반자건"] as const;
 export const CHECK_ITEMS = [
   "대지권",

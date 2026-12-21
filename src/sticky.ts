@@ -4,7 +4,7 @@ import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { normalizeScheduleText } from "./schedule";
-import { openDb, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers } from "./db";
+import { openDb, loadStatuses, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers } from "./db";
 import { loadAliases, dealKind } from "./lender";
 import {
   COLORS,
@@ -28,7 +28,7 @@ import {
 import type { Note, Board } from "./notes-db";
 import { parseNote } from "./parse";
 import { openNoteWindow, preparePeekWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
-import { STATUSES } from "./types";
+import { statusOptions } from "./types";
 
 const win = getCurrentWindow();
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -649,7 +649,7 @@ async function boardView(id: number) {
           }),
       },
       "-",
-      ...STATUSES.map((s) => ({
+      ...statusOptions(board.status).map((s) => ({
         label: `${board.status === s ? "● " : "　"}진행 상태: ${s}`,
         run: async () => {
           await updateBoard(id, { status: s });
@@ -905,6 +905,7 @@ async function kanbanView(only = 0) {
   async function colMenu(bid: number, anchor: HTMLElement, at?: { x: number; y: number }) {
     const b = await getBoard(bid);
     if (!b) return;
+    await loadStatuses(); // 설정에서 진행 상태를 바꿨을 수 있음
     const r = anchor.getBoundingClientRect();
     const top = only
       ? [
@@ -940,7 +941,7 @@ async function kanbanView(only = 0) {
         },
       },
       "-",
-      ...STATUSES.map((s) => ({
+      ...statusOptions(b.status).map((s) => ({
         label: `${b.status === s ? "● " : "　"}진행 상태: ${s}`,
         run: async () => {
           await updateBoard(bid, { status: s });
