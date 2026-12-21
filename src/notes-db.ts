@@ -223,12 +223,14 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
   set("nice", parsed.nice);
   set("kcb", parsed.kcb);
   set("referrer", parsed.referrer);
+  set("provider", parsed.providers.join(", ")); // 담제 = 둘째·셋째 줄 사람
   set("wrapper", parsed.referrer); // 래퍼 = 소개자 (같은 사람)
   set("addr_jibun", parsed.addr_jibun);
   set("addr_road", parsed.addr_road);
   set("kb_price", parsed.kb_price);
   set("area", parsed.area);
   set("households", parsed.households);
+  set("built_year", parsed.built_year);
   set("existing_loans", parsed.existing_loans);
   set("lender", pickLender(parsed, aliases ?? (await loadAliases())));
   set("received_at", parsed.received_at);
