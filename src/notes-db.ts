@@ -230,6 +230,7 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
   set("kb_price", parsed.kb_price);
   set("area", parsed.area);
   set("households", parsed.households);
+  set("built_year", parsed.built_year);
   set("existing_loans", parsed.existing_loans);
   set("lender", pickLender(parsed, aliases ?? (await loadAliases())));
   set("received_at", parsed.received_at);

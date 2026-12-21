@@ -34,6 +34,8 @@ export interface Parsed {
   kb_price: string;
   area: string;
   households: string;
+  /** 연차 (예 "10년차") */
+  built_year: string;
   existing_loans: string;
   lender: string;
   received_at: string;
@@ -83,6 +85,7 @@ function empty(): Parsed {
     kb_price: "",
     area: "",
     households: "",
+    built_year: "",
     existing_loans: "",
     lender: "",
     received_at: "",
@@ -101,6 +104,19 @@ export function normDate(s: string): string {
   if (!m) return "";
   const y = m[1].length === 2 ? "20" + m[1] : m[1];
   return `${y}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+}
+
+/** "12/16" (연도 없는 날짜) → 연도를 붙여 YYYY-MM-DD.
+ *  메모 안 앞쪽의 연도 있는 날짜를 따르고, 없으면 올해(한 달 넘게 미래면 작년) */
+export function mdDate(m: number, d: number, year: number | null, base = new Date()): string {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return "";
+  let y = year ?? base.getFullYear();
+  const s = (yy: number) => `${yy}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  if (year === null) {
+    const limit = new Date(base.getTime() + 31 * 86400000);
+    if (new Date(y, m - 1, d) > limit) y--;
+  }
+  return s(y);
 }
 
 /** 첫 줄(머리줄): "견, 소계약확인] 홍길동 (소유자) 660321-1234567 단독소유 (김래퍼)" */
@@ -162,6 +178,7 @@ export function parseNote(body: string): Parsed {
   let lender = ""; // 지금 읽고 있는 "금융사>" 묶음
   let seenLender = false;
   let afterKb = false;
+  let lastYear: number | null = null; // 메모에서 마지막으로 본 연도 (연도 없는 날짜에 붙임)
   let phoneIdx = -1; // 전화 줄 위치 (바로 다음 줄이 소개자)
   const loans: string[] = [];
   const checkHits: Record<string, { done: boolean[]; notes: string[] }> = {};
@@ -193,9 +210,12 @@ export function parseNote(body: string): Parsed {
 
     // 날짜로 시작하는 줄 = 접수 이력
     const dateM = line.match(/^(\d{2,4}[.\-/]\d{1,2}[.\-/]\d{1,2})\s*(.*)$/);
-    if (dateM && normDate(dateM[1])) {
-      const date = normDate(dateM[1]);
-      const text = dateM[2].replace(/\s*>\s*$/, "").trim();
+    const mdM = !dateM ? line.match(/^(\d{1,2})\/(\d{1,2})(?![\d/]|\s*층)\s*(.*)$/) : null;
+    const date: string = dateM ? normDate(dateM[1]) : mdM ? mdDate(+mdM[1], +mdM[2], lastYear) : "";
+    if (date && (dateM || (mdM && /\S/.test(mdM[3])))) {
+      if (dateM) lastYear = +date.slice(0, 4);
+      const rest = dateM ? dateM[2] : mdM![3];
+      const text = rest.replace(/\s*>\s*$/, "").trim();
       p.history.push({ date, text });
       if (/접수/.test(text) && date > p.received_at) p.received_at = date;
       continue;
@@ -237,8 +257,10 @@ export function parseNote(body: string): Parsed {
     if (phoneM && !p.phone) {
       p.phone = phoneM[0].replace(/[\s-]/g, "").replace(/^(\d{3})(\d{3,4})(\d{4})$/, "$1-$2-$3");
       p.carrier = line.match(/\b(SKT?|KT|LGU?\+?|LG|알뜰폰?)\b/i)?.[1]?.toUpperCase() ?? "";
-      p.nice = line.match(/\bN\s?(\d{3,4})/)?.[1] ?? "";
-      p.kcb = line.match(/\bK\s?(\d{3,4})/)?.[1] ?? "";
+      // 점수가 바뀌면 "> N769 K735"처럼 뒤에 덧붙이므로 마지막 것을 씀. 소문자·순서 반대(k741n788)도 읽음
+      const last = (re: RegExp) => [...line.matchAll(re)].pop()?.[1] ?? "";
+      p.nice = last(/(?<![A-Za-z])[Nn]\s?(\d{3,4})(?!\d)/g) || last(/[Nn]\s?(\d{3,4})(?!\d)/g);
+      p.kcb = last(/(?<![A-Za-z])[Kk]\s?(\d{3,4})(?!\d)/g) || last(/[Kk]\s?(\d{3,4})(?!\d)/g);
       phoneIdx = i;
       continue;
     }
@@ -261,6 +283,13 @@ export function parseNote(body: string): Parsed {
       p.area = line.match(/([\d.]+)\s*(㎡|m2|평)/)?.[0]?.replace(/\s/g, "") ?? "";
       p.households = line.match(/([\d,]+)\s*세대/)?.[1] ?? "";
       afterKb = true;
+      // 바로 아래 줄 "3/15층 1,100세대 아파트 (10년차)"
+      const next = (lines[i + 1] ?? "").trim();
+      if (/세대|년차|\d+\s*\/\s*\d+\s*층/.test(next) && !/^[가-힣A-Za-z][가-힣A-Za-z0-9]*\s+[\d,]{3,}\s*(\/|$)/.test(next)) {
+        if (!p.households) p.households = next.match(/([\d,]+)\s*세대/)?.[1] ?? "";
+        p.built_year = next.match(/(\d{1,2})\s*년차/)?.[0]?.replace(/\s/g, "") ?? "";
+        i++;
+      }
       continue;
     }
 
