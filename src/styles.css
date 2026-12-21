@@ -358,9 +358,17 @@ kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4p
 .memo-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .memo-actions input { padding: 7px 10px; border: 1px solid var(--input-line); border-radius: 6px; min-width: 220px; }
 .swatch-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
-.font-row { align-items: flex-start; gap: 10px; flex-wrap: wrap; }
-.font-row #font-filter { width: 220px; }
-.font-row #font-select { min-width: 280px; padding: 4px; border: 1px solid var(--input-line); border-radius: 6px; }
+.font-row { align-items: center; gap: 10px; flex-wrap: wrap; }
+/* 글꼴 고르기: 평소 한 줄, 누르면 아래로 펼침 */
+.fpick { position: relative; }
+.fpick-btn { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 260px; height: 30px; padding: 0 10px; border: 1px solid var(--input-line); border-radius: 6px; background: #fff; cursor: pointer; font-size: 13px; text-align: left; }
+.fpick-btn:hover, .fpick.open .fpick-btn { border-color: var(--blue); }
+.fpick-arr { color: var(--muted); font-size: 11px; }
+.fpick.open .fpick-arr { transform: rotate(180deg); }
+.fpick-pop { position: absolute; z-index: 30; top: 34px; left: 0; width: 300px; padding: 6px; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.12); }
+.fpick-pop[hidden] { display: none; }
+.fpick-pop input { width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--input-line); border-radius: 6px; margin-bottom: 6px; }
+.fpick-pop select { width: 100%; padding: 2px; border: 1px solid var(--input-line); border-radius: 6px; }
 .font-preview { margin-top: 12px; padding: 12px; background: #fffdf0; border: 1px solid #f0e2a0; border-radius: 6px; line-height: 1.6; font-family: "Malgun Gothic", sans-serif; font-size: 13px; }
 
 
@@ -642,6 +650,10 @@ td .deal, .settle-split .deal { margin-left: 0; }
 .alias .x { border: 0; background: none; color: #888; cursor: pointer; padding: 0 3px; }
 .alias .x:hover { color: var(--red); }
 .settle-info { min-width: 0; align-self: start; }
+/* 금융사 이름 통일표: 줄 간격 촘촘하게 */
+.t.alias-t tbody td { padding: 3px 10px; }
+.t.alias-t input[type="checkbox"] { width: auto; height: auto; margin: 0; }
+.t.alias-t tbody tr:last-child td { border-bottom: 0; }
 .lname { cursor: pointer; border-bottom: 1px dashed #bbb; }
 .lname:hover { color: var(--blue); }
 .lname-in { width: 160px; }
