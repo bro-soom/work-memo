@@ -112,7 +112,6 @@ fn no_window_animation(w: &tauri::WebviewWindow) {
 }
 #[cfg(not(windows))]
 fn no_window_animation(_w: &tauri::WebviewWindow) {}
-}
 
 /// 열려 있는 메모·목록 창을 모두 앞으로. 돌려주는 값: 창 개수
 #[tauri::command]
