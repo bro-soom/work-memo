@@ -637,6 +637,46 @@ async function boardView(id: number) {
 
 /* ======================= 진행 보드 창 (목록들을 한 창에 칸으로) ======================= */
 
+/** 진행 보드: 칸·제목줄·메뉴처럼 보이는 곳만 클릭되고, 투명한 곳은 클릭이 뒤(바탕화면)로 지나가게.
+ *  보이는 곳의 사각형을 계속 알려 주면 프로그램(extras.rs)이 마우스 위치에 따라 켜고 끔. 끌어 옮기는 중에는 잠시 끔 */
+function clickThrough() {
+  let dragging = false;
+  let raf = 0;
+  let last = "";
+  const send = () => {
+    raf = 0;
+    if (dragging) return;
+    const rects = [...document.querySelectorAll<HTMLElement>(".bar, .kb-col, .s-empty, body > *:not(#app):not(script)")]
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.height > 0)
+      .map((r) => [r.left, r.top, r.width, r.height].map((v) => Math.round(v)));
+    const key = JSON.stringify(rects);
+    if (key === last) return;
+    last = key;
+    void invoke("set_hit_rects", { rects }).catch(() => {});
+  };
+  const later = () => {
+    if (!raf) raf = requestAnimationFrame(send);
+  };
+  new ResizeObserver(later).observe(document.body);
+  new MutationObserver(later).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
+  document.addEventListener("scroll", later, true);
+  window.addEventListener("resize", later);
+  document.addEventListener("dragstart", () => {
+    dragging = true;
+    last = "";
+    void invoke("set_hit_rects", { rects: null }).catch(() => {});
+  }, true);
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    later();
+  };
+  document.addEventListener("dragend", end, true);
+  document.addEventListener("drop", end, true);
+  later();
+}
+
 async function kanbanView() {
   document.body.classList.add("kanban");
   applyColor("yellow");
@@ -696,6 +736,7 @@ async function kanbanView() {
     colsEl.scrollLeft = sx;
   }
   await render();
+  clickThrough();
   let rt: number | undefined;
   const rerender = () => {
     clearTimeout(rt);

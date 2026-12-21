@@ -118,3 +118,65 @@ pub fn wait_if_restarting() {
         std::thread::sleep(std::time::Duration::from_millis(2500));
     }
 }
+
+/* ---------- 진행 보드: 투명한 곳은 클릭이 뒤(바탕화면)로 지나가게 ---------- */
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// 창별로 "보이는 부분" 사각형들 (창 안쪽 기준, 논리 좌표 [x, y, w, h]). None = 창 전체가 클릭됨
+#[derive(Default)]
+pub struct HitRects(pub Mutex<HashMap<String, Option<Vec<[f64; 4]>>>>);
+
+#[tauri::command]
+pub fn set_hit_rects(window: tauri::WebviewWindow, state: tauri::State<'_, HitRects>, rects: Option<Vec<[f64; 4]>>) {
+    let off = rects.is_none();
+    if let Ok(mut m) = state.0.lock() {
+        m.insert(window.label().to_string(), rects);
+    }
+    if off {
+        let _ = window.set_ignore_cursor_events(false);
+    }
+}
+
+/// 마우스 위치를 계속 보다가, 창 안의 투명한 곳 위에 있으면 그 창이 클릭을 받지 않게 함
+/// (창 가장자리 6px은 크기 조절용으로 남김)
+pub fn start_click_through(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut ignoring: HashMap<String, bool> = HashMap::new();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            let map = match app.state::<HitRects>().0.lock() {
+                Ok(m) => m.clone(),
+                Err(_) => continue,
+            };
+            for (label, rects) in map {
+                let Some(w) = app.get_webview_window(&label) else {
+                    ignoring.remove(&label);
+                    continue;
+                };
+                let want = match rects {
+                    None => false,
+                    Some(rs) => {
+                        let (Ok(c), Ok(p), Ok(s), Ok(f)) = (w.cursor_position(), w.inner_position(), w.inner_size(), w.scale_factor()) else {
+                            continue;
+                        };
+                        let x = (c.x - p.x as f64) / f;
+                        let y = (c.y - p.y as f64) / f;
+                        let (ww, hh) = (s.width as f64 / f, s.height as f64 / f);
+                        if x < 0.0 || y < 0.0 || x > ww || y > hh {
+                            continue; // 창 밖: 그대로 둠
+                        }
+                        const EDGE: f64 = 6.0;
+                        let edge = x < EDGE || y < EDGE || x > ww - EDGE || y > hh - EDGE;
+                        !(edge || rs.iter().any(|r| x >= r[0] && y >= r[1] && x <= r[0] + r[2] && y <= r[1] + r[3]))
+                    }
+                };
+                if ignoring.get(&label) != Some(&want) && w.set_ignore_cursor_events(want).is_ok() {
+                    ignoring.insert(label, want);
+                }
+            }
+        }
+    });
+}

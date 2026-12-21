@@ -400,6 +400,7 @@ pub fn run() {
         // 두 번 실행 막기: 이미 켜져 있으면 새로 켜지 않고 켜져 있는 관리 창을 앞으로 (가장 먼저 등록해야 함)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .manage(OpenLock(Mutex::new(())))
+        .manage(extras::HitRects::default())
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations("sqlite:work-memo.db", migrations())
@@ -419,6 +420,7 @@ pub fn run() {
             extras::autostart_set,
             extras::set_hotkeys,
             extras::restore_backup,
+            extras::set_hit_rects,
             update::check_update,
             update::install_update,
             default_base_dir,
@@ -436,6 +438,7 @@ pub fn run() {
         .setup(|app| {
             extras::apply_pending_restore(app.handle());
             setup_tray(app)?;
+            extras::start_click_through(app.handle());
             Ok(())
         })
         // 관리 창의 ✕는 끄지 않고 숨김 (트레이에 남음)
