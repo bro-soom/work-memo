@@ -57,6 +57,14 @@ export async function listBoards(): Promise<Board[]> {
   return db().select<Board[]>("SELECT * FROM boards ORDER BY sort, id");
 }
 
+/** 고객마다 진행 보드의 어느 칸(목록)에 있는지: 고객 id → 칸 id (메모가 여럿이면 가장 최근에 고친 메모 기준) */
+export async function customerBoards(): Promise<Map<number, number>> {
+  const r = await db().select<{ customer_id: number; board_id: number }[]>(
+    "SELECT customer_id, board_id FROM notes WHERE customer_id IS NOT NULL AND board_id IS NOT NULL ORDER BY updated_at, id",
+  );
+  return new Map(r.map((x) => [x.customer_id, x.board_id]));
+}
+
 export async function getBoard(id: number): Promise<Board | null> {
   const r = await db().select<Board[]>("SELECT * FROM boards WHERE id = $1", [id]);
   return r[0] ?? null;
@@ -151,6 +159,11 @@ export async function updateNote(id: number, patch: Partial<Note>, touch = false
 /** 메모 삭제 = 휴지통으로 (30일 안에 되살리기) */
 export async function deleteNote(id: number): Promise<void> {
   await trashNote(id);
+}
+
+/** 빈 메모 닫을 때: 휴지통에도 남기지 않고 바로 지움 (숨형 요청) */
+export async function removeEmptyNote(id: number): Promise<void> {
+  await db().execute("DELETE FROM notes WHERE id = $1 AND TRIM(COALESCE(body, '')) = ''", [id]);
 }
 
 /** 메모를 다른 목록(또는 같은 목록의 다른 자리)으로 옮김. beforeId 앞에 넣고, 없으면 맨 끝 */
