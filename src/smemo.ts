@@ -5,12 +5,13 @@
  * - 다시 가져오면 바뀌지 않은 메모는 건너뛰고, Smemo에서 고친 메모만 고침 (프로그램에서 고친 메모는 건드리지 않음) */
 import { invoke } from "@tauri-apps/api/core";
 import { getDb, getSetting, setSetting } from "./db";
-import { getNote, createNote, updateNote, syncNote } from "./notes-db";
+import { getNote, createNote, updateNote, syncNote, listBoards, guessStatus } from "./notes-db";
+import type { Board } from "./notes-db";
 import { trashNote } from "./trash";
 import { parseNote } from "./parse";
 import { loadAliases, pickLender, dealKind } from "./lender";
 import type { AliasMap } from "./lender";
-import { statuses } from "./types";
+import { statuses, today } from "./types";
 
 export const DEFAULT_SMEMO_DIR = "D:\\SMemo";
 
@@ -101,25 +102,103 @@ function colorOfRound(body: string, aliases: AliasMap): string {
   return dealKind(pickLender(p, aliases), aliases) === "중개" ? "purple" : "yellow";
 }
 
-/** 이력 한 줄에서 기표한 날: "26.11.10 접수> 14(금) 자서 > 18(화) 기표" → 2026-11-18.
- *  기표 앞 날짜가 일(日)만 있으면 이력 날짜의 달, 그 날보다 앞이면 다음 달. 날짜가 없으면 이력 날짜 */
+export interface Step {
+  date: string; // YYYY-MM-DD
+  word: string; // "접수" "자서" "기표" …
+}
+
+/** 이력 한 줄을 단계로: "26.11.28 접수> 3(수) 자서 > 8(월) 기표" → 11-28 접수, 12-03 자서, 12-08 기표.
+ *  일(日)만 있으면 앞 단계 날짜의 달, 그 날보다 앞이면 다음 달. 날짜 없는 단계는 앞 단계 날짜 */
+export function stepsOf(h: { date: string; text: string }): Step[] {
+  if (!h.date) return [];
+  const out: Step[] = [];
+  let [y, mo, d] = h.date.split("-").map(Number);
+  h.text.split(/>+/).forEach((seg, i) => {
+    seg = seg.trim();
+    if (!seg) return;
+    const m = i ? seg.match(/^(?:(\d{1,2})\/)?(\d{1,2})(?!\d)\s*일?\s*(?:\(\s*[월화수목금토일]\s*\))?\s*(.*)$/) : null;
+    if (m) {
+      let month = m[1] ? +m[1] : mo;
+      let year = y;
+      const day = +m[2];
+      if (!m[1] && day < d) month++;
+      if (m[1] && month < mo) year++;
+      if (month > 12) {
+        month = 1;
+        year++;
+      }
+      const dt = new Date(year, month - 1, day);
+      if (dt.getDate() === day && day >= 1) [y, mo, d] = [year, month, day];
+      seg = m[3].trim();
+    }
+    out.push({ date: `${y}-${pad(mo)}-${pad(d)}`, word: seg });
+  });
+  return out;
+}
+
+/** 기표한 날 (기표 단계가 없으면 "") */
 export function pyoDate(h: { date: string; text: string }): string {
-  if (!h.date || !/기표/.test(h.text)) return "";
-  const m = h.text.match(/(?:(\d{1,2})\/)?(\d{1,2})\s*일?\s*(?:\(\s*[월화수목금토일]\s*\))?\s*기표/);
-  if (!m) return h.date;
-  const [y, mo, d] = h.date.split("-").map(Number);
-  let month = m[1] ? +m[1] : mo;
-  let year = y;
-  const day = +m[2];
-  if (!m[1] && day < d) month++;
-  if (m[1] && month < mo) year++;
-  if (month > 12) {
-    month = 1;
-    year++;
+  return stepsOf(h).filter((s) => /기표/.test(s.word)).map((s) => s.date).pop() ?? "";
+}
+
+const STOP = /부결|컷오프|취소|거절|진행불가|불가|부채과다|점수미달|보류|포기/;
+
+/** 이번 달 진행 건이면 진행 단계(진행 상태 이름), 아니면 "".
+ *  진행 건 = 이력 단계 날짜가 이번 달에 있거나 Smemo에서 이번 달에 고친 메모. 단, 마지막 단계가 부결·취소 등이면 빼고,
+ *  기표가 지난 달 이전에 끝난 건도 뺌 */
+export function stageOf(body: string, mtime: number, now = new Date()): string {
+  const p = parseNote(body);
+  if (!p.isCustomer) return "";
+  const steps = p.history.flatMap(stepsOf).filter((s) => !/용도증빙|용증/.test(s.word));
+  if (!steps.length) return "";
+  const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+  const todayS = `${month}-${pad(now.getDate())}`;
+  const mt = new Date(mtime);
+  const touched = mtime > 0 && mt.getFullYear() === now.getFullYear() && mt.getMonth() === now.getMonth();
+  if (!touched && !steps.some((s) => s.date.startsWith(month))) return "";
+  const last = steps[steps.length - 1];
+  if (STOP.test(last.word)) return "";
+  const st = statuses();
+  const pick = (name: string, i: number) => (st.includes(name) ? name : st[Math.min(i, st.length - 1)]);
+  const pyo = steps.filter((s) => /기표/.test(s.word)).pop();
+  if (pyo) {
+    if (pyo.date > todayS) return pick("기표예정", 5);
+    return pyo.date.startsWith(month) ? pick("기표완료", 6) : "";
   }
-  const dt = new Date(year, month - 1, day);
-  if (dt.getDate() !== day) return h.date;
-  return `${year}-${pad(month)}-${pad(day)}`;
+  const jaseo = steps.filter((s) => /자서/.test(s.word)).pop();
+  if (jaseo) return jaseo.date >= todayS ? pick("자서예정", 4) : pick("기표예정", 5);
+  if (steps.some((s) => /승인/.test(s.word))) return pick("자서예정", 4);
+  if (steps.some((s) => /심사/.test(s.word))) return pick("심사중", 3);
+  return st[0];
+}
+
+/** 그 상태 칸이 없으면 가장 가까운 단계의 칸 (같은 거리면 앞 단계) */
+function nearBoard(boards: Map<string, Board>, stage: string): Board | null {
+  const hit = boards.get(stage);
+  if (hit) return hit;
+  const st = statuses();
+  const i = st.indexOf(stage);
+  if (i < 0) return null;
+  let best: Board | null = null;
+  let dist = 99;
+  for (const [name, b] of boards) {
+    const j = st.indexOf(name);
+    if (j < 0 || j === st.length - 1 || i === st.length - 1) continue; // 기표완료 칸은 기표완료만
+    const dd = Math.abs(j - i) + (j > i ? 0.5 : 0);
+    if (dd < dist) [best, dist] = [b, dd];
+  }
+  return best;
+}
+
+/** 진행 상태 → 그 상태인 보드 칸 (대시보드에 보이는 칸 먼저) */
+async function boardFor(): Promise<Map<string, Board>> {
+  const out = new Map<string, Board>();
+  const list = await listBoards();
+  for (const b of [...list.filter((x) => x.on_dash), ...list.filter((x) => !x.on_dash)]) {
+    const st = b.status || guessStatus(b.title);
+    if (st && !out.has(st)) out.set(st, b);
+  }
+  return out;
 }
 
 /* ---------- 읽기·미리보기 ---------- */
@@ -139,6 +218,8 @@ export interface Plan {
   changed: number; // Smemo에서 고친 메모 (다시 가져옴)
   same: number; // 이미 가져왔고 그대로인 메모 (건너뜀)
   editedHere: number; // 프로그램에서 고친 메모 (건너뜀)
+  toBoard: { title: string; n: number }[]; // 이번 달 진행 건 → 보드 칸별 수
+  noBoard: { status: string; n: number }[]; // 이번 달 진행 건인데 맞는 칸이 없음
   items: Item[];
 }
 interface Item {
@@ -148,6 +229,7 @@ interface Item {
   hash: string;
   rounds: string[];
   prev: Tracked | null;
+  board: number | null; // 넣을 보드 칸
 }
 
 export async function scanSmemo(dir: string): Promise<Plan> {
@@ -169,8 +251,13 @@ export async function scanSmemo(dir: string): Promise<Plan> {
     changed: 0,
     same: 0,
     editedHere: 0,
+    toBoard: [],
+    noBoard: [],
     items: [],
   };
+  const boards = await boardFor();
+  const cnt = new Map<string, number>();
+  const miss = new Map<string, number>();
   // 옛 메모부터 (같은 고객이 여러 메모에 있으면 가장 최근 메모가 마지막 → 고객 정보 기준)
   const files = [...scan.files].sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
   for (const f of files) {
@@ -204,8 +291,14 @@ export async function scanSmemo(dir: string): Promise<Plan> {
     if (prev) plan.changed++;
     else plan.fresh++;
     plan.rounds += rounds.length;
-    plan.items.push({ file: f.name, mtime: f.mtime, text, hash, rounds, prev });
+    const stage = stageOf(rounds[0], f.mtime);
+    const b = stage ? nearBoard(boards, stage) : null;
+    if (b) cnt.set(b.title, (cnt.get(b.title) ?? 0) + 1);
+    else if (stage) miss.set(stage, (miss.get(stage) ?? 0) + 1);
+    plan.items.push({ file: f.name, mtime: f.mtime, text, hash, rounds, prev, board: b?.id ?? null });
   }
+  plan.toBoard = [...boards.values()].filter((b) => cnt.has(b.title)).map((b) => ({ title: b.title, n: cnt.get(b.title)! }));
+  plan.noBoard = [...miss].map(([status, n]) => ({ status, n }));
   return plan;
 }
 
@@ -256,10 +349,19 @@ export async function importSmemo(plan: Plan, onProgress?: (done: number, total:
       // 같은 건 수: 글만 고침
       ids = alive;
       for (let k = 0; k < ids.length; k++) await updateNote(ids[k], { body: want[k] });
+      // 아직 칸에 없는 메모만 칸에 넣음 (숨형이 옮긴 칸은 그대로)
+      const top = await getNote(ids[ids.length - 1]);
+      if (it.board && top && !top.board_id) {
+        const mx = await db().select<{ m: number | null }[]>("SELECT MAX(board_sort) AS m FROM notes WHERE board_id = $1", [it.board]);
+        await updateNote(top.id, { board_id: it.board, board_sort: (mx[0]?.m ?? 0) + 1 });
+      }
     } else {
       for (const id of alive) await trashNote(id);
       ids = [];
-      for (const body of want) ids.push(await createNote({ body, color: colorOfRound(body, aliases) }));
+      for (let k = 0; k < want.length; k++) {
+        const newest = k === want.length - 1;
+        ids.push(await createNote({ body: want[k], color: colorOfRound(want[k], aliases), board_id: newest ? it.board : null }));
+      }
       notes += ids.length;
     }
     // 가장 새 건부터 고객 연결 → 지난 건은 같은 고객에 붙임 (지난 건엔 전화가 없을 수 있음)
@@ -273,7 +375,7 @@ export async function importSmemo(plan: Plan, onProgress?: (done: number, total:
     if (customer) {
       const p = parseNote(want[want.length - 1]);
       const pyo = p.history.map(pyoDate).filter(Boolean).sort().pop();
-      if (pyo && customer.status !== last) await db().execute("UPDATE customers SET status = $1, changed_at = $2 WHERE id = $3", [last, pyo, customer.id]);
+      if (pyo && pyo <= today()) await db().execute("UPDATE customers SET status = $1, changed_at = $2 WHERE id = $3", [last, pyo, customer.id]);
     }
     // 만든 때·고친 때 = Smemo 기준
     for (let k = 0; k < ids.length; k++) {

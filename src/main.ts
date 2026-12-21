@@ -1759,7 +1759,7 @@ async function renderSettings() {
       </div>
       <div class="card">
         <h2>Smemo 가져오기</h2>
-        <p class="muted">Smemo 메모를 스티커 메모로 옮깁니다. Smemo 원본은 읽기만 하고 고치지 않습니다. 한 메모에 ㅡㅡㅡ 아래로 쌓인 지난 건(1차·2차…)은 건마다 메모를 따로 만들어 한 고객에 붙입니다. 색은 BNK 건 노랑, 중개 건 보라로 칠합니다. 다시 가져오면 Smemo에서 고친 메모만 고치고, 이 프로그램에서 고친 메모는 건드리지 않습니다. 가져오기 전에 자동으로 백업합니다.</p>
+        <p class="muted">Smemo 메모를 스티커 메모로 옮깁니다. Smemo 원본은 읽기만 하고 고치지 않습니다. 한 메모에 ㅡㅡㅡ 아래로 쌓인 지난 건(1차·2차…)은 건마다 메모를 따로 만들어 한 고객에 붙입니다. 색은 BNK 건 노랑, 중개 건 보라로 칠합니다. 이번 달 진행 건(이력 날짜가 이번 달이거나 이번 달에 고친 메모, 부결·취소 제외)은 이력의 마지막 단계(접수·심사·승인·자서·기표)에 맞는 진행 보드 칸에 넣습니다. 다시 가져오면 Smemo에서 고친 메모만 고치고, 이 프로그램에서 고친 메모는 건드리지 않습니다. 가져오기 전에 자동으로 백업합니다.</p>
         <div class="row"><span class="lbl">Smemo 폴더</span><input id="sm-dir" /><button class="mini" data-pick="sm-dir">폴더 고르기</button></div>
         <div class="row"><button id="sm-scan" class="btn-primary small">미리보기</button><button id="sm-go" class="btn-primary small" disabled>가져오기</button><button id="sm-undo" class="mini">가져온 것 모두 지우기</button></div>
         <div id="sm-msg" class="muted sm-msg"></div>
@@ -2262,6 +2262,8 @@ async function renderSettings() {
           (p.listed == null ? " (Smemo 목록을 못 찾아 지운 메모도 포함됨)" : ` · Smemo 목록에 있는 메모 <b>${p.listed}</b>개`) +
           `<br>고객 메모 <b>${p.customer}</b> · 그 밖의 메모 <b>${p.other}</b> · 지난 건이 쌓인 메모 <b>${p.multi}</b>` +
           `<br>가져올 메모 <b>${p.items.length}</b>개 (새로 ${p.fresh} · Smemo에서 고친 것 ${p.changed}) → 스티커 메모 <b>${p.rounds}</b>개` +
+          (p.toBoard.length ? `<br>이번 달 진행 건 → 보드 칸: ${p.toBoard.map((b) => `${esc(b.title)} <b>${b.n}</b>`).join(" · ")}` : "<br>이번 달 진행 건: 없음") +
+          (p.noBoard.length ? `<br><span style="color:#c0392b">맞는 칸이 없어 칸 밖에 둠: ${p.noBoard.map((b) => `${esc(b.status)} ${b.n}`).join(" · ")} (보드에 그 상태 칸을 만들면 다시 미리보기)</span>` : "") +
           (skip.length ? `<br>건너뜀: ${esc(skip.join(" · "))}` : "");
         goBtn.disabled = !p.items.length;
       } catch (err) {
