@@ -81,6 +81,8 @@ import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDay
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
+import { importSmemo, importedCount as smemoImported, scanSmemo, smemoDir, undoSmemo } from "./smemo";
+import type { Plan as SmemoPlan } from "./smemo";
 import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras, LK_DEFAULT, localKeys, saveLocalKeys, localComboOf, RESERVED_KEYS } from "./extras";
 import type { LocalKeys } from "./extras";
 import { loadUiFont, saveUiFont, uiFontSettings, UI_SCALES } from "./uifont";
@@ -1756,6 +1758,13 @@ async function renderSettings() {
         <div id="bk-list" class="bk-list"></div>
       </div>
       <div class="card">
+        <h2>Smemo 가져오기</h2>
+        <p class="muted">Smemo 메모를 스티커 메모로 옮깁니다. Smemo 원본은 읽기만 하고 고치지 않습니다. 한 메모에 ㅡㅡㅡ 아래로 쌓인 지난 건(1차·2차…)은 건마다 메모를 따로 만들어 한 고객에 붙입니다. 색은 BNK 건 노랑, 중개 건 보라로 칠합니다. 이번 달 진행 건(이력 날짜가 이번 달이거나 이번 달에 고친 메모, 부결·취소 제외)은 이력의 마지막 단계(접수·심사·승인·자서·기표)에 맞는 진행 보드 칸에 넣습니다. 다시 가져오면 Smemo에서 고친 메모만 고치고, 이 프로그램에서 고친 메모는 건드리지 않습니다. 가져오기 전에 자동으로 백업합니다.</p>
+        <div class="row"><span class="lbl">Smemo 폴더</span><input id="sm-dir" /><button class="mini" data-pick="sm-dir">폴더 고르기</button></div>
+        <div class="row"><button id="sm-scan" class="btn-primary small">미리보기</button><button id="sm-go" class="btn-primary small" disabled>가져오기</button><button id="sm-undo" class="mini">가져온 것 모두 지우기</button></div>
+        <div id="sm-msg" class="muted sm-msg"></div>
+      </div>
+      <div class="card">
         <h2>PC 켜면 자동 실행</h2>
         <div class="row"><label class="sw"><input type="checkbox" id="autostart" /> 윈도우를 켜면 이 프로그램도 같이 켜기</label></div>
       </div>
@@ -2216,7 +2225,92 @@ async function renderSettings() {
       await setBackupDir(v);
       await bkInfo();
     },
+    "sm-dir": async (v) => {
+      await setSetting("smemo_dir", v);
+    },
   };
+  // Smemo 가져오기
+  {
+    const smInp = $<HTMLInputElement>("#sm-dir");
+    smInp.value = await smemoDir();
+    const msg = $("#sm-msg");
+    const goBtn = $<HTMLButtonElement>("#sm-go");
+    let plan: SmemoPlan | null = null;
+    const showDone = async () => {
+      const d = await smemoImported();
+      msg.textContent = d.files ? `지금까지 가져온 Smemo 메모 ${d.files}개 → 스티커 메모 ${d.notes}개 (마지막 ${d.last})` : "아직 가져온 적이 없습니다";
+    };
+    await showDone();
+    $<HTMLButtonElement>("#sm-scan").addEventListener("click", async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      btn.disabled = true;
+      goBtn.disabled = true;
+      msg.textContent = "Smemo 메모 읽는 중…";
+      try {
+        await setSetting("smemo_dir", smInp.value.trim());
+        plan = await scanSmemo(smInp.value.trim());
+        const p = plan;
+        const skip = [
+          p.notListed ? `Smemo에서 지운 메모 ${p.notListed}` : "",
+          p.empty ? `빈 메모 ${p.empty}` : "",
+          p.rtf ? `서식 메모(못 읽음) ${p.rtf}` : "",
+          p.same ? `이미 가져온 그대로인 메모 ${p.same}` : "",
+          p.editedHere ? `프로그램에서 고친 메모 ${p.editedHere}` : "",
+        ].filter(Boolean);
+        msg.innerHTML =
+          `폴더 안 메모 파일 <b>${p.total}</b>개` +
+          (p.listed == null ? " (Smemo 목록을 못 찾아 지운 메모도 포함됨)" : ` · Smemo 목록에 있는 메모 <b>${p.listed}</b>개`) +
+          `<br>고객 메모 <b>${p.customer}</b> · 그 밖의 메모 <b>${p.other}</b> · 지난 건이 쌓인 메모 <b>${p.multi}</b>` +
+          `<br>가져올 메모 <b>${p.items.length}</b>개 (새로 ${p.fresh} · Smemo에서 고친 것 ${p.changed}) → 스티커 메모 <b>${p.rounds}</b>개` +
+          (p.toBoard.length ? `<br>이번 달 진행 건 → 보드 칸: ${p.toBoard.map((b) => `${esc(b.title)} <b>${b.n}</b>`).join(" · ")}` : "<br>이번 달 진행 건: 없음") +
+          (p.noBoard.length ? `<br><span style="color:#c0392b">맞는 칸이 없어 칸 밖에 둠: ${p.noBoard.map((b) => `${esc(b.status)} ${b.n}`).join(" · ")} (보드에 그 상태 칸을 만들면 다시 미리보기)</span>` : "") +
+          (skip.length ? `<br>건너뜀: ${esc(skip.join(" · "))}` : "");
+        goBtn.disabled = !p.items.length;
+      } catch (err) {
+        msg.textContent = "읽지 못했습니다: " + String(err);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    goBtn.addEventListener("click", async () => {
+      if (!plan) return;
+      goBtn.disabled = true;
+      try {
+        msg.textContent = "가져오기 전에 백업 중…";
+        await runBackup();
+        const r = await importSmemo(plan, (d, t) => (msg.textContent = `가져오는 중… ${d} / ${t}`));
+        plan = null;
+        notifyChanged("all");
+        toast(`Smemo 메모 ${r.files}개를 가져왔습니다 (새 스티커 메모 ${r.notes}개 · 새 고객 ${r.customers}명)`);
+        await showDone();
+      } catch (err) {
+        msg.textContent = "가져오다 멈췄습니다: " + String(err) + " (다시 누르면 이어서 가져옵니다)";
+        plan = null;
+      }
+    });
+    $<HTMLButtonElement>("#sm-undo").addEventListener("click", async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      if (!btn.dataset.sure) {
+        btn.dataset.sure = "1";
+        btn.textContent = "정말 지울까요? 한 번 더 누르세요";
+        return;
+      }
+      btn.disabled = true;
+      try {
+        await runBackup();
+        const r = await undoSmemo();
+        for (const id of r.notes) notifyChanged("note-deleted", id);
+        notifyChanged("all");
+        toast(`가져온 스티커 메모 ${r.notes.length}개와 고객 ${r.customers}명을 지웠습니다`);
+      } catch (err) {
+        toast("지우지 못했습니다: " + String(err), true);
+      }
+      delete btn.dataset.sure;
+      btn.textContent = "가져온 것 모두 지우기";
+      btn.disabled = false;
+      await showDone();
+    });
+  }
   $$<HTMLButtonElement>("[data-pick]").forEach((b) =>
     b.addEventListener("click", async () => {
       const id = b.dataset.pick!;

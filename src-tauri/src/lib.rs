@@ -8,6 +8,7 @@ use tauri_plugin_sql::{Migration, MigrationKind};
 mod backup;
 mod extras;
 mod fastdb;
+mod smemo;
 mod update;
 
 /// 같은 메모 창이 두 번 만들어지지 않도록 창 열기를 한 번에 하나씩 처리
@@ -397,6 +398,11 @@ fn migrations() -> Vec<Migration> {
         description: "board_on_dash",
         sql: include_str!("../migrations/010_dash.sql"),
         kind: MigrationKind::Up,
+    }, Migration {
+        version: 11,
+        description: "smemo_files",
+        sql: include_str!("../migrations/011_smemo.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 
@@ -477,6 +483,7 @@ pub fn run() {
             extras::set_hit_rects,
             extras::drag_cursor,
             extras::drag_follow,
+            smemo::smemo_scan,
             fastdb::db_tune,
             update::check_update,
             update::install_update,
