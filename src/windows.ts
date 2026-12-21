@@ -56,6 +56,32 @@ export async function openBoardWindow(id: number): Promise<void> {
   });
 }
 
+/** 진행 보드에서 떼어 낸 칸 하나만 보여 주는 창 (배경 투명, 위치는 boards.x, y, w, h) */
+export async function openColWindow(id: number): Promise<void> {
+  const b = await getBoard(id);
+  if (!b) return;
+  await invoke("open_sticky", {
+    opts: {
+      label: `col-${id}`,
+      url: `index.html?kanban=1&only=${id}`,
+      title: b.title,
+      x: b.x,
+      y: b.y,
+      w: b.w,
+      h: b.h,
+      min_w: 160,
+      min_h: 80,
+      transparent: true,
+    },
+  });
+}
+
+/** 떼어 낸 칸 창들을 모두 엶 */
+export async function openDetachedCols(): Promise<void> {
+  const { listBoards } = await import("./notes-db");
+  for (const b of await listBoards()) if (b.detached) await openColWindow(b.id);
+}
+
 /** 진행 보드 창 (목록들을 한 창에 칸으로) */
 export async function openKanbanWindow(): Promise<void> {
   await setSetting("kanban_open", "1");
@@ -79,6 +105,7 @@ export async function openKanbanWindow(): Promise<void> {
       transparent: true,
     },
   });
+  await openDetachedCols();
 }
 
 /** 내용 보기 팝업 창을 숨긴 채 미리 만들어 둠 (진행 보드를 열 때). 누르면 새로 만들지 않고 바로 보여 줌 */
