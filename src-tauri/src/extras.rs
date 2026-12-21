@@ -1,0 +1,120 @@
+//! PC 켜면 자동 실행, 어디서든 단축키, 백업 되살리기
+
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+/* ---------- PC 켜면 자동 실행 ---------- */
+
+#[tauri::command]
+pub fn autostart_get(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn autostart_set(app: AppHandle, on: bool) -> Result<(), String> {
+    let m = app.autolaunch();
+    if on { m.enable() } else { m.disable() }.map_err(|e| e.to_string())
+}
+
+/* ---------- 어디서든 단축키 ---------- */
+
+/// 단축키 다시 등록. 새 메모 / 검색. 빈 글자는 끔. 다른 프로그램이 쓰고 있으면 오류 글을 돌려줌
+#[tauri::command]
+pub fn set_hotkeys(app: AppHandle, new_memo: String, search: String) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    let mut errs: Vec<String> = Vec::new();
+    for (keys, action) in [(new_memo, "new"), (search, "search")] {
+        let keys = keys.trim().to_string();
+        if keys.is_empty() {
+            continue;
+        }
+        let r = gs.on_shortcut(keys.as_str(), move |app, _sc, ev| {
+            if ev.state != ShortcutState::Pressed {
+                return;
+            }
+            if action == "search" {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.unminimize();
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            }
+            let _ = app.emit_to("main", "wm-hotkey", action);
+        });
+        if let Err(e) = r {
+            errs.push(format!("{keys}: {e}"));
+        }
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(errs.join(", "))
+    }
+}
+
+/* ---------- 백업 되살리기 ---------- */
+
+const PENDING: &str = "restore-pending.txt";
+const DB: &str = "work-memo.db";
+
+fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    // tauri-plugin-sql 이 work-memo.db 를 두는 곳과 같은 폴더
+    app.path().app_config_dir().map_err(|e| e.to_string())
+}
+
+/// 고른 백업으로 되살리기: 표시만 해 두고 프로그램을 다시 켬. 다시 켜질 때(자료를 열기 전에) 파일을 바꿔 끼움
+#[tauri::command]
+pub fn restore_backup(app: AppHandle, path: String) -> Result<(), String> {
+    let p = Path::new(path.trim());
+    let head = std::fs::read(p).map_err(|e| format!("백업 파일을 읽을 수 없습니다: {e}"))?;
+    if head.len() < 100 || !head.starts_with(b"SQLite format 3\0") {
+        return Err("백업 파일이 아니거나 깨져 있습니다".into());
+    }
+    let dir = data_dir(&app)?;
+    std::fs::write(dir.join(PENDING), p.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    std::process::Command::new(exe)
+        .arg("--after-restore")
+        .spawn()
+        .map_err(|e| format!("프로그램을 다시 켜지 못했습니다: {e}"))?;
+    app.exit(0);
+    Ok(())
+}
+
+/// 프로그램을 켤 때(자료를 열기 전) 되살리기 표시가 있으면 백업 파일로 바꿔 끼움.
+/// 바꾸기 전 자료는 work-memo.before-restore.db 로 한 벌 남김
+pub fn apply_pending_restore(app: &AppHandle) {
+    let Ok(dir) = data_dir(app) else { return };
+    let mark = dir.join(PENDING);
+    let Ok(src) = std::fs::read_to_string(&mark) else { return };
+    let _ = std::fs::remove_file(&mark);
+    let src = PathBuf::from(src.trim());
+    if !src.is_file() {
+        return;
+    }
+    let db = dir.join(DB);
+    let keep = dir.join("work-memo.before-restore.db");
+    if db.exists() {
+        let _ = std::fs::remove_file(&keep);
+        if std::fs::rename(&db, &keep).is_err() {
+            return; // 바꿔 끼울 수 없으면 아무것도 안 함
+        }
+    }
+    for ext in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(dir.join(format!("{DB}{ext}")));
+    }
+    if std::fs::copy(&src, &db).is_err() {
+        // 실패하면 원래 자료를 되돌려 놓음
+        let _ = std::fs::rename(&keep, &db);
+    }
+}
+
+/// 되살리기로 다시 켜진 경우: 앞 프로그램이 완전히 끝날 때까지 잠깐 기다림 (두 번 실행 막기에 걸리지 않게)
+pub fn wait_if_restarting() {
+    if std::env::args().any(|a| a == "--after-restore") {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+    }
+}

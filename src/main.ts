@@ -66,6 +66,7 @@ import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDay
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
+import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras } from "./extras";
 import { loadUiFont, saveUiFont, uiFontSettings, UI_SCALES } from "./uifont";
 import { openNoteWindow, openKanbanWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
 
@@ -1600,6 +1601,13 @@ async function renderSettings() {
         <p class="muted">하루 한 번(그날 처음 켤 때) 고객 자료 전체를 아래 폴더에 복사해 둡니다. 최근 ${KEEP}개를 남기고 오래된 것은 정리합니다. PC가 고장 나도 남도록 나중에 USB나 다른 드라이브로 바꾸는 것을 권합니다.</p>
         <div class="row"><span class="lbl">백업 폴더</span><input id="bk-dir" /><button id="save-bk-dir" class="btn-primary">저장</button></div>
         <div class="row"><button id="bk-now" class="btn-primary small">지금 백업</button><span id="bk-msg" class="muted"></span></div>
+        <h3 class="bk-h">백업 되살리기</h3>
+        <p class="muted">고른 백업 시점으로 모든 고객·메모 자료를 되돌립니다. 되돌리기 전에 지금 자료를 한 번 더 백업해 두므로, 잘못 골랐으면 그 백업으로 다시 되살리면 됩니다. 되살리면 프로그램이 저절로 다시 켜집니다.</p>
+        <div id="bk-list" class="bk-list"></div>
+      </div>
+      <div class="card">
+        <h2>PC 켜면 자동 실행</h2>
+        <div class="row"><label class="sw"><input type="checkbox" id="autostart" /> 윈도우를 켜면 이 프로그램도 같이 켜기</label></div>
       </div>
       <div class="card">
         <h2>프로그램 업데이트</h2>
@@ -1610,6 +1618,11 @@ async function renderSettings() {
       </div>
       <div class="card">
         <h2>단축키</h2>
+        <p class="muted">어디서든 단축키는 다른 프로그램(카톡, 엑셀 등)을 쓰는 중에도 됩니다. 칸을 누르고 원하는 키 조합을 그대로 누르면 바뀝니다.</p>
+        <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="hk-new" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-new">끄기</button></div>
+        <div class="row hk-row"><span class="lbl">빠른 검색</span><input id="hk-search" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-search">끄기</button></div>
+        <div class="row"><button id="hk-save" class="btn-primary small">단축키 저장</button><button id="hk-default" class="mini">처음대로 (${HK_DEFAULT.new_memo} · ${HK_DEFAULT.search})</button><span id="hk-msg" class="muted"></span></div>
+        <p class="muted" style="margin-top:10px">이 프로그램 창 안에서만 되는 단축키</p>
         <ul class="keys">
           <li><kbd>Ctrl</kbd> + <kbd>K</kbd> 빠른 검색</li>
           <li><kbd>Ctrl</kbd> + <kbd>N</kbd> 새 고객 등록</li>
@@ -1825,8 +1838,75 @@ async function renderSettings() {
     const list = await listBackups(bkInp.value).catch(() => []);
     const last = await lastBackup();
     $("#bk-msg").textContent = last ? `마지막 백업 ${last} · 보관 중 ${list.length}개` : "아직 백업한 적이 없습니다";
+    await drawBkList();
+  };
+  // 백업 되살리기
+  const drawBkList = async () => {
+    const list = await listBackups(bkInp.value).catch(() => []);
+    $("#bk-list").innerHTML = list.length
+      ? `<table class="t"><tbody>${list
+          .map((f) => `<tr><td>${esc(backupLabel(f.name))}</td><td class="muted">${(f.size / 1024 / 1024).toFixed(1)}MB</td><td style="text-align:right"><button class="mini" data-bk-restore="${esc(f.path)}">되살리기</button></td></tr>`)
+          .join("")}</tbody></table>`
+      : `<div class="muted">아직 백업이 없습니다</div>`;
+    $$<HTMLButtonElement>("[data-bk-restore]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        if (!armTwice(b, "한 번 더 누르면 되살립니다")) return;
+        b.disabled = true;
+        b.textContent = "되살리는 중…";
+        flushCurrent?.();
+        try {
+          await restoreFrom(b.dataset.bkRestore!);
+        } catch (e) {
+          toast(`되살리지 못했습니다: ${e}`, true);
+          b.disabled = false;
+          b.textContent = "되살리기";
+        }
+      }),
+    );
   };
   await bkInfo();
+  // PC 켜면 자동 실행
+  const asBox = $<HTMLInputElement>("#autostart");
+  asBox.checked = await autostartGet();
+  asBox.addEventListener("change", async () => {
+    try {
+      await autostartSet(asBox.checked);
+      toast(asBox.checked ? "PC를 켜면 자동으로 켜집니다" : "자동 실행을 껐습니다");
+    } catch (e) {
+      asBox.checked = !asBox.checked;
+      toast(`바꾸지 못했습니다: ${e}`, true);
+    }
+  });
+  // 어디서든 단축키
+  const hkNew = $<HTMLInputElement>("#hk-new");
+  const hkSearch = $<HTMLInputElement>("#hk-search");
+  const hk = await hotkeys();
+  hkNew.value = hk.new_memo;
+  hkSearch.value = hk.search;
+  for (const inp of [hkNew, hkSearch]) {
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const c = comboOf(e);
+      if (c) inp.value = c;
+    });
+  }
+  $$<HTMLButtonElement>("[data-hk-clear]").forEach((b) => b.addEventListener("click", () => ($<HTMLInputElement>("#" + b.dataset.hkClear).value = "")));
+  $("#hk-default").addEventListener("click", () => {
+    hkNew.value = HK_DEFAULT.new_memo;
+    hkSearch.value = HK_DEFAULT.search;
+  });
+  $("#hk-save").addEventListener("click", async () => {
+    if (hkNew.value && hkNew.value === hkSearch.value) return toast("두 단축키가 같습니다", true);
+    try {
+      await saveHotkeys(hkNew.value, hkSearch.value);
+      $("#hk-msg").textContent = "저장했습니다";
+    } catch (e) {
+      $("#hk-msg").textContent = "";
+      toast(`이 조합은 쓸 수 없습니다 (다른 프로그램이 쓰는 중일 수 있음): ${e}`, true);
+    }
+  });
   $("#save-bk-dir").addEventListener("click", async () => {
     if (!bkInp.value.trim()) return toast("백업 폴더 위치를 입력해 주세요", true);
     await setBackupDir(bkInp.value);
@@ -1919,6 +1999,17 @@ window.addEventListener("beforeunload", () => {
     }
     await go({ kind: "dash" });
     await restoreStickies();
+    // PC 켜면 자동 실행(처음 한 번 켜 둠) · 어디서든 단축키
+    void startExtras({
+      newMemo: () => void newStickyNote(),
+      search: async () => {
+        if (state.view.kind === "detail") await go({ kind: "list" });
+        const s = $<HTMLInputElement>("#search");
+        s.focus();
+        s.select();
+      },
+      error: (m) => toast(m, true),
+    });
     // 자동 백업: 켠 뒤 15초 뒤, 그 뒤 1시간마다 "오늘 백업했는지" 확인 (하루 한 번만 실제로 복사)
     const backupTick = () => void backupIfNeeded((m) => toast(m, true));
     window.setTimeout(backupTick, 15000);

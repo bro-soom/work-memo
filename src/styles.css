@@ -664,3 +664,12 @@ td .deal, .settle-split .deal { margin-left: 0; }
 .settle-t tbody.sum td { font-weight: 700; border-bottom: 0; border-top: 1px solid var(--line); }
 .settle-t tbody.plan td { background: #f6f8ff; color: var(--ink2); }
 .settle-t tbody.sum.plan td { color: var(--ink); }
+
+/* 설정: 백업 되살리기 · 어디서든 단축키 */
+.bk-h { margin: 16px 0 4px; font-size: 13px; font-weight: 700; }
+.bk-list { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.bk-list .t td { padding: 4px 10px; }
+.hk-row .lbl { width: 84px; }
+.hk { width: 160px; height: 26px; border: 1px solid var(--input-line); border-radius: 4px; padding: 0 8px; background: #fafbfc; font-weight: 700; cursor: pointer; }
+.hk:focus { outline: 2px solid var(--blue); background: #fff; }
+.row .hk { flex: 0 0 180px; }
