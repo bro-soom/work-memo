@@ -33,7 +33,19 @@ export async function renameStatus(oldName: string, newName: string): Promise<vo
   await db.execute("UPDATE boards SET status = $1 WHERE status = $2", [newName, oldName]);
 }
 
-export async function openDb(): Promise<void> {
+/** reuse: 스티커 창용. 관리 창이 이미 열어 둔 연결(WAL)을 그대로 씀 → 창이 빨리 열림.
+    연결이 없으면(관리 창보다 먼저 뜬 경우) 아래 원래 방식으로 엶 */
+export async function openDb(reuse = false): Promise<void> {
+  if (reuse) {
+    try {
+      db = Database.get("sqlite:work-memo.db");
+      await db.select("SELECT 1");
+      await loadStatuses();
+      return;
+    } catch {
+      /* 원래 방식으로 */
+    }
+  }
   db = await Database.load("sqlite:work-memo.db");
   // 저장 속도: 연결을 WAL 저장 방식으로 바꿔 끼움 (fastdb.rs). 실패해도 원래 방식으로 계속
   await invoke("db_tune").catch(() => {});
