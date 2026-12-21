@@ -157,8 +157,9 @@ function confirmBar(text: string, okLabel: string): Promise<boolean> {
 }
 
 /** 제목줄 끌기 예비 방법: 크롬 원격 데스크톱·터치 화면처럼 윈도우 기본 끌기(start_dragging)가 안 먹는 경우.
- *  기본 끌기가 되면 창이 마우스를 가져가서 여기로는 움직임이 안 오고, 안 되면 움직임이 계속 오므로 그때 직접 창을 옮김.
- *  터치는 기본 끌기가 아예 시작되지 않으므로 항상 직접 옮김 */
+ *  기본 끌기가 되면 창이 마우스를 가져가서 여기로는 움직임이 안 오고, 안 되면 움직임이 계속 오므로 그때 옮김.
+ *  마우스는 프로그램(extras.rs drag_follow)이 버튼을 뗄 때까지 커서를 따라 창을 옮김 (화면 이벤트로 옮기면 덜덜 떨림).
+ *  터치는 기본 끌기가 아예 시작되지 않으므로 화면 이벤트로 직접 옮김 */
 let manualDragging = false;
 let manualDragHook: ((x: number, y: number, done: boolean) => void) | null = null;
 function dragFallback() {
@@ -195,6 +196,12 @@ function dragFallback() {
       const dx = e.screenX - st.sx;
       const dy = e.screenY - st.sy;
       if (!st.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+      // 마우스: 프로그램이 커서를 직접 따라가며 옮김 (부드러움, 진행 보드 넣기는 기존 방식 그대로)
+      if (e.pointerType === "mouse") {
+        if (!st.moved) void invoke("drag_follow").catch(() => {});
+        st.moved = true;
+        return;
+      }
       st.moved = true;
       manualDragging = true;
       const cur = st;
@@ -214,7 +221,7 @@ function dragFallback() {
     const cur = st;
     if (!cur || e.pointerId !== cur.pid) return;
     st = null;
-    if (cur.moved) {
+    if (cur.moved && e.pointerType !== "mouse") {
       const p = await cur.pos;
       manualDragHook?.(e.screenX * p.f, e.screenY * p.f, true);
     }

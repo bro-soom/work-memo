@@ -476,6 +476,7 @@ pub fn run() {
             extras::restore_backup,
             extras::set_hit_rects,
             extras::drag_cursor,
+            extras::drag_follow,
             fastdb::db_tune,
             update::check_update,
             update::install_update,
