@@ -426,3 +426,17 @@ body.sticky.peek {
   word-break: break-all;
   user-select: text;
 }
+
+/* 진행 보드: 맨 위 줄 없앰 (버튼은 칸의 ⋯ 메뉴로, 보드 옮기기는 칸 제목 왼쪽 ⠿) */
+body.sticky.kanban > #app > .bar { display: none; }
+.kb-grip {
+  flex: none;
+  width: 14px;
+  margin-left: -6px;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.45);
+  cursor: move;
+  user-select: none;
+}
+.kb-grip:hover { color: rgba(0, 0, 0, 0.8); }

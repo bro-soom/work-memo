@@ -721,14 +721,14 @@ async function kanbanView() {
           .join("");
         return `<section class="kb-col" data-bid="${b.id}" style="--bar:${c.bar};--body:${c.body};--row:${c.row}">
           <header class="kb-head" draggable="true" title="끌어서 칸 순서 바꾸기 · 이름 두 번 눌러 바꾸기">
-            <span class="kb-t">${esc(b.title)}</span><span class="kb-n">${lists[i].length}</span>
+            <span class="kb-grip" data-tauri-drag-region draggable="false" title="끌어서 보드 옮기기">⠿</span><span class="kb-t">${esc(b.title)}</span><span class="kb-n">${lists[i].length}</span>
             <button class="ic" data-add="${b.id}" title="이 칸에 새 고객 메모">＋</button>
             <button class="ic" data-more="${b.id}" title="칸 설정">⋯</button>
           </header>
           <ul class="kb-list">${rows}<li class="drop-end" aria-hidden="true"></li></ul>
         </section>`;
       })
-      .join("") || `<p class="s-empty">칸이 없습니다. 위 '＋ 칸 추가'로 만드세요.</p>`;
+      .join("") || `<p class="s-empty">칸이 없습니다. <button class="ic kb-txt" data-addcol>＋ 칸 추가</button></p>`;
     colsEl.querySelectorAll<HTMLElement>(".kb-col").forEach((c) => {
       const st = keepScroll.get(c.dataset.bid);
       if (st) c.querySelector(".kb-list")!.scrollTop = st;
@@ -771,6 +771,7 @@ async function kanbanView() {
   let ct: number | undefined;
   colsEl.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
+    if (t.closest("[data-addcol]")) return void document.querySelector<HTMLButtonElement>("#kb-addcol")!.click();
     const add = t.closest<HTMLElement>("[data-add]");
     if (add) return void newNoteIn(Number(add.dataset.add));
     const more = t.closest<HTMLElement>("[data-more]");
@@ -840,6 +841,10 @@ async function kanbanView() {
     if (!b) return;
     const r = anchor.getBoundingClientRect();
     menu(r.left - 120, r.bottom, [
+      { label: "＋ 새 칸 추가", run: () => document.querySelector<HTMLButtonElement>("#kb-addcol")!.click() },
+      { label: "보드 작게 내리기", run: () => void win.minimize() },
+      { label: "보드 닫기", run: () => document.querySelector<HTMLButtonElement>("#close")!.click() },
+      "-",
       { label: "이름 바꾸기", run: () => renameCol(anchor.closest(".kb-col")!.querySelector<HTMLElement>(".kb-t")!) },
       {
         label: "색 바꾸기",
@@ -916,8 +921,12 @@ async function kanbanView() {
   // 끌어서 옮기기: 고객 줄(칸 안 순서·다른 칸으로), 칸 머리(칸 순서), 카톡 글(새 메모)
   const clearOver = () => colsEl.querySelectorAll(".over, .over-col").forEach((x) => x.classList.remove("over", "over-col"));
   let dragKind: "note" | "col" | "" = "";
+  // ⠿(보드 옮기기)를 잡고 끌 때는 칸 순서 바꾸기가 시작되지 않게
+  let gripDown = false;
+  colsEl.addEventListener("mousedown", (e) => (gripDown = !!(e.target as HTMLElement).closest(".kb-grip")), true);
   colsEl.addEventListener("dragstart", (e) => {
     const t = e.target as HTMLElement;
+    if (gripDown) return void e.preventDefault();
     if (!e.dataTransfer) return;
     const head = t.closest<HTMLElement>(".kb-head");
     if (head) {
