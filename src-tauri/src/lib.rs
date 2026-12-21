@@ -94,7 +94,7 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
 #[cfg(windows)]
 fn no_window_animation(w: &tauri::WebviewWindow) {
     #[link(name = "dwmapi")]
-    extern "system" {
+    unsafe extern "system" {
         fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const core::ffi::c_void, size: u32) -> i32;
     }
     const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
