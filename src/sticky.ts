@@ -901,7 +901,8 @@ async function kanbanView(only = 0) {
     });
   }
 
-  async function colMenu(bid: number, anchor: HTMLElement) {
+  /** 칸 ⋯ 메뉴. at이 있으면 그 자리(칸 제목 오른쪽 클릭한 곳)에 띄움 */
+  async function colMenu(bid: number, anchor: HTMLElement, at?: { x: number; y: number }) {
     const b = await getBoard(bid);
     if (!b) return;
     const r = anchor.getBoundingClientRect();
@@ -918,7 +919,7 @@ async function kanbanView(only = 0) {
           { label: "보드 작게 내리기", run: () => void win.minimize() },
           { label: "보드 닫기", run: () => document.querySelector<HTMLButtonElement>("#close")!.click() },
         ];
-    menu(r.left - 120, r.bottom, [
+    menu(at ? at.x : r.left - 120, at ? at.y : r.bottom, [
       ...top,
       "-",
       { label: "이름 바꾸기", run: () => renameCol(anchor.closest(".kb-col")!.querySelector<HTMLElement>(".kb-t")!) },
@@ -980,6 +981,13 @@ async function kanbanView(only = 0) {
 
   // 오른쪽 클릭: 메모 열기·다른 칸으로·빼기·삭제
   colsEl.addEventListener("contextmenu", async (e) => {
+    // 칸 제목 오른쪽 클릭 = ⋯ 버튼과 같은 메뉴
+    const head = (e.target as HTMLElement).closest<HTMLElement>(".kb-col[data-bid] .kb-head");
+    if (head) {
+      e.preventDefault();
+      const more = head.querySelector<HTMLElement>("[data-more]")!;
+      return void colMenu(Number(more.dataset.more), more, { x: e.clientX, y: e.clientY });
+    }
     const li = (e.target as HTMLElement).closest<HTMLLIElement>("li[data-id]");
     if (!li) return;
     e.preventDefault();
