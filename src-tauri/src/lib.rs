@@ -352,6 +352,11 @@ fn migrations() -> Vec<Migration> {
         description: "trash",
         sql: include_str!("../migrations/008_trash.sql"),
         kind: MigrationKind::Up,
+    }, Migration {
+        version: 9,
+        description: "board_detach",
+        sql: include_str!("../migrations/009_detach.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 

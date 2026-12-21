@@ -19,6 +19,8 @@ export interface Board {
   h: number;
   is_open: number;
   sort: number;
+  /** 1 = 진행 보드에서 떼어 내어 따로 창으로 둔 칸 */
+  detached: number;
 }
 
 export interface Note {
@@ -91,7 +93,7 @@ export async function createBoard(title: string, color = "yellow", x?: number, y
   return Number(r.lastInsertId);
 }
 
-const BOARD_COLS = ["title", "status", "color", "x", "y", "w", "h", "is_open", "sort"];
+const BOARD_COLS = ["title", "status", "color", "x", "y", "w", "h", "is_open", "sort", "detached"];
 export async function updateBoard(id: number, patch: Partial<Board>): Promise<void> {
   const keys = Object.keys(patch).filter((k) => BOARD_COLS.includes(k));
   if (!keys.length) return;

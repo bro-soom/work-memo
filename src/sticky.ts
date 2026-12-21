@@ -1,6 +1,6 @@
 /* 바탕화면에 띄우는 스티커 메모 창과 목록 메모 창 */
 import { getCurrentWindow, LogicalSize, LogicalPosition } from "@tauri-apps/api/window";
-import { emitTo } from "@tauri-apps/api/event";
+import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { normalizeScheduleText } from "./schedule";
@@ -27,7 +27,7 @@ import {
 } from "./notes-db";
 import type { Note, Board } from "./notes-db";
 import { parseNote } from "./parse";
-import { openNoteWindow, preparePeekWindow, notifyChanged, CHANGED } from "./windows";
+import { openNoteWindow, preparePeekWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
 import { STATUSES } from "./types";
 
 const win = getCurrentWindow();
@@ -158,7 +158,7 @@ function dropOnBoard(id: number) {
     const t = e as MouseEvent;
     grabbing = t.button === 0 && !!(t.target as HTMLElement).closest("[data-tauri-drag-region]");
   });
-  const send = (x: number, y: number, done: boolean) => emitTo("kanban", "wm-sticky-drag", { id, x, y, done }).catch(() => {});
+  const send = (x: number, y: number, done: boolean) => emit("wm-sticky-drag", { id, x, y, done }).catch(() => {}); // 진행 보드·떼어 낸 칸 창 모두에
   win.onMoved(() => {
     if (!grabbing || polling) return;
     polling = true;
@@ -724,8 +724,10 @@ function clickThrough() {
   later();
 }
 
-async function kanbanView() {
+/** 진행 보드. only가 있으면 보드에서 떼어 낸 그 칸 하나만 보여 주는 창 (라벨 col-칸번호) */
+async function kanbanView(only = 0) {
   document.body.classList.add("kanban");
+  const me = win.label;
   applyColor("yellow");
   app.innerHTML = `
     <div class="bar" data-tauri-drag-region>
@@ -740,20 +742,26 @@ async function kanbanView() {
   /** 팝업이 방금 닫힌 메모 (같은 줄을 다시 눌러 닫을 때 바로 다시 열리지 않게) */
   let peekClosed = { id: 0, at: 0 };
   await listen("wm-peek-closed", (e) => {
-    peekClosed = { id: Number((e.payload as { id: number }).id), at: Date.now() };
+    const p = e.payload as { id: number; to: string };
+    if (p.to === me) peekClosed = { id: Number(p.id), at: Date.now() };
   });
   // 팝업을 열자마자 한 번 더 누르면(두 번 누르기) 팝업이 알려 줌 → 그 자리에 스티커로 열기
   await listen("wm-peek-open", (e) => {
-    const nid = Number((e.payload as { id: number }).id);
-    const li = colsEl.querySelector<HTMLElement>(`li[data-id="${nid}"]`);
+    const p = e.payload as { id: number; to: string };
+    if (p.to !== me) return;
+    const li = colsEl.querySelector<HTMLElement>(`li[data-id="${p.id}"]`);
     if (li) void openAtRow(li);
-    else void openNoteWindow(nid);
+    else void openNoteWindow(p.id);
   });
   void preparePeekWindow().catch(() => {});
 
   async function render() {
     await loadAliases();
-    const boards = await listBoards();
+    const all = await listBoards();
+    // 떼어 낸 칸은 보드에서 빼고 자기 창에만
+    const boards = only ? all.filter((b) => b.id === only) : all.filter((b) => !b.detached);
+    if (only && !boards.length) return void win.destroy(); // 칸이 지워졌으면 창도 닫음
+    if (only && !boards[0].detached) return void win.destroy(); // 다른 곳에서 다시 붙였으면 닫음
     const custs = new Map((await allCustomers()).map((c) => [c.id, c]));
     const lists = await Promise.all(boards.map((b) => notesOfBoard(b.id)));
     const total = lists.reduce((n, l) => n + l.length, 0);
@@ -841,7 +849,7 @@ async function kanbanView() {
       // 이미 스티커 창으로 열려 있는 메모는 그 창을 앞으로 (두 곳에서 고치다 내용이 엇갈리지 않게)
       if ((await getNote(nid))?.is_open) return void openNoteWindow(nid);
       const at = await rowScreen(li);
-      await emitTo("peek", "wm-peek-show", { id: nid, x: at.x, y: at.y }).catch(() => {});
+      await emitTo("peek", "wm-peek-show", { id: nid, x: at.x, y: at.y, from: me }).catch(() => {});
     })();
   });
   colsEl.addEventListener("dblclick", (e) => {
@@ -897,10 +905,21 @@ async function kanbanView() {
     const b = await getBoard(bid);
     if (!b) return;
     const r = anchor.getBoundingClientRect();
+    const top = only
+      ? [
+          { label: "보드에 다시 붙이기", run: () => void attachCol(bid) },
+          { label: "◀ 앞 칸으로 (대시보드 순서)", run: () => void moveCol(bid, -1) },
+          { label: "▶ 뒤 칸으로 (대시보드 순서)", run: () => void moveCol(bid, 1) },
+          { label: "칸 작게 내리기", run: () => void win.minimize() },
+        ]
+      : [
+          { label: "이 칸 떼어 내기 (따로 두기)", run: () => void detachCol(bid, anchor.closest<HTMLElement>(".kb-col")!) },
+          { label: "＋ 새 칸 추가", run: () => document.querySelector<HTMLButtonElement>("#kb-addcol")!.click() },
+          { label: "보드 작게 내리기", run: () => void win.minimize() },
+          { label: "보드 닫기", run: () => document.querySelector<HTMLButtonElement>("#close")!.click() },
+        ];
     menu(r.left - 120, r.bottom, [
-      { label: "＋ 새 칸 추가", run: () => document.querySelector<HTMLButtonElement>("#kb-addcol")!.click() },
-      { label: "보드 작게 내리기", run: () => void win.minimize() },
-      { label: "보드 닫기", run: () => document.querySelector<HTMLButtonElement>("#close")!.click() },
+      ...top,
       "-",
       { label: "이름 바꾸기", run: () => renameCol(anchor.closest(".kb-col")!.querySelector<HTMLElement>(".kb-t")!) },
       {
@@ -932,6 +951,31 @@ async function kanbanView() {
         },
       },
     ]);
+  }
+
+  /** 칸 떼어 내기: 지금 자리 그대로 따로 창으로 */
+  async function detachCol(bid: number, colEl: HTMLElement) {
+    const at = await rowScreen(colEl);
+    const r = colEl.getBoundingClientRect();
+    await updateBoard(bid, { detached: 1, x: at.x, y: at.y, w: Math.max(200, Math.round(r.width) + 8), h: 520 });
+    await openColWindow(bid);
+    notifyChanged("all");
+  }
+  /** 떼어 낸 칸을 보드에 다시 붙임 (보드 순서 자리로) */
+  async function attachCol(bid: number) {
+    await updateBoard(bid, { detached: 0 });
+    notifyChanged("all");
+    await win.destroy();
+  }
+  /** 칸 순서 바꾸기 (대시보드 진행 칸 순서) */
+  async function moveCol(bid: number, dir: number) {
+    const ids = (await listBoards()).map((b) => b.id);
+    const i = ids.indexOf(bid);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return toast(dir < 0 ? "맨 앞 칸입니다" : "맨 뒤 칸입니다");
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    for (let k = 0; k < ids.length; k++) await updateBoard(ids[k], { sort: k + 1 });
+    notifyChanged("all");
   }
 
   // 오른쪽 클릭: 메모 열기·다른 칸으로·빼기·삭제
@@ -990,7 +1034,7 @@ async function kanbanView() {
     // 칸 위가 아니어도 칸 바로 아래 빈 곳이면 그 칸으로 (칸 길이가 고객 수만큼이라서)
     const col = [...colsEl.querySelectorAll<HTMLElement>(".kb-col[data-bid]")].find((c) => {
       const r = c.getBoundingClientRect();
-      return cx >= r.left && cx <= r.right && cy >= r.top;
+      return cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom + 160;
     });
     if (!col) return;
     if (!p.done) return col.classList.add("over-col");
@@ -1107,11 +1151,12 @@ async function kanbanView() {
 
   document.querySelector("#kb-min")!.addEventListener("click", () => win.minimize());
   document.querySelector("#close")!.addEventListener("click", async () => {
-    await setSetting("kanban_open", "0");
+    // 떼어 낸 칸 창은 닫기만 (다음에 진행 보드를 열 때 같은 자리에 다시 열림)
+    if (!only) await setSetting("kanban_open", "0");
     await win.destroy();
   });
 
-  rememberGeometry((g) => setSetting("kanban_geo", JSON.stringify(g)));
+  rememberGeometry((g) => (only ? updateBoard(only, g) : setSetting("kanban_geo", JSON.stringify(g))));
   await listen(CHANGED, (e) => {
     if ((e.payload as { kind: string }).kind !== "font") rerender();
   });
@@ -1127,6 +1172,7 @@ async function peekView() {
   app.innerHTML = `<textarea class="pk" spellcheck="false"></textarea>`;
   const ta = document.querySelector<HTMLTextAreaElement>(".pk")!;
   let id = 0;
+  let from = "kanban";
   let shownAt = 0;
   let shown = false;
   let t: number | undefined;
@@ -1150,18 +1196,20 @@ async function peekView() {
     await save();
     if (shown) return; // 그 사이 다른 줄을 눌러 다시 띄웠으면 그대로
     await win.hide().catch(() => {});
-    await emitTo("kanban", "wm-peek-closed", { id }).catch(() => {});
+    await emitTo(from, "wm-peek-closed", { id, to: from }).catch(() => {});
   };
   // 띄우자마자 또 누르면 = 보드에서 두 번 누른 것 → 스티커로 열기
   ta.addEventListener("mousedown", (e) => {
     if (Date.now() - shownAt > 450) return;
     e.preventDefault();
     const nid = id;
-    void hide().then(() => emitTo("kanban", "wm-peek-open", { id: nid }));
+    const to = from;
+    void hide().then(() => emitTo(to, "wm-peek-open", { id: nid, to }));
   });
   await listen("wm-peek-show", async (e) => {
-    const p = e.payload as { id: number; x: number; y: number };
+    const p = e.payload as { id: number; x: number; y: number; from?: string };
     if (shown) await save();
+    from = p.from || "kanban";
     const n = await getNote(p.id);
     if (!n) return;
     id = p.id;
@@ -1223,7 +1271,7 @@ export async function startSticky(params: URLSearchParams) {
     if (params.get("peek")) return void (await peekView());
     if (params.get("note")) await noteView(Number(params.get("note")));
     else if (params.get("board")) await boardView(Number(params.get("board")));
-    else if (params.get("kanban")) await kanbanView();
+    else if (params.get("kanban")) await kanbanView(Number(params.get("only")) || 0);
     escToClose();
   } catch (e) {
     app.innerHTML = `<p class="s-empty">열지 못했습니다: ${esc(e)}</p>`;
