@@ -1,4 +1,5 @@
 /* 바탕화면에 띄우는 스티커 메모 창과 목록 메모 창 */
+import { toggleMark, addBox } from "./marks";
 import { getCurrentWindow, LogicalSize, LogicalPosition } from "@tauri-apps/api/window";
 import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
@@ -290,20 +291,10 @@ async function noteView(id: number) {
   });
   window.addEventListener("beforeunload", () => void save());
 
-  // □ ↔ ▣ : 그 줄을 두 번 누르면 바뀜
-  ta.addEventListener("dblclick", () => {
-    const v = ta.value;
-    const pos = ta.selectionStart;
-    const start = v.lastIndexOf("\n", pos - 1) + 1;
-    const ch = v[start];
-    const swap: Record<string, string> = { "□": "▣", "▣": "□", "☐": "▣", "■": "□" };
-    if (!swap[ch]) return;
-    ta.value = v.slice(0, start) + swap[ch] + v.slice(start + 1);
-    ta.setSelectionRange(pos, pos);
-    ta.dispatchEvent(new Event("input"));
-  });
+  // □ ↔ ▣ : 그 줄을 두 번 누르면 바뀜 (Ctrl+Z로 되돌리기 가능)
+  ta.addEventListener("dblclick", () => toggleMark(ta, "dblclick"));
 
-  // Ctrl+S: 바로 저장, Ctrl+B: 줄 앞에 □ 넣기
+  // Ctrl+S: 바로 저장, Ctrl+Enter: □ 넣기/체크, Ctrl+B: 줄 앞에 □ 넣기
   ta.addEventListener("keydown", (e) => {
     if (e.ctrlKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
@@ -311,31 +302,11 @@ async function noteView(id: number) {
       fixSchedule();
       save();
     } else if (e.ctrlKey && e.key === "Enter") {
-      // Ctrl+Enter: 줄 앞 표시 없음 → □, □ → ▣(체크), ▣ → □
       e.preventDefault();
-      const v = ta.value;
-      const pos = ta.selectionStart;
-      const start = v.lastIndexOf("\n", pos - 1) + 1;
-      const ch = v[start];
-      if (ch === "□" || ch === "☐") {
-        ta.value = v.slice(0, start) + "▣" + v.slice(start + 1);
-        ta.setSelectionRange(pos, pos);
-      } else if (ch === "▣" || ch === "■") {
-        ta.value = v.slice(0, start) + "□" + v.slice(start + 1);
-        ta.setSelectionRange(pos, pos);
-      } else {
-        ta.value = v.slice(0, start) + "□ " + v.slice(start);
-        ta.setSelectionRange(pos + 2, pos + 2);
-      }
-      ta.dispatchEvent(new Event("input"));
+      toggleMark(ta, "ctrl-enter");
     } else if (e.ctrlKey && e.key.toLowerCase() === "b") {
       e.preventDefault();
-      const v = ta.value;
-      const pos = ta.selectionStart;
-      const start = v.lastIndexOf("\n", pos - 1) + 1;
-      ta.value = v.slice(0, start) + "□ " + v.slice(start);
-      ta.setSelectionRange(pos + 2, pos + 2);
-      ta.dispatchEvent(new Event("input"));
+      addBox(ta);
     }
   });
 

@@ -1,3 +1,4 @@
+import { toggleMark } from "./marks";
 import {
   openDb,
   clearFakeOnce,
@@ -1223,23 +1224,6 @@ async function restoreStickies() {
 /* ================= 고객 상세 ================= */
 /* 왼쪽: 이 고객의 스티커 메모(원본 그대로, 여러 개면 나란히) / 오른쪽: 메모 밖 정보 */
 
-/** 스티커 메모 줄 앞 표시 바꾸기 (스티커 창과 같은 규칙) */
-function toggleMark(ta: HTMLTextAreaElement, mode: "ctrl-enter" | "dblclick") {
-  const v = ta.value;
-  const pos = ta.selectionStart;
-  const start = v.lastIndexOf("\n", pos - 1) + 1;
-  const ch = v[start];
-  if (ch === "□" || ch === "☐") ta.value = v.slice(0, start) + "▣" + v.slice(start + 1);
-  else if (ch === "▣" || ch === "■") ta.value = v.slice(0, start) + "□" + v.slice(start + 1);
-  else if (mode === "ctrl-enter") {
-    ta.value = v.slice(0, start) + "□ " + v.slice(start);
-    ta.setSelectionRange(pos + 2, pos + 2);
-    ta.dispatchEvent(new Event("input"));
-    return;
-  } else return;
-  ta.setSelectionRange(pos, pos);
-  ta.dispatchEvent(new Event("input"));
-}
 
 function pickColor(anchor: HTMLElement, current: string, onPick: (k: string) => void) {
   document.querySelector(".s-pop")?.remove();
