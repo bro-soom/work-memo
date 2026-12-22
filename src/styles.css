@@ -791,6 +791,7 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .settings .alias-t tbody td:first-child, .settings .alias-t tbody td:nth-child(2) { width: 1%; white-space: nowrap; }
 .settings .alias-t .pds { display: flex; align-items: center; gap: 4px; margin: 1px 2px 3px; }
 .settings .alias-t .pds .mini { padding: 1px 6px; font-size: 11px; }
+.pd-ask { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin: 2px 2px 5px; padding: 5px 8px; border: 1px solid #f0d9a0; border-radius: 6px; background: #fffaf0; font-size: 12px; }
 .settings .alias-t .row { margin: 0; flex-wrap: nowrap; }
 .settings .st-line { margin: 8px 0 0; }
 .settings .font-preview { margin-top: 6px; padding: 6px 10px; }

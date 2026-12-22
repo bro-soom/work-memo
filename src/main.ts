@@ -2190,8 +2190,29 @@ async function renderSettings() {
     );
     $$<HTMLInputElement>("[data-direct]").forEach((cb) =>
       cb.addEventListener("change", async () => {
-        await setDirect(cb.dataset.direct!, cb.checked);
-        toast(`${cb.dataset.direct}: ${cb.checked ? "오늘 접수한 건부터 직접으로" : "오늘까지 접수한 건은 직접, 내일부터는 중개로"} 표시합니다`);
+        const n = cb.dataset.direct!;
+        const open = (periods.get(n) ?? []).findIndex((p) => !p.to);
+        // 끌 때: 담당이 끝난 것인지, 잘못 체크한 것인지 물어봄 (오늘 켠 것은 물을 것 없이 지워짐)
+        if (!cb.checked && open >= 0 && periods.get(n)![open].from !== today()) {
+          cb.checked = true; // 고를 때까지는 그대로
+          const cell = cb.closest("tr")!.lastElementChild!;
+          if (cell.querySelector(".pd-ask")) return;
+          const ask = document.createElement("div");
+          ask.className = "pd-ask";
+          ask.innerHTML = `<b>직접 체크를 끕니다</b><button class="mini" data-a="end">담당이 끝남 (지난 건은 직접으로 남김)</button><button class="mini" data-a="del">직접 한 적 없음 (모두 중개로)</button><button class="mini" data-a="no">취소</button>`;
+          cell.prepend(ask);
+          ask.addEventListener("click", async (e) => {
+            const a = (e.target as HTMLElement).dataset.a;
+            if (!a) return;
+            if (a === "end") await setDirect(n, false);
+            if (a === "del") await deletePeriod(n, open);
+            if (a !== "no") toast(a === "end" ? `${n}: 오늘까지 접수한 건은 직접, 내일부터는 중개로 표시합니다` : `${n}: 직접 기록을 지웠습니다`);
+            await drawAliases();
+          });
+          return;
+        }
+        await setDirect(n, cb.checked);
+        toast(cb.checked ? `${n}: 오늘 접수한 건부터 직접으로 표시합니다` : `${n}: 직접 표시를 없앴습니다`);
         await drawAliases();
       }),
     );
