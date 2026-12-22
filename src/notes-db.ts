@@ -409,7 +409,7 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
   set("kcb", parsed.kcb);
   set("referrer", parsed.referrer);
   set("provider", parsed.providers.join(", ")); // 담제 = 둘째·셋째 줄 사람
-  set("wrapper", parsed.referrer); // 래퍼 ("○○ 팀장 소개"). 소개자는 첫 줄 괄호 = partner
+  set("wrapper", parsed.referrer); // 소개자(래퍼) = "○○ 팀장 소개". 접수자는 첫 줄 괄호 = partner
   set("addr_jibun", parsed.addr_jibun);
   set("addr_road", parsed.addr_road);
   set("kb_price", parsed.kb_price);

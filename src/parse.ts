@@ -27,13 +27,13 @@ export interface Parsed {
   role: string;
   rrn: string;
   ownership: string;
-  /** 소개자 = 첫 줄 끝 괄호 속 이름 (12-22 숨형) */
+  /** 접수자 = 첫 줄 끝 괄호 속 이름 (12-22 숨형). 아침 보고를 받는 사람 */
   partner: string;
   phone: string;
   carrier: string;
   nice: string;
   kcb: string;
-  /** 래퍼 = "이래퍼 팀장 소개" 줄 또는 전화 다음 줄의 이름 (12-22 숨형) */
+  /** 소개자(래퍼) = "이래퍼 팀장 소개" 줄 또는 전화 다음 줄의 이름 (12-22 숨형) */
   referrer: string;
   addr_jibun: string;
   addr_road: string;
@@ -143,7 +143,7 @@ export function mdDate(m: number, d: number, year: number | null, base = new Dat
   return s(y);
 }
 
-/** 래퍼 이름에서 앞에 붙은 소속은 뺌: "신협 이래퍼 팀장" → "이래퍼 팀장" (같은 래퍼가 둘로 나뉘지 않게) */
+/** 소개자(래퍼) 이름에서 앞에 붙은 소속은 뺌: "신협 이래퍼 팀장" → "이래퍼 팀장" (같은 소개자가 둘로 나뉘지 않게) */
 export function wrapperName(s: string): string {
   const t = s.trim();
   return t.match(/(?:^|\s)([가-힣]{2,4}\s*(?:팀장|과장|대리|실장|부장|차장|주임|사원|이사|대표|본부장|지점장|매니저))$/)?.[1] ?? t;
@@ -224,7 +224,7 @@ export function parseNote(body: string): Parsed {
   let seenLender = false;
   let afterKb = false;
   let lastYear: number | null = null; // 메모에서 마지막으로 본 연도 (연도 없는 날짜에 붙임)
-  let phoneIdx = -1; // 전화 줄 위치 (바로 다음 줄이 래퍼)
+  let phoneIdx = -1; // 전화 줄 위치 (바로 다음 줄이 소개자)
   let ownPhone = false; // 고객 이름으로 시작하는 전화 줄에서 읽었는지
   const loans: string[] = [];
   const checkHits: Record<string, { done: boolean[]; notes: string[] }> = {};
@@ -265,7 +265,7 @@ export function parseNote(body: string): Parsed {
       const done = DONE_MARKS.includes(mark);
       const text = line.slice(1).trim();
       if (!done) p.todo++;
-      // "□ 이래퍼 팀장 소개": 표시가 있어도 '소개'로 끝나면 래퍼 ("소개비 입금", "소개자 확인" 같은 할 일은 아님)
+      // "□ 이래퍼 팀장 소개": 표시가 있어도 '소개'로 끝나면 소개자 ("소개비 입금", "소개자 확인" 같은 할 일은 아님)
       const intro = text.match(/^([가-힣][가-힣A-Za-z ·]{0,19}?)\s*소개$/);
       if (intro && !p.referrer) p.referrer = intro[1].trim();
       for (const [item, re] of CHECK_KEYWORDS) {
@@ -330,13 +330,13 @@ export function parseNote(body: string): Parsed {
       continue;
     }
 
-    // 전화 바로 다음 줄에 이름만 쓴 줄 = 래퍼 (예: "이래퍼 팀장")
+    // 전화 바로 다음 줄에 이름만 쓴 줄 = 소개자 (예: "이래퍼 팀장")
     if (i === phoneIdx + 1 && !p.referrer && /^[가-힣][가-힣A-Za-z ·]{0,19}$/.test(line) && !/소개/.test(line)) {
       p.referrer = line;
       continue;
     }
 
-    // 래퍼
+    // 소개자
     if (/소개/.test(line) && !p.referrer) {
       p.referrer = line.replace(/^[*\-·\s]+/, "").replace(/\s*소개.*$/, "").trim();
       continue;

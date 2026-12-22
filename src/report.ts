@@ -27,23 +27,23 @@ export function isReportTarget(c: Customer, colorKind?: string): boolean {
   return bnk && (i >= from || c.status === "기표");
 }
 
-/** 래퍼별로 묶기 */
-export function groupByWrapper(list: Customer[]): [string, Customer[]][] {
+/** 접수자(첫 줄 괄호)별로 묶기. 아침 보고는 접수자에게 함 (12-22 숨형) */
+export function groupByPartner(list: Customer[]): [string, Customer[]][] {
   const m = new Map<string, Customer[]>();
   for (const c of list) {
-    const k = c.wrapper.trim() || "(래퍼 없음)";
+    const k = c.partner.trim() || "(접수자 없음)";
     if (!m.has(k)) m.set(k, []);
     m.get(k)!.push(c);
   }
   return [...m.entries()];
 }
 
-/** 래퍼에게 보낼 카톡 문구 */
+/** 접수자에게 보낼 카톡 문구 */
 export function kakaoText(list: Customer[], rules: Rule[]): string {
   return `BNK>\n\n${list.map((c) => `${c.name} - ${reportStatus(c, rules)}`).join("\n")}\n\n이상입니다.`;
 }
 
-/** 내 메모용 전체 요약: "고객명 - 상태 / 래퍼" (래퍼별 빈 줄로 구분) */
+/** 내 메모용 전체 요약: "고객명 - 상태 / 접수자" (접수자별 빈 줄로 구분) */
 export function summaryText(groups: [string, Customer[]][]): string {
   return groups.map(([w, cs]) => cs.map((c) => `${c.name} - ${myStatus(c)} / ${w}`).join("\n")).join("\n\n");
 }

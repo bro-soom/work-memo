@@ -171,7 +171,7 @@ export async function deleteCustomer(id: number): Promise<number[]> {
 export function folderBaseName(c: Customer): string {
   const name = c.name.trim() || "이름없음";
   const prov = (c.provider || "").trim();
-  const intro = (c.partner || c.wrapper || c.referrer || "").trim(); // 소개자, 없으면 래퍼
+  const intro = (c.wrapper || c.referrer || "").trim();
   return name + (prov && prov !== name ? `, ${prov}` : "") + (intro ? ` (${intro})` : "");
 }
 
