@@ -241,6 +241,18 @@ export async function addHistoryOnce(customerId: number, date: string, text: str
   if (!r[0].n) await addHistory(customerId, date, text);
 }
 
+/** 여러 고객에게 한 번에 "연락함" 기록 (같은 날 같은 글이 있으면 건너뜀) + 최근 연락일 */
+export async function markContacted(ids: number[], date: string, text: string): Promise<void> {
+  const list = ids.filter(Number.isInteger).join(",");
+  if (!list) return;
+  await db.execute(
+    `INSERT INTO history (customer_id, date, text) SELECT id, $1, $2 FROM customers WHERE id IN (${list})
+       AND NOT EXISTS (SELECT 1 FROM history h WHERE h.customer_id = customers.id AND h.date = $1 AND h.text = $2)`,
+    [date, text],
+  );
+  await db.execute(`UPDATE customers SET last_contact = $1, updated_at = datetime('now','localtime') WHERE id IN (${list})`, [date]);
+}
+
 export async function deleteHistory(id: number): Promise<void> {
   await db.execute("DELETE FROM history WHERE id = $1", [id]);
 }

@@ -65,8 +65,10 @@ export async function customerColors(): Promise<Map<number, string>> {
   return new Map(r.map((x) => [x.customer_id, x.color]));
 }
 
-/** 구분: 메모 색(노랑·보라)이 있으면 그것, 아니면 진행 금융사로 자동 (BNK=직접, 나머지=중개). 빨강도 진행 금융사로 */
+/** 구분: 메모 색(노랑·보라)이 있으면 그것, 아니면 진행 금융사로 자동 (BNK=직접, 나머지=중개).
+ *  빨강(자건·반자건)은 중개가 아님 → BNK 건이면 직접, 아니면 구분 없이 '자건' 표시만 (12-22 숨형) */
 export function kindWithColor(c: Customer, color: string | undefined, aliases?: AliasMap): DealKind {
+  if (isOwn(color)) return dealKind(c.lender, aliases) === "직접" ? "직접" : "";
   return (color && COLOR_KIND[color]) || dealKind(c.lender, aliases);
 }
 
