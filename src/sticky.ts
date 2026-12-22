@@ -881,7 +881,9 @@ async function kanbanView(only = 0) {
             const p = parseNote(n.body);
             const name = (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
             const kind = cu ? kindWithColor(cu, n.color) : "";
-            const tag = kind === "중개" ? `<span class="kb-tag" title="중개 · ${esc(cu!.lender)}">${esc(shortLender(cu!.lender) || "중개")}</span>` : "";
+            // 내 담당이 아닌 금융사면 이름표. 자건(빨강)도 다른 금융사로 진행했으면 표시
+            const who = kind || "자건";
+            const tag = cu && kind !== "직접" && (kind || cu.lender) ? `<span class="kb-tag" title="${who}${cu.lender ? ` · ${esc(cu.lender)}` : ""}">${esc(shortLender(cu.lender) || who)}</span>` : "";
             // 칸 이름과 같은 상태 글은 겹치는 정보라 뺌
             const same = cu?.sub_status.replace(/\s/g, "") === b.title.replace(/\s/g, "");
             const sub = cu?.sub_status && !same ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";

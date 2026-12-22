@@ -609,7 +609,7 @@ async function renderDash() {
                         const same = c.sub_status.replace(/\s/g, "") === g.label.replace(/\s/g, "");
                         const sub = [c.wrapper || c.referrer, i === LAST || same ? "" : c.sub_status].filter(Boolean).join(" · ");
                         const ev = evOf.get(c.id) ?? [];
-                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c))).replace(/\(.\)$/, "<i>$&</i>")}</span>` : ""}${ev.map(evTag).join("")}${kindOf(c) === "중개" ? dealTag("중개", c.lender, shortLender(normLender(c.lender, aliases))) : ""}${ownTag(c)}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
+                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c))).replace(/\(.\)$/, "<i>$&</i>")}</span>` : ""}${ev.map(evTag).join("")}${kindOf(c) === "중개" ? dealTag("중개", c.lender, shortLender(normLender(c.lender, aliases))) : ""}${isOwn(noteColors.get(c.id)) ? dealTag("자건", c.lender, kindOf(c) === "직접" ? "" : shortLender(normLender(c.lender, aliases))) : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`

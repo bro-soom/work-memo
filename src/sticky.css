@@ -392,7 +392,7 @@ body.sticky.kanban > #app > .bar {
 }
 .kb-row {
   display: flex;
-  align-items: baseline;
+  align-items: center; /* 글꼴에 따라 이름표가 윗줄로 밀려 올라가지 않게 */
   gap: 4px;
   white-space: nowrap;
   overflow: hidden;
@@ -416,6 +416,7 @@ body.sticky.kanban > #app > .bar {
   background: #ffe2b8;
   border-radius: 3px;
   padding: 0 4px;
+  height: 14px;
   line-height: 14px;
 }
 .kb-r {
