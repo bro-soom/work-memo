@@ -44,6 +44,8 @@ import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, se
 import { deletePeriod, aliasKey, normLender,
   shortLender, dealAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
 import { refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
+import { copyText } from "./clip";
+import { guideText } from "./guide";
 import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -144,19 +146,6 @@ function dots(n: number) {
 /** 접수자 칸: 접수자 이름만. 이름이 없으면 자건 같은 관계만 보이고, "거래처"는 표시 안 함 (12-22 숨형) */
 function partnerText(c: Customer) {
   return c.partner || (c.relation === "거래처" ? "" : c.relation) || "-";
-}
-
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
-  }
 }
 
 /* ================= 바깥 틀: 왼쪽 메뉴 + 위 검색줄 ================= */
@@ -1638,7 +1627,7 @@ async function renderDetail(id: number) {
       <div class="dbar"><b class="who">${esc(who)} <span data-nwhere>${board ? `(${esc(board.title)})` : ""}</span></b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
         <button data-nnew title="새 메모">＋</button><button data-nfolder title="고객 서류 폴더 열기">폴더</button><button data-ncolor title="메모 색 바꾸기">색</button><button data-ndel title="이 메모 삭제">삭제</button></div>
       <textarea data-nbody spellcheck="false" style="${memoFont}">${esc(n.body)}</textarea>
-      <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span></div>
+      <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span><button class="guide" data-nguide title="직접 건의 한도 안내 문구 복사" hidden>한도 안내 복사</button></div>
     </section>`;
   };
 
@@ -1822,8 +1811,18 @@ async function renderDetail(id: number) {
     await askColor();
   };
 
+  /** 한도 안내 문구: 직접 담당 금융사의 한도가 있는 메모만 단추가 보임 */
+  const guideOf = async (sec: HTMLElement) => {
+    const n = notes.find((x) => x.id === Number(sec.dataset.note));
+    return n ? guideText($<HTMLTextAreaElement>("[data-nbody]", sec).value, n.color, n.created_at, await loadAliases()) : "";
+  };
+  const showGuides = async () => {
+    for (const sec of $$<HTMLElement>(".dsticky[data-note]", content)) $<HTMLButtonElement>("[data-nguide]", sec).hidden = !(await guideOf(sec));
+  };
+
   /** 메모 색과 진행 금융사가 다르면 물어봄 (스티커 메모와 같음, 가장 새 메모만) */
   const askColor = async () => {
+    void showGuides();
     const sec = notes[0] && content.querySelector<HTMLElement>(`.dsticky[data-note="${notes[0].id}"]`);
     if (!sec) return;
     const m = await colorMismatch(c, notes[0].color, await loadAliases());
@@ -1856,7 +1855,10 @@ async function renderDetail(id: number) {
         foot.textContent = recognizedText(r.parsed, r.customer);
         await refreshState();
         void askColor();
-      } else foot.textContent = "같은 고객으로 묶임 (이름·전화번호 일치)";
+      } else {
+        foot.textContent = "같은 고객으로 묶임 (이름·전화번호 일치)";
+        void showGuides();
+      }
       foot.title = foot.textContent;
       notifyChanged("note", nid);
     };
@@ -1895,6 +1897,12 @@ async function renderDetail(id: number) {
         e.preventDefault();
         addBox(ta);
       } else if (e.key === "Escape") e.stopPropagation();
+    });
+    $("[data-nguide]", sec).addEventListener("click", async () => {
+      const text = await guideOf(sec);
+      if (!text) return;
+      await copyText(text);
+      toast("한도 안내 문구를 복사했습니다");
     });
     $("[data-nfolder]", sec).addEventListener("click", () => $("#folder").click());
     $("[data-ncolor]", sec).addEventListener("click", async (e) => {
