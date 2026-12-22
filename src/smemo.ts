@@ -136,9 +136,12 @@ export function stepsOf(h: { date: string; text: string }): Step[] {
   return out;
 }
 
+/** 기표 단계인지. "11월 내 기표필수"처럼 바라는 말은 기표가 아님 */
+const isPyo = (word: string) => /기표/.test(word) && !/기표\s*(필수|희망|요청|필요|목표|원함|원하|가능|불가|전)|(내|까지|안에)\s*기표/.test(word);
+
 /** 기표한 날 (기표 단계가 없으면 "") */
 export function pyoDate(h: { date: string; text: string }): string {
-  return stepsOf(h).filter((s) => /기표/.test(s.word)).map((s) => s.date).pop() ?? "";
+  return stepsOf(h).filter((s) => isPyo(s.word)).map((s) => s.date).pop() ?? "";
 }
 
 const STOP = /부결|컷오프|취소|거절|진행불가|불가|부채과다|점수미달|보류|포기/;
@@ -159,7 +162,7 @@ export function stageOf(body: string, mtime: number, now = new Date()): string {
   const last = steps[steps.length - 1];
   if (STOP.test(last.word)) return "";
   const pick = (name: string) => name; // 처음 단계 이름으로 돌려줌 → 칸은 stageBoard에서
-  const pyo = steps.filter((s) => /기표/.test(s.word)).pop();
+  const pyo = steps.filter((s) => isPyo(s.word)).pop();
   if (pyo) {
     if (pyo.date > todayS) return pick("기표예정");
     return pyo.date.startsWith(month) ? pick("기표완료") : "";

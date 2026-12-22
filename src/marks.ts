@@ -32,3 +32,15 @@ export function addBox(ta: HTMLTextAreaElement): void {
   replaceText(ta, start, start, "□ ");
   ta.setSelectionRange(pos + 2, pos + 2);
 }
+
+/** 일정 줄 글자를 고친 새 글로 바꾸되, 커서는 같은 줄·같은 위치(줄 길이가 바뀐 만큼 맞춤)에 둠 */
+export function setTextKeepCaret(ta: HTMLTextAreaElement, text: string): void {
+  const before = ta.value.slice(0, ta.selectionStart).split("\n");
+  const row = before.length - 1;
+  const oldLines = ta.value.split("\n");
+  const newLines = text.split("\n");
+  const col = Math.max(0, Math.min(newLines[row]?.length ?? 0, before[row].length + (newLines[row]?.length ?? 0) - (oldLines[row]?.length ?? 0)));
+  ta.value = text;
+  const keep = newLines.slice(0, row).reduce((n, l) => n + l.length + 1, 0) + col;
+  ta.setSelectionRange(keep, keep);
+}

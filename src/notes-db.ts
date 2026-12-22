@@ -333,6 +333,39 @@ export async function moveNote(noteId: number, boardId: number | null, beforeId?
 
 /* ---------- 메모 → 고객 정보 자동 정리 ---------- */
 
+/** 견적: 메모에 견적이 있으면 메모 기준으로 다시 만듦. 돌려주는 값: 바뀌었는지 */
+async function saveQuotes(cid: number, parsed: Parsed): Promise<boolean> {
+  if (!parsed.quotes.length) return false;
+  const cur = await listQuotes(cid);
+  const same =
+    cur.length === parsed.quotes.length &&
+    cur.every((q, i) => ["lender", "rank", "ltv", "limit_amt", "available", "rate"].every((k) => (q as never)[k] === (parsed.quotes[i] as never)[k]));
+  if (same) return false;
+  await db().execute("DELETE FROM quotes WHERE customer_id = $1", [cid]);
+  for (const q of parsed.quotes)
+    await db().execute(
+      "INSERT INTO quotes (customer_id, lender, rank, ltv, limit_amt, available, rate, src) VALUES ($1,$2,$3,$4,$5,$6,$7,'note')",
+      [cid, q.lender, q.rank, q.ltv, q.limit_amt, q.available, q.rate],
+    );
+  return true;
+}
+
+/** 견적 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 견적을 가장 새 메모에서 다시 읽음 */
+export async function refreshQuotes(): Promise<void> {
+  const rows = await db().select<{ cid: number; body: string }[]>(
+    "SELECT customer_id AS cid, body FROM notes WHERE id IN (SELECT MAX(id) FROM notes WHERE customer_id IS NOT NULL GROUP BY customer_id)",
+  );
+  for (const r of rows) await saveQuotes(r.cid, parseNote(r.body));
+}
+
+/** 이름을 "용도증빙"·"용증"으로 잘못 읽었던 고객을 메모에서 다시 읽음 (읽는 방법이 바뀐 뒤 처음 켤 때 한 번) */
+export async function refreshProofNames(): Promise<void> {
+  const rows = await db().select<{ id: number }[]>(
+    "SELECT MAX(n.id) AS id FROM notes n JOIN customers c ON c.id = n.customer_id WHERE c.name IN ('용도증빙', '용증') GROUP BY c.id",
+  );
+  for (const r of rows) await syncNote(r.id);
+}
+
 /** 메모를 읽어 고객 목록·대시보드에 반영. 고객 이름을 못 읽으면 아무것도 바꾸지 않음 */
 export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ parsed: Parsed; customer: Customer | null }> {
   const note = await getNote(noteId);
@@ -376,7 +409,8 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
   set("kcb", parsed.kcb);
   set("referrer", parsed.referrer);
   set("provider", parsed.providers.join(", ")); // 담제 = 둘째·셋째 줄 사람
-  set("wrapper", parsed.referrer); // 래퍼 = 소개자 (같은 사람)
+  // 소개자(래퍼) = "○○ 팀장 소개". 따로 안 적었으면 접수자(첫 줄 괄호 = partner)가 소개자이기도 함 (12-22 숨형)
+  set("wrapper", parsed.referrer || parsed.partner);
   set("addr_jibun", parsed.addr_jibun);
   set("addr_road", parsed.addr_road);
   set("kb_price", parsed.kb_price);
@@ -410,21 +444,7 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
   }
   if (note.customer_id !== cid) await updateNote(noteId, { customer_id: cid });
 
-  // 견적: 메모에 견적이 있으면 메모 기준으로 다시 만듦
-  if (parsed.quotes.length) {
-    const cur = await listQuotes(cid);
-    const same =
-      cur.length === parsed.quotes.length &&
-      cur.every((q, i) => ["lender", "rank", "ltv", "limit_amt", "available", "rate"].every((k) => (q as never)[k] === (parsed.quotes[i] as never)[k]));
-    if (!same) {
-      await db().execute("DELETE FROM quotes WHERE customer_id = $1", [cid]);
-      for (const q of parsed.quotes)
-        await db().execute(
-          "INSERT INTO quotes (customer_id, lender, rank, ltv, limit_amt, available, rate, src) VALUES ($1,$2,$3,$4,$5,$6,$7,'note')",
-          [cid, q.lender, q.rank, q.ltv, q.limit_amt, q.available, q.rate],
-        );
-    }
-  }
+  await saveQuotes(cid, parsed);
   // 접수 이력: 메모에서 읽은 줄만 다시 만듦 (직접 넣은 이력은 그대로)
   // 메모의 이력 줄이 지난번과 같으면 지우고 다시 쓰지 않음 (저장 속도)
   const hk = (h: { date: string; text: string }) => h.date + "|" + h.text;
@@ -446,12 +466,15 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
 export function recognizedText(p: Parsed, c: Customer | null): string {
   if (!p.name || (!p.isCustomer && !c)) return "일반 메모 · 첫 줄에 이름 (소유자) 생년월일을 쓰면 고객으로 정리됩니다";
   const parts = [p.name];
+  if (p.proof) parts.push(p.proof === "대상" ? "용도증빙" : `용도증빙 ${p.proof}`);
   if (p.role) parts.push(p.role);
   if (p.rrn) parts.push(p.rrn.slice(0, 6));
   if (p.phone) parts.push("☎ " + p.phone.slice(-4));
   if (p.lender) parts.push(p.lender);
   if (p.received_at) parts.push("접수 " + shortDate(p.received_at));
   if (p.quotes.length) parts.push(`견적 ${p.quotes.length}`);
+  const red = p.quotes.find((q) => q.reduced);
+  if (red) parts.push(`감액승인 ${red.limit_amt}`);
   if (p.todo) parts.push(`할 일 □${p.todo}`);
   return "인식됨: " + parts.join(" · ") + (c ? `  (C-${String(c.id).padStart(4, "0")})` : "");
 }
@@ -465,7 +488,7 @@ export function sampleBody(c: Customer, quotes: Awaited<ReturnType<typeof listQu
   const lines: string[] = [];
   lines.push(`${c.tag ? c.tag + "] " : ""}${c.name} (소유자) ${c.rrn} ${c.ownership}${c.partner ? ` (${c.partner})` : ""}`);
   lines.push(`${c.phone} / ${c.carrier} / N${c.nice} K${c.kcb}`);
-  if (c.wrapper || c.referrer) lines.push(c.wrapper || c.referrer.replace(/\s*소개.*$/, ""));
+  if ((c.wrapper || c.referrer) && c.wrapper !== c.partner) lines.push(c.wrapper || c.referrer.replace(/\s*소개.*$/, ""));
   lines.push("", c.addr_jibun, c.addr_road, "", `KB ${c.kb_price} / ${c.area} / ${c.households}세대`);
   if (c.existing_loans) lines.push("", c.existing_loans.replace(/만/g, ""));
   const byLender = new Map<string, string[]>();

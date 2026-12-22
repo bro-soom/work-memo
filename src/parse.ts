@@ -10,6 +10,8 @@ export interface ParsedQuote {
   limit_amt: string;
   available: string;
   rate: string;
+  /** 감액승인으로 다시 받은 한도 */
+  reduced?: boolean;
 }
 
 export interface ParsedHistory {
@@ -19,15 +21,19 @@ export interface ParsedHistory {
 
 export interface Parsed {
   tag: string;
+  /** 용도증빙(용증): 첫 줄 앞 표시 □ = 처리중, ▣ = 완료, 표시 없으면 대상 */
+  proof: "" | "대상" | "처리중" | "완료";
   name: string;
   role: string;
   rrn: string;
   ownership: string;
+  /** 접수자 = 첫 줄 끝 괄호 속 이름 (12-22 숨형). 아침 보고를 받는 사람 */
   partner: string;
   phone: string;
   carrier: string;
   nice: string;
   kcb: string;
+  /** 소개자(래퍼) = "이래퍼 팀장 소개" 줄 또는 전화 다음 줄의 이름 (12-22 숨형) */
   referrer: string;
   addr_jibun: string;
   addr_road: string;
@@ -64,12 +70,30 @@ export const CHECK_KEYWORDS: [string, RegExp][] = [
   ["주택소유수", /주택\s*소유/],
 ];
 
+/** 감액승인 한도가 적힌 부분: "감액승인" 또는 "감액"이라는 말이 있으면 줄 앞 표시(▣ □ 날짜 등)와 관계없이 그 뒤를 읽음.
+ *  예 "▣ 감액승인 > 후순위 88%이하 5,000 / 8.86%", "감액 >>> 후순위 82% 5,700 / 8.35%" (감액등기·감액상환은 아님) */
+const reducedPart = (line: string): string => line.match(/감액(?!\s*(?:등기|설정|상환)).*$/)?.[0] ?? "";
+
+/** 견적 줄 읽기: "후순위 82% 36,900 / 가용 5,100 / 8.88%", "후순위 88%이하 15,000 / 8.86%" */
+function readQuote(line: string, lender: string): ParsedQuote {
+  const pct = [...line.matchAll(/([\d.]+)\s*%/g)].map((m) => m[1]);
+  return {
+    lender,
+    rank: line.match(/(선순위|후순위|[1-9]\s*순위)/)?.[1] ?? "",
+    ltv: pct.length ? pct[0] + "%" : "",
+    limit_amt: line.match(/%\s*(?:이하|이내|미만|까지)?\s*([\d,]+)/)?.[1] ?? "",
+    available: line.match(/가용\s*([\d,]+)/)?.[1] ?? "",
+    rate: pct.length > 1 ? pct[pct.length - 1] + "%" : "",
+  };
+}
+
 const DONE_MARKS = "▣■☑✔✅";
 const TODO_MARKS = "□☐";
 
 function empty(): Parsed {
   return {
     tag: "",
+    proof: "",
     name: "",
     role: "",
     rrn: "",
@@ -119,6 +143,12 @@ export function mdDate(m: number, d: number, year: number | null, base = new Dat
   return s(y);
 }
 
+/** 소개자(래퍼) 이름에서 앞에 붙은 소속은 뺌: "신협 이래퍼 팀장" → "이래퍼 팀장" (같은 소개자가 둘로 나뉘지 않게) */
+export function wrapperName(s: string): string {
+  const t = s.trim();
+  return t.match(/(?:^|\s)([가-힣]{2,4}\s*(?:팀장|과장|대리|실장|부장|차장|주임|사원|이사|대표|본부장|지점장|매니저))$/)?.[1] ?? t;
+}
+
 /** 첫 줄(머리줄): "견, 소계약확인] 홍길동 (소유자) 660321-1234567 단독소유 (김래퍼)" */
 export function parseHeader(line: string, p: Parsed): void {
   let rest = line.trim();
@@ -126,6 +156,20 @@ export function parseHeader(line: string, p: Parsed): void {
   if (tagM) {
     p.tag = tagM[1].trim();
     rest = tagM[2];
+  } else {
+    // "▣ 용도증빙 홍길동 (소유자) …": ] 없이 이름 앞에 쓴 용증·용도증빙도 태그로 (안 그러면 "용도증빙"을 이름으로 읽음)
+    const m = rest.match(new RegExp(`^((?:[${DONE_MARKS}${TODO_MARKS}]\\s*)?(?:용도\\s*증빙|용증)(?:\\s*(?:완료|처리\\s*중))?)(?![가-힣])[\\s,.:>·-]*(.*)$`));
+    if (m) {
+      p.tag = m[1].trim();
+      rest = m[2];
+    }
+  }
+  if (/용도\s*증빙|용증/.test(p.tag)) {
+    const done = DONE_MARKS.includes(p.tag[0]) || /완료/.test(p.tag);
+    const doing = TODO_MARKS.includes(p.tag[0]) || /처리\s*중/.test(p.tag);
+    p.proof = done ? "완료" : doing ? "처리중" : "대상";
+    // "▣ 용도증빙 확인 필요"처럼 이름이 아닌 할 일 줄
+    if (/^(완료|확인|필요|처리|처리중|서류|안내|대상|자료|제출|예정)(?![가-힣])/.test(rest)) return;
   }
   const nameM = rest.match(/^[^가-힣]*([가-힣]{2,4})(?![가-힣])/);
   if (nameM) p.name = nameM[1];
@@ -135,7 +179,9 @@ export function parseHeader(line: string, p: Parsed): void {
     if (ROLES.includes(x)) {
       if (!p.role) p.role = x;
     } else if (/소개/.test(x)) {
+      // "(김접수 소개)": 접수자이면서 소개자
       p.referrer = x.replace(/\s*소개\s*/, "").trim();
+      if (!p.partner) p.partner = p.referrer;
     } else if (/^[가-힣A-Za-z0-9 ,.·]{1,20}$/.test(x) && !/^\d+$/.test(x)) {
       p.partner = x;
     }
@@ -176,10 +222,12 @@ export function parseNote(body: string): Parsed {
   if (lines.length === firstIdx + 1) p.isCustomer = !!p.name && !!(p.tag || p.role || p.rrn || p.partner || p.referrer);
 
   let lender = ""; // 지금 읽고 있는 "금융사>" 묶음
+  let lastLender = ""; // 마지막으로 나온 금융사 (빈 줄 뒤에 적은 감액승인 줄에 붙임)
   let seenLender = false;
   let afterKb = false;
   let lastYear: number | null = null; // 메모에서 마지막으로 본 연도 (연도 없는 날짜에 붙임)
   let phoneIdx = -1; // 전화 줄 위치 (바로 다음 줄이 소개자)
+  let ownPhone = false; // 고객 이름으로 시작하는 전화 줄에서 읽었는지
   const loans: string[] = [];
   const checkHits: Record<string, { done: boolean[]; notes: string[] }> = {};
 
@@ -192,12 +240,36 @@ export function parseNote(body: string): Parsed {
     }
     if (/^[ㅡ\-─—=_@■]{5,}$/.test(line)) continue;
 
+    // 감액승인: 그 금융사의 실제 진행 한도이므로 처음 견적보다 앞에 둠
+    const red = reducedPart(line);
+    if (red && lastLender) {
+      const l = lender || lastLender;
+      const q: ParsedQuote = { ...readQuote(red, l), reduced: true };
+      if (!q.limit_amt) {
+        // LTV 없이 금액만: "감액승인 > 5,000 / 8.86%"
+        q.limit_amt = red.match(/^감액\s*(?:승인)?[\s>:]*(?:선순위|후순위)?\s*(\d[\d,]{2,})(?![\d,.\-/년]|\s*%)/)?.[1] ?? "";
+        if (q.limit_amt) {
+          q.rate ||= q.ltv;
+          q.ltv = "";
+        }
+      }
+      if (q.limit_amt) {
+        const at = p.quotes.findIndex((x) => x.lender === l);
+        p.quotes.splice(at < 0 ? p.quotes.length : at, 0, q);
+        // □·▣ 줄과 날짜 줄은 아래에서 할 일·이력으로도 그대로 셈
+        if (!DONE_MARKS.includes(line[0]) && !TODO_MARKS.includes(line[0]) && !/^\d/.test(line)) continue;
+      }
+    }
+
     // 체크리스트 줄
     const mark = line[0];
     if (DONE_MARKS.includes(mark) || TODO_MARKS.includes(mark)) {
       const done = DONE_MARKS.includes(mark);
       const text = line.slice(1).trim();
       if (!done) p.todo++;
+      // "□ 이래퍼 팀장 소개": 표시가 있어도 '소개'로 끝나면 소개자 ("소개비 입금", "소개자 확인" 같은 할 일은 아님)
+      const intro = text.match(/^([가-힣][가-힣A-Za-z ·]{0,19}?)\s*소개$/);
+      if (intro && !p.referrer) p.referrer = intro[1].trim();
       for (const [item, re] of CHECK_KEYWORDS) {
         if (re.test(text)) {
           checkHits[item] ??= { done: [], notes: [] };
@@ -221,40 +293,35 @@ export function parseNote(body: string): Parsed {
       continue;
     }
 
-    // 금융사 묶음 시작: "BNK캐피탈>"
-    const lenderM = line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>\s*$/);
+    // 금융사 묶음 시작: "BNK캐피탈>". 뒤에 설명을 붙인 "BNK캐피탈>하한가적용"은 바로 아래가 견적 줄일 때만
+    const lenderM =
+      line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>\s*$/) ??
+      (/^(선순위|후순위|[1-9]\s*순위).*\d\s*%/.test((lines[i + 1] ?? "").trim()) ? line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>[^>%]*$/) : null);
     if (lenderM && /^기존?\s*대출$/.test(lenderM[1].trim())) {
       // "기대출>" 묶음은 견적이 아니라 기존 대출
       lender = "";
       continue;
     }
     if (lenderM) {
-      lender = lenderM[1].trim();
+      lender = lastLender = lenderM[1].trim();
       seenLender = true;
       if (!p.lender) p.lender = lender; // 첫 견적의 금융사 (진행 금융사는 lender.ts pickLender에서 정함)
       continue;
     }
 
     // 견적 줄: "후순위 82% 36,900 / 가용 5,100 / 8.88%"
-    const pct = [...line.matchAll(/([\d.]+)\s*%/g)].map((m) => m[1]);
-    if (lender && pct.length) {
-      const rank = line.match(/(선순위|후순위|[1-9]\s*순위)/)?.[1] ?? "";
-      const limit = line.match(/%\s*([\d,]+)/)?.[1] ?? "";
-      const avail = line.match(/가용\s*([\d,]+)/)?.[1] ?? "";
-      p.quotes.push({
-        lender,
-        rank,
-        ltv: pct[0] + "%",
-        limit_amt: limit,
-        available: avail,
-        rate: pct.length > 1 ? pct[pct.length - 1] + "%" : "",
-      });
+    if (lender && /\d\s*%/.test(line)) {
+      p.quotes.push(readQuote(line, lender));
       continue;
     }
 
     // 전화 / 통신사 / 신용점수
     const phoneM = line.match(/01[016789][\s-]?\d{3,4}[\s-]?\d{4}/);
-    if (phoneM && !p.phone) {
+    // 다른 사람(사위·배우자) 전화가 먼저 나와도 고객 이름으로 시작하는 줄의 전화를 씀
+    const own = !!p.name && line.startsWith(p.name);
+    if (phoneM && !p.addr_jibun) phoneIdx = i;
+    if (phoneM && (!p.phone || (own && !ownPhone && !p.addr_jibun))) {
+      ownPhone = own;
       p.phone = phoneM[0].replace(/[\s-]/g, "").replace(/^(\d{3})(\d{3,4})(\d{4})$/, "$1-$2-$3");
       p.carrier = line.match(/\b(SKT?|KT|LGU?\+?|LG|알뜰폰?)\b/i)?.[1]?.toUpperCase() ?? "";
       // 점수가 바뀌면 "> N769 K735"처럼 뒤에 덧붙이므로 마지막 것을 씀. 소문자·순서 반대(k741n788)도 읽음
@@ -315,6 +382,7 @@ export function parseNote(body: string): Parsed {
     }
   }
 
+  p.referrer = wrapperName(p.referrer);
   p.existing_loans = loans.join("\n");
   p.isCustomer = !!p.name && !!(p.tag || p.role || p.rrn || p.partner || p.referrer || p.phone);
   for (const [item, h] of Object.entries(checkHits)) {

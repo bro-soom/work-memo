@@ -1,5 +1,5 @@
 /* 바탕화면에 띄우는 스티커 메모 창과 목록 메모 창 */
-import { toggleMark, addBox } from "./marks";
+import { toggleMark, addBox, setTextKeepCaret } from "./marks";
 import { getCurrentWindow, LogicalSize, LogicalPosition } from "@tauri-apps/api/window";
 import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
@@ -388,15 +388,7 @@ async function noteView(id: number) {
   function fixSchedule() {
     const nb = normalizeScheduleText(ta.value, fixedBody);
     if (nb !== ta.value) {
-      // 커서는 같은 줄, 같은 위치(줄 길이가 바뀐 만큼 맞춤)에 둠
-      const before = ta.value.slice(0, ta.selectionStart).split("\n");
-      const row = before.length - 1;
-      const oldLines = ta.value.split("\n");
-      const newLines = nb.split("\n");
-      const col = Math.max(0, Math.min(newLines[row]?.length ?? 0, before[row].length + (newLines[row]?.length ?? 0) - (oldLines[row]?.length ?? 0)));
-      ta.value = nb;
-      const keep = newLines.slice(0, row).reduce((n, l) => n + l.length + 1, 0) + col;
-      ta.setSelectionRange(keep, keep);
+      setTextKeepCaret(ta, nb);
       dirty = true;
     }
     fixedBody = nb;

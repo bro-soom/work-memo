@@ -1,4 +1,4 @@
-import { toggleMark } from "./marks";
+import { toggleMark, addBox, setTextKeepCaret } from "./marks";
 import {
   openDb,
   clearFakeOnce,
@@ -20,7 +20,7 @@ import {
   getDb,
 } from "./db";
 import type { Rule } from "./db";
-import { reportStatus, myStatus, convert, isReportTarget, groupByWrapper, kakaoText, summaryText } from "./report";
+import { reportStatus, myStatus, convert, isReportTarget, groupByPartner, kakaoText, summaryText } from "./report";
 import {
   statuses,
   statusOptions,
@@ -41,7 +41,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
 import { COLOR_KIND, aliasKey, normLender, dealAmount, deleteAlias, getDirectLenders, listAliases, loadAliases, renameLender, saveAlias, setDirect } from "./lender";
-import { refreshLenders } from "./notes-db";
+import { refreshLenders, refreshProofNames, refreshQuotes } from "./notes-db";
 import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -52,13 +52,14 @@ import {
   notesWithoutBoard,
   openNotes,
   createNote,
+  deleteNote,
+  moveNote,
   noteOfCustomer,
   notesOfCustomer,
   getNote,
   updateNote,
   syncNote,
   recognizedText,
-  getBoard,
   COLORS,
   seedNotesOnce,
   sampleBody,
@@ -80,7 +81,7 @@ import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDay
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
-import { importSmemo, importedCount as smemoImported, scanSmemo, smemoDir, undoSmemo } from "./smemo";
+import { importSmemo, importedCount as smemoImported, pyoDate, scanSmemo, smemoDir, undoSmemo } from "./smemo";
 import type { Plan as SmemoPlan } from "./smemo";
 import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras, LK_DEFAULT, localKeys, saveLocalKeys, localComboOf, RESERVED_KEYS } from "./extras";
 import type { LocalKeys } from "./extras";
@@ -202,7 +203,7 @@ function shell(): void {
   );
 }
 
-/** 아침 보고에서 카톡 문구를 펼쳐 둔 소개자 */
+/** 아침 보고에서 카톡 문구를 펼쳐 둔 접수자 */
 const reportOpenCard = new Set<string>();
 /** 중개 보고: 마지막으로 넣은 소개자 이름 */
 let brokerWho = "";
@@ -237,7 +238,7 @@ function segStyle(i: number, last: number): string {
 let settleMonth = "";
 let flushCurrent: (() => Promise<void>) | null = null;
 /** 고객 상세에 보이는 메모를 다른 창에서 고쳤을 때 다시 불러오기 */
-let detailNoteChanged: ((noteId: number) => void) | null = null;
+let detailNoteChanged: ((kind: string, id: number) => void) | null = null;
 
 /** 위 줄(40px): 화면 제목 + 개수. 고객 상세는 html로 통째로 채움 */
 function setTop(title: string, count = "", html = "", extra = "") {
@@ -246,12 +247,20 @@ function setTop(title: string, count = "", html = "", extra = "") {
   $("#top-slot").innerHTML = html || `<h1>${esc(title)}</h1>${count ? `<span class="cnt">${esc(count)}</span>` : ""}`;
 }
 
+/** 고객 화면에서 되돌아갈 곳 = 고객 화면을 열기 전에 보던 화면 */
+let backView: View = { kind: "list" };
+const VIEW_NAMES: Record<View["kind"], string> = { dash: "대시보드", list: "목록", memos: "스티커 메모", detail: "목록", settings: "설정" };
+
 async function go(v: View) {
   // 고객 화면을 떠나기 전에 아직 안 저장된 내용을 먼저 저장
   if (flushCurrent) {
     const f = flushCurrent;
     flushCurrent = null;
     await f();
+  }
+  if (v.kind === "detail" && state.view.kind !== "detail") {
+    backView = state.view;
+    history.pushState(null, ""); // 뒤로 가기 신호(popstate)를 받을 수 있게
   }
   state.view = v;
   detailNoteChanged = null;
@@ -319,13 +328,13 @@ async function renderDash() {
   const monthDone = all.filter((c) => isDone(c.status) && (c.changed_at || c.updated_at).startsWith(month)).length;
 
   // 아침 보고
-  // 정렬: 대출 절차 역순(기표 완료 → 접수·신용조회). 같은 단계는 이름순
+  // 정렬: 대출 절차 역순(기표 예정 → 접수·신용조회). 같은 단계는 이름순
   const rank = (c: Customer) => stageOf(c);
   const targets = all
     .filter((c) => isReportTarget(c, COLOR_KIND[noteColors.get(c.id) ?? ""]))
     .sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, "ko"));
-  // 소개자 카드도 가장 앞선 단계의 고객이 있는 순서로
-  const groups = groupByWrapper(targets).sort(
+  // 접수자 카드도 가장 앞선 단계의 고객이 있는 순서로
+  const groups = groupByPartner(targets).sort(
     (a, b) => Math.max(...b[1].map(rank)) - Math.max(...a[1].map(rank)) || a[0].localeCompare(b[0], "ko"),
   );
   const changedN = targets.filter((c) => c.changed_at === now).length;
@@ -385,12 +394,17 @@ async function renderDash() {
   const stages = stagesOf((c) => { const l = evOf.get(c.id); return l ? l[0].date + l[0].time : ""; });
 
   // 사후관리: 기표한 날(메모 접수 이력의 "기표" 줄 → 없으면 기표로 바뀐 날)에서 6개월·1년
-  const gpRows = await getDb().select<{ customer_id: number; d: string }[]>(
-    "SELECT customer_id, MAX(date) AS d FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '사후관리%' GROUP BY customer_id",
+  const gpRows = await getDb().select<{ customer_id: number; date: string; text: string }[]>(
+    "SELECT customer_id, date, text FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '중개 보고%' AND text NOT LIKE '사후관리%'",
   );
   const doneRows = await getDb().select<{ customer_id: number; text: string }[]>("SELECT customer_id, text FROM history WHERE text LIKE '사후관리%'");
   const contacted = new Set(doneRows.map((r) => `${r.customer_id}|${r.text}`));
-  const gpDate = new Map(gpRows.map((r) => [r.customer_id, r.d]));
+  // "26.12.02 접수> … > 18(금) 기표"는 줄 맨 앞 접수일이 아니라 기표 단계의 날짜(12-18)가 기표일
+  const gpDate = new Map<number, string>();
+  for (const r of gpRows) {
+    const d = pyoDate(r);
+    if (d && d > (gpDate.get(r.customer_id) ?? "")) gpDate.set(r.customer_id, d);
+  }
   const executed = all.filter((c) => isDone(c.status));
   const afters: { c: Customer; label: string; gp: string; ann: string }[] = [];
   for (const c of executed) {
@@ -433,7 +447,7 @@ async function renderDash() {
     if (m) mismatches.push({ c, m });
   }
   // 중개 보고: 진행 중(대시보드 진행 칸에 있는) 중개 건을 소개자 이름으로 골라 "고객 - 상태 (금융사)"로
-  const brokerAll = staged.map((x) => x.c).filter((c) => kindOf(c) === "중개");
+  const brokerAll = staged.filter((x) => x.st < LAST).map((x) => x.c).filter((c) => kindOf(c) === "중개");
   const whoOf = (c: Customer) => (c.wrapper || c.referrer).trim() || "(소개자 없음)";
   const brokerWhos = [...new Set(brokerAll.map(whoOf))].sort((a, b) => a.localeCompare(b, "ko"));
   const brokerList = brokerWho.trim()
@@ -686,9 +700,9 @@ async function renderDash() {
       </section>
       <div class="dash-2">
         <section class="box">
-        <div class="bh">${foldBtn("report", "아침 보고 · 소개자별")}
+        <div class="bh">${foldBtn("report", "아침 보고 · 접수자별")}
           <span class="chip dark">BNK 직접 진행</span>
-          <span class="muted thin">소개자 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span>
+          <span class="muted thin">접수자 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span>
           <span class="grow"></span><button class="b xs" id="copy-all" ${groups.length ? "" : "disabled"}>전체 요약 복사</button></div>
         ${
           repOpen
@@ -832,7 +846,7 @@ async function renderDash() {
     for (const x of mismatches) await fixColor(x);
     renderDash();
   });
-  // ▾ : 그 소개자 카드 안에 카톡 문구 펼치기/접기
+  // ▾ : 그 접수자 카드 안에 카톡 문구 펼치기/접기
   $$<HTMLButtonElement>("[data-rtoggle]", content).forEach((b) =>
     b.addEventListener("click", () => {
       const w = b.dataset.rtoggle!;
@@ -866,7 +880,7 @@ async function renderDash() {
     btn.textContent = "복사됨";
     setTimeout(() => (btn.textContent = "카톡 복사"), 1500);
   });
-  // 카톡 복사: 그 소개자에게 보낼 문구를 바로 복사 (접수 이력에도 기록)
+  // 카톡 복사: 그 접수자에게 보낼 문구를 바로 복사 (접수 이력에도 기록)
   $$<HTMLButtonElement>("[data-rcopy]", content).forEach((b) =>
     b.addEventListener("click", async () => {
       const g = groups.find(([w]) => w === b.dataset.rcopy);
@@ -1374,29 +1388,35 @@ async function renderDetail(id: number) {
     getSetting("memo_font"),
     getSetting("memo_font_size"),
   ]);
-  const boards = await Promise.all(notes.map((n) => (n.board_id ? getBoard(n.board_id) : Promise.resolve(null))));
+  let allBoards = await listBoards();
+  const boardOf = (n: (typeof notes)[number]) => allBoards.find((b) => b.id === n.board_id) ?? null;
   const recs = notes.map((n, i) => (i === 0 ? recognizedText(parseNote(n.body), c) : ""));
   const memoFont = `font-family:${font ? `'${font.replace(/'/g, "")}', ` : ""}'Malgun Gothic','맑은 고딕',sans-serif;font-size:${Number(fontSize) || 13}px`;
-  const finalText = () => c.status + (c.sub_status ? ` (${c.sub_status})` : "");
+  // 최종상태는 하나만: 가장 새 메모가 들어 있는 칸 이름, 칸이 없으면 진행 상태
+  const finalText = () => (notes[0] && boardOf(notes[0])?.title) || c.status;
+  const boardOptions = (n: (typeof notes)[number]) =>
+    `<option value="">목록 없음</option>` +
+    allBoards.map((b) => `<option value="${b.id}" ${b.id === n.board_id ? "selected" : ""}>${esc(b.title)}</option>`).join("");
+  const dealTags = () => dealTag(kindWithColor(c, notes[0]?.color)) + ownTag(c, notes[0]?.color);
 
   const stickyHtml = (n: (typeof notes)[number], i: number) => {
     const col = colorOf(n.color);
     const p = parseNote(n.body);
     const who = (p.name || c.name) + (p.tag ? ` · ${p.tag}` : "");
-    const board = boards[i];
-    const foot = [board ? `목록: ${board.title}` : "목록 없음", i === 0 ? recs[0] : "같은 고객으로 묶임 (이름·전화번호 일치)"].join(" · ");
+    const board = boardOf(n);
+    const rec = i === 0 ? recs[0] : "같은 고객으로 묶임 (이름·전화번호 일치)";
     return `<section class="dsticky" data-note="${n.id}" style="--bar:${col.bar};--body:${col.body}" aria-label="${esc(who)} 스티커 메모">
-      <div class="dbar"><b class="who">${esc(who)}${board ? ` <span>(${esc(board.title)})</span>` : ""}</b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
-        <button data-nfolder>폴더</button><button data-ncolor>색</button></div>
+      <div class="dbar"><b class="who">${esc(who)} <span data-nwhere>${board ? `(${esc(board.title)})` : ""}</span></b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
+        <button data-nnew title="새 메모">＋</button><button data-nfolder title="고객 서류 폴더 열기">폴더</button><button data-ncolor title="메모 색 바꾸기">색</button><button data-ndel title="이 메모 삭제">삭제</button></div>
       <textarea data-nbody spellcheck="false" style="${memoFont}">${esc(n.body)}</textarea>
-      <div class="dfoot" title="${esc(foot)}">${esc(foot)}</div>
+      <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span></div>
     </section>`;
   };
 
   setTop(
     "",
     "",
-    `<button class="b" id="back" title="목록으로 (Esc)">← 목록</button>
+    `<button class="b" id="back" title="${VIEW_NAMES[backView.kind]}(으)로 돌아가기">← ${VIEW_NAMES[backView.kind]}</button>
     <h1 id="title-name">${esc(c.name) || "(이름 없음)"}</h1><span class="cnt">${customerNo(c.id)}</span>
     <select name="status" class="status-select" style="${statusColor(c.status)}" aria-label="진행 상태">${statusOptions(c.status).map(
       (s) => `<option ${s === c.status ? "selected" : ""}>${esc(s)}</option>`,
@@ -1431,7 +1451,7 @@ async function renderDetail(id: number) {
             <label><input type="checkbox" name="ch_kakao" ${c.ch_kakao ? "checked" : ""}/> 카톡</label></dd>
           <dt>접수일</dt><dd>${esc(notes.length ? dateDow(notes[0].created_at) : "")}</dd>
           <dt>최종상태</dt><dd id="final">${esc(finalText())}</dd>
-          <dt>진행 금융사</dt><dd class="inline"><input name="lender" class="in" value="${esc(c.lender)}" title="메모의 최근 접수 줄 → 머리줄 태그 → 첫 견적 순으로 자동으로 읽습니다" /> ${dealTag(kindWithColor(c, notes[0]?.color))}${ownTag(c, notes[0]?.color)}</dd>
+          <dt>진행 금융사</dt><dd class="inline"><input name="lender" class="in" value="${esc(c.lender)}" title="메모의 최근 접수 줄 → 머리줄 태그 → 첫 견적 순으로 자동으로 읽습니다" /> <span id="deal-tags">${dealTags()}</span></dd>
           <dt>서류 폴더</dt><dd id="folder-path" title="${esc(c.folder_path)}">${esc(c.folder_path || "아직 없음")}</dd>
         </dl>
         <div class="remark"><label for="remark" class="muted">특이사항</label>
@@ -1473,12 +1493,18 @@ async function renderDetail(id: number) {
       const val = (el as HTMLInputElement).type === "checkbox" ? ((el as HTMLInputElement).checked ? 1 : 0) : el.value;
       const patch = { [key]: val } as Partial<Customer>;
       if (key === "status" || key === "sub_status" || key === "report_text") patch.changed_at = today();
+      // 진행 상태 = 보드 칸: 위에서 상태를 바꾸면 가장 새 메모를 그 칸으로 옮김
+      const to = key === "status" ? allBoards.find((b) => b.on_dash !== 0 && b.title.trim() === val) : undefined;
+      if (to && notes[0] && notes[0].board_id !== to.id) {
+        void moveTo(notes[0].id, to.id);
+        return;
+      }
       queue(patch);
       if (key === "status") el.setAttribute("style", statusColor(String(val)));
       if (key === "sub_status" || key === "status") {
         const tmp = { ...c, ...pending } as Customer;
         $<HTMLInputElement>('[name="report_text"]').placeholder = convert(myStatus(tmp), rules);
-        $("#final").textContent = tmp.status + (tmp.sub_status ? ` (${tmp.sub_status})` : "");
+        if (key === "status") $("#final").textContent = (notes[0] && boardOf(notes[0])?.title) || tmp.status;
       }
     });
   });
@@ -1496,12 +1522,100 @@ async function renderDetail(id: number) {
   );
 
   /* --- 스티커 메모: 여기서 고쳐도 바탕화면 스티커와 같은 메모 --- */
-  const noteSavers: (() => Promise<void>)[] = [];
+  const noteSavers = new Map<number, () => Promise<void>>();
   const dirtyNotes = new Set<number>();
+  const aside = $(".outside", content);
+
+  /** 저장된 값으로 상태 표시(위 줄·최종상태·메모 제목줄·메모 아래 목록)를 다시 맞춤. 고치는 중인 칸은 그대로 둠 */
+  const refreshState = async () => {
+    const [cur, bs, fresh] = await Promise.all([getCustomer(id), listBoards(), notesOfCustomer(id)]);
+    if (!cur || !aside.isConnected) return;
+    Object.assign(c, cur, pending);
+    allBoards = bs;
+    for (const n of notes) {
+      const f = fresh.find((x) => x.id === n.id);
+      if (f) Object.assign(n, { board_id: f.board_id, color: f.color });
+      const sec = content.querySelector<HTMLElement>(`.dsticky[data-note="${n.id}"]`);
+      if (!sec) continue;
+      const sel = $<HTMLSelectElement>("[data-nboard]", sec);
+      const have = [...sel.options].map((o) => o.value + o.text).join("|");
+      const want = ["목록 없음", ...allBoards.map((b) => b.id + b.title)].join("|");
+      if (have !== want) sel.innerHTML = boardOptions(n);
+      sel.value = String(boardOf(n)?.id ?? "");
+      $("[data-nwhere]", sec).textContent = boardOf(n) ? `(${boardOf(n)!.title})` : "";
+    }
+    $("#title-name").textContent = c.name || "(이름 없음)";
+    $("#final").textContent = finalText();
+    $("#deal-tags").innerHTML = dealTags();
+    const st = $<HTMLSelectElement>('[name="status"]');
+    st.innerHTML = statusOptions(c.status).map((x) => `<option ${x === c.status ? "selected" : ""}>${esc(x)}</option>`).join("");
+    st.setAttribute("style", statusColor(c.status));
+    for (const k of ["sub_status", "lender"] as const) {
+      const el = $<HTMLInputElement>(`[name="${k}"]`);
+      if (document.activeElement !== el) el.value = c[k];
+    }
+    $<HTMLInputElement>('[name="report_text"]').placeholder = convert(myStatus(c), rules);
+  };
+
+  /** 메모를 다른 목록(보드 칸)으로 옮김 → 고객 진행 상태도 그 칸으로 */
+  const moveTo = async (nid: number, boardId: number | null) => {
+    try {
+      await flushCustomer();
+      await noteSavers.get(nid)?.();
+      await moveNote(nid, boardId);
+      await refreshState();
+      notifyChanged("all");
+      const b = allBoards.find((x) => x.id === boardId);
+      toast(b ? `"${b.title}" 목록으로 옮겼습니다` : "목록에서 뺐습니다");
+    } catch (e) {
+      toast("옮기지 못했습니다: " + e, true);
+    }
+  };
+
+  /** 메모 위에 띄우는 물음 막대 */
+  const askBar = (sec: HTMLElement, cls: string, text: string, ok: string, no: string, onOk: () => void, onNo: () => void = () => {}) => {
+    sec.querySelector("." + cls)?.remove();
+    const bar = document.createElement("div");
+    bar.className = `s-confirm ${cls}`;
+    bar.innerHTML = `<div class="msg">${esc(text)}</div><div class="btns"><button class="ok">${esc(ok)}</button><button class="no">${esc(no)}</button></div>`;
+    sec.appendChild(bar);
+    $(".ok", bar).addEventListener("click", () => (bar.remove(), onOk()));
+    $(".no", bar).addEventListener("click", () => (bar.remove(), onNo()));
+  };
+
+  const setColor = async (nid: number, k: string) => {
+    await updateNote(nid, { color: k });
+    const sec = content.querySelector<HTMLElement>(`.dsticky[data-note="${nid}"]`);
+    sec?.style.setProperty("--bar", colorOf(k).bar);
+    sec?.style.setProperty("--body", colorOf(k).body);
+    await refreshState();
+    notifyChanged("note", nid);
+    await askColor();
+  };
+
+  /** 메모 색과 진행 금융사가 다르면 물어봄 (스티커 메모와 같음, 가장 새 메모만) */
+  const askColor = async () => {
+    const sec = notes[0] && content.querySelector<HTMLElement>(`.dsticky[data-note="${notes[0].id}"]`);
+    if (!sec) return;
+    const m = await colorMismatch(c, notes[0].color, await loadAliases());
+    if (!m) return sec.querySelector(".s-color-ask")?.remove();
+    const to = colorForKind(m.autoKind);
+    askBar(
+      sec,
+      "s-color-ask",
+      `${mismatchText(m)}\n어느 쪽이 맞나요?`,
+      `${colorOf(to).name}(${m.autoKind})${m.autoKind === "중개" ? "로" : "으로"} 바꾸기`,
+      `색 그대로 (${m.colorKind === "직접" ? "BNK" : m.colorKind})`,
+      () => void setColor(notes[0].id, to),
+      () => void ackColor(c.id, m.color, m.lender),
+    );
+  };
+  void askColor();
+
   $$<HTMLElement>(".dsticky[data-note]", content).forEach((sec, i) => {
     const nid = Number(sec.dataset.note);
     const ta = $<HTMLTextAreaElement>("[data-nbody]", sec);
-    const foot = $(".dfoot", sec);
+    const foot = $(".dfoot .rec", sec);
     let t: number | undefined;
     const save = async () => {
       clearTimeout(t);
@@ -1510,24 +1624,20 @@ async function renderDetail(id: number) {
       await updateNote(nid, { body: ta.value }, true);
       const r = await syncNote(nid);
       if (i === 0) {
-        const b = boards[0];
-        foot.textContent = (b ? `목록: ${b.title}` : "목록 없음") + " · " + recognizedText(r.parsed, r.customer);
-        foot.title = foot.textContent;
-        if (r.customer) {
-          Object.assign(c, r.customer);
-          $("#title-name").textContent = c.name || "(이름 없음)";
-          $("#final").textContent = finalText();
-        }
-      }
+        foot.textContent = recognizedText(r.parsed, r.customer);
+        await refreshState();
+        void askColor();
+      } else foot.textContent = "같은 고객으로 묶임 (이름·전화번호 일치)";
+      foot.title = foot.textContent;
       notifyChanged("note", nid);
     };
-    noteSavers.push(save);
+    noteSavers.set(nid, save);
     // 일정 줄 글자 고치기 (메모에서 나갈 때·Ctrl+S): 새로 쓰거나 고친 줄만
     let fixedBody = ta.value;
     const fixSchedule = () => {
       const nb = normalizeScheduleText(ta.value, fixedBody);
       if (nb !== ta.value) {
-        ta.value = nb;
+        setTextKeepCaret(ta, nb);
         dirtyNotes.add(nid);
       }
       fixedBody = nb;
@@ -1552,24 +1662,53 @@ async function renderDetail(id: number) {
         e.preventDefault();
         fixSchedule();
         save();
+      } else if (e.ctrlKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        addBox(ta);
       } else if (e.key === "Escape") e.stopPropagation();
     });
     $("[data-nfolder]", sec).addEventListener("click", () => $("#folder").click());
     $("[data-ncolor]", sec).addEventListener("click", async (e) => {
       e.stopPropagation();
+      const anchor = e.currentTarget as HTMLElement; // 기다린 뒤에는 currentTarget이 비므로 먼저 잡아 둠
       const n = await getNote(nid);
-      pickColor(e.currentTarget as HTMLElement, n?.color ?? "yellow", async (k) => {
-        await updateNote(nid, { color: k });
-        sec.style.setProperty("--bar", colorOf(k).bar);
-        sec.style.setProperty("--body", colorOf(k).body);
-        notifyChanged("note", nid);
-      });
+      pickColor(anchor, n?.color ?? "yellow", (k) => void setColor(nid, k));
     });
+    $<HTMLSelectElement>("[data-nboard]", sec).addEventListener("change", (e) => {
+      const v = (e.currentTarget as HTMLSelectElement).value;
+      void moveTo(nid, v ? Number(v) : null);
+    });
+    $("[data-nnew]", sec).addEventListener("click", async () => {
+      const n = await getNote(nid);
+      const made = await createNote({ board_id: n?.board_id, color: n?.color });
+      notifyChanged("all");
+      await openNoteWindow(made);
+    });
+    $("[data-ndel]", sec).addEventListener("click", () =>
+      askBar(sec, "s-del-ask", "이 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)", "삭제", "취소", async () => {
+        clearTimeout(t);
+        dirtyNotes.delete(nid);
+        await deleteNote(nid);
+        notifyChanged("note-deleted", nid);
+        notifyChanged("all");
+        await flushCurrent?.();
+        await renderDetail(id);
+      }),
+    );
   });
 
   // 바탕화면 스티커에서 같은 메모를 고치면 여기도 바꿈
-  detailNoteChanged = async (nid) => {
+  detailNoteChanged = async (kind, nid) => {
+    if (kind === "board" || kind === "all") return refreshState();
     const sec = content.querySelector<HTMLElement>(`.dsticky[data-note="${nid}"]`);
+    if (kind === "note-deleted" && sec) {
+      clearTimeout(timer);
+      dirtyNotes.delete(nid);
+      await flushCurrent?.();
+      if (aside.isConnected) await renderDetail(id);
+      return;
+    }
+    if (kind !== "note") return;
     if (!sec || dirtyNotes.has(nid)) return;
     const n = await getNote(nid);
     if (!n) return;
@@ -1580,15 +1719,17 @@ async function renderDetail(id: number) {
       ta.value = n.body;
       (ta as HTMLTextAreaElement & { _resetFixed?: (b: string) => void })._resetFixed?.(n.body);
     }
+    await refreshState();
+    void askColor();
   };
 
   flushCurrent = async () => {
     await flushCustomer();
-    for (const f of noteSavers) await f();
+    for (const f of noteSavers.values()) await f();
   };
 
   /* --- 버튼들 --- */
-  $("#back").addEventListener("click", () => go({ kind: "list" }));
+  $("#back").addEventListener("click", () => go(backView));
 
   $("#called").addEventListener("click", async () => {
     await flushCustomer();
@@ -1642,7 +1783,7 @@ async function renderDetail(id: number) {
     for (const nid of gone) notifyChanged("note-deleted", nid);
     notifyChanged("all");
     toast(`${c.name || "고객"} 휴지통으로 옮김${gone.length ? ` (스티커 메모 ${gone.length}개 포함)` : ""} (30일 안에 되살리기, 서류 폴더는 그대로)`);
-    go({ kind: "list" });
+    go(backView);
   });
 }
 
@@ -1706,7 +1847,7 @@ async function renderSettings() {
       </div>
       <div class="card">
         <h2>고객 서류 폴더 위치</h2>
-        <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>차주, 담보제공자 (소개자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: 홍길동, 김영희 (전다연) C-0012)를 붙입니다.</p>
+        <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>차주, 담보제공자 (접수자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: 홍길동, 김영희 (전다연) C-0012)를 붙입니다.</p>
         <div class="row"><input id="base" value="${esc(dir)}" /><button class="mini" data-pick="base">폴더 고르기</button><button id="save-base" class="btn-primary">저장</button></div>
       </div>
       <div class="card">
@@ -1750,7 +1891,7 @@ async function renderSettings() {
         <h3 class="bk-h">이 프로그램 창 안에서만 되는 단축키</h3>
         <div class="row hk-row"><span class="lbl">빠른 검색</span><input id="lk-search" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-search">끄기</button></div>
         <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="lk-new_memo" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-new_memo">끄기</button></div>
-        <div class="row hk-row"><span class="lbl">목록으로</span><input id="lk-back" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-back">끄기</button><span class="muted">고객 화면에서 목록으로 돌아가기</span></div>
+        <div class="row hk-row"><span class="lbl">뒤로</span><input id="lk-back" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-back">끄기</button><span class="muted">고객 화면에서 보던 화면(대시보드·목록)으로 돌아가기</span></div>
         <div class="row"><button id="lk-save" class="btn-primary small">단축키 저장</button><button id="lk-default" class="mini">처음대로 (${LK_DEFAULT.search} · ${LK_DEFAULT.new_memo} · ${LK_DEFAULT.back})</button><span id="lk-msg" class="muted"></span></div>
       </div>
     </section>`;
@@ -2308,9 +2449,31 @@ document.addEventListener("keydown", async (e) => {
     e.preventDefault();
     newStickyNote();
   } else if (c === lk.back && state.view.kind === "detail") {
-    go({ kind: "list" });
+    go(backView);
   }
 });
+
+// 마우스 뒤로 가기(4번) 버튼·키보드 뒤로 가기 키: 고객 화면에서 들어오기 전 화면으로.
+// 마우스 프로그램에 따라 버튼(3)·키(BrowserBack, Alt+←)·웹 화면의 뒤로 가기(popstate) 중 하나로 들어와서 모두 받음
+const goBack = () => {
+  if (state.view.kind === "detail") void go(backView);
+};
+for (const type of ["mousedown", "mouseup"] as const)
+  window.addEventListener(
+    type,
+    (e) => {
+      if (e.button !== 3) return;
+      e.preventDefault();
+      if (type === "mouseup") goBack();
+    },
+    true,
+  );
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "BrowserBack" && !(e.altKey && e.key === "ArrowLeft")) return;
+  e.preventDefault();
+  goBack();
+});
+window.addEventListener("popstate", goBack);
 
 window.addEventListener("beforeunload", () => {
   flushCurrent?.();
@@ -2331,6 +2494,17 @@ window.addEventListener("beforeunload", () => {
     if ((await getSetting("lender_v")) !== "1") {
       await refreshLenders().catch(() => 0);
       await setSetting("lender_v", "1");
+    }
+    // 견적 읽는 방법이 바뀐 뒤(감액승인·00%이하) 처음 켤 때 한 번: 진행 금융사와 견적을 메모에서 다시 읽음
+    if ((await getSetting("quote_v")) !== "1") {
+      try {
+        await refreshLenders();
+        await refreshQuotes();
+        await refreshProofNames();
+        await setSetting("quote_v", "1");
+      } catch {
+        /* 실패하면 다음에 켤 때 다시 */
+      }
     }
     // 진행 상태 = 대시보드에 보이는 보드 칸 (켤 때마다 맞춤)
     await syncStatuses().catch(() => {});
@@ -2363,7 +2537,7 @@ window.addEventListener("beforeunload", () => {
     // 메모가 바뀌면 지금 보고 있는 화면을 새로 그림 (고객 화면에서 입력 중일 때는 그대로)
     let rt: number | undefined;
     await listen<{ kind: string; id: number }>(CHANGED, (e) => {
-      if (e.payload.kind === "note") detailNoteChanged?.(e.payload.id);
+      detailNoteChanged?.(e.payload.kind, e.payload.id);
       clearTimeout(rt);
       rt = window.setTimeout(() => {
         if (state.view.kind !== "detail" && state.view.kind !== "settings") go(state.view);
