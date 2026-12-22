@@ -34,6 +34,7 @@ import {
   birthdayOf,
   BIRTHDAY_MSGS,
   daysSince,
+  manualKeys,
 } from "./types";
 import type { Customer } from "./types";
 import { listen } from "@tauri-apps/api/event";
@@ -43,7 +44,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
 import { deletePeriod, aliasKey, normLender,
   shortLender, dealAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
-import { refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
+import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
 import { guideText } from "./guide";
 import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
@@ -390,17 +391,9 @@ async function renderDash() {
   const stages = stagesOf((c) => { const l = evOf.get(c.id); return l ? l[0].date + l[0].time : ""; });
 
   // 사후관리: 기표한 날(메모 접수 이력의 "기표" 줄 → 없으면 기표로 바뀐 날)에서 6개월·1년
-  const gpRows = await getDb().select<{ customer_id: number; date: string; text: string }[]>(
-    "SELECT customer_id, date, text FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '중개 보고%' AND text NOT LIKE '사후관리%'",
-  );
   const doneRows = await getDb().select<{ customer_id: number; text: string }[]>("SELECT customer_id, text FROM history WHERE text LIKE '사후관리%'");
   const contacted = new Set(doneRows.map((r) => `${r.customer_id}|${r.text}`));
-  // "26.12.02 접수> … > 18(금) 기표"는 줄 맨 앞 접수일이 아니라 기표 단계의 날짜(12-18)가 기표일
-  const gpDate = new Map<number, string>();
-  for (const r of gpRows) {
-    const d = pyoDate(r);
-    if (d && d > (gpDate.get(r.customer_id) ?? "")) gpDate.set(r.customer_id, d);
-  }
+  const gpDate = await fundedDates(all);
   const executed = all.filter((c) => isDone(c.status));
   const afters: { c: Customer; label: string; gp: string; ann: string }[] = [];
   for (const c of executed) {
@@ -430,7 +423,7 @@ async function renderDash() {
   }
   const amtMap = new Map<number, number>();
   for (const c of all) {
-    const n = dealAmount(c.lender, qBy.get(c.id) ?? [], aliases);
+    const n = amountNum(c.deal_amt) || dealAmount(c.lender, qBy.get(c.id) ?? [], aliases);
     if (n) amtMap.set(c.id, n);
   }
   const amtOf = (c: Customer) => amtMap.get(c.id) ?? 0;
@@ -457,10 +450,7 @@ async function renderDash() {
   // 월 정산: 기표일(접수 이력 '기표' 줄 → 없으면 기표로 바뀐 날)로 달을 나눔
   const sm = settleMonth || month;
   // 기표일: 접수 이력 '기표' 줄 → 내 메모 상태의 "18(금) 기표" → 기표로 바뀐 날
-  const gpOf = (c: Customer) =>
-    gpDate.get(c.id) ||
-    parseSchedule(c.sub_status || "", baseOf(c.changed_at || c.updated_at)).find((e) => e.kind === "기표")?.date ||
-    (c.changed_at || c.updated_at || "").slice(0, 10);
+  const gpOf = (c: Customer) => fundedOf(c, gpDate) || (c.changed_at || c.updated_at || "").slice(0, 10);
   const months: string[] = [];
   for (let k = 3; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
   const byMonth = months.map((m) => {
@@ -503,9 +493,14 @@ async function renderDash() {
     for (const n of noteRows) {
       if (!planIds.has(n.customer_id)) continue;
       for (const e of parseSchedule(n.body, baseOf(n.updated_at))) {
-        if (e.kind !== "기표" || !e.date.startsWith(month)) continue;
+        if (e.kind !== "기표" || !e.date.startsWith(month) || byId.get(n.customer_id)?.funded_at) continue;
         if ((planDate.get(n.customer_id) ?? "") < e.date) planDate.set(n.customer_id, e.date);
       }
+    }
+    // 기표일을 직접 적은 고객은 그 날짜로
+    for (const id of planIds) {
+      const d = byId.get(id)?.funded_at ?? "";
+      if (d.startsWith(month)) planDate.set(id, d);
     }
     for (const [id, date] of planDate) planned.push({ c: byId.get(id)!, date });
     planned.sort((a, b) => a.date.localeCompare(b.date) || a.c.name.localeCompare(b.c.name, "ko"));
@@ -1087,7 +1082,34 @@ async function renderDash() {
   });
 }
 
+/* ================= 기표일·진행금액 ================= */
+
+/** 고객별 기표일: 직접 적은 날 → 접수 이력 '기표' 단계의 날짜.
+ *  "26.12.02 접수> … > 18(금) 기표"는 줄 맨 앞 접수일이 아니라 기표 단계의 날짜(12-18)가 기표일 */
+async function fundedDates(list: Customer[]): Promise<Map<number, string>> {
+  const rows = await getDb().select<{ customer_id: number; date: string; text: string }[]>(
+    "SELECT customer_id, date, text FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '중개 보고%' AND text NOT LIKE '사후관리%'",
+  );
+  const m = new Map<number, string>();
+  for (const r of rows) {
+    const d = pyoDate(r);
+    if (d && d > (m.get(r.customer_id) ?? "")) m.set(r.customer_id, d);
+  }
+  for (const c of list) if (c.funded_at) m.set(c.id, c.funded_at);
+  return m;
+}
+/** 기표일 하나. 이력에 없으면 내 메모 상태의 "18(금) 기표"에서 */
+const fundedOf = (c: Customer, dates: Map<number, string>): string =>
+  dates.get(c.id) || parseSchedule(c.sub_status || "", baseOf(c.changed_at || c.updated_at)).find((e) => e.kind === "기표")?.date || "";
+/** 화면에 보일 기표일. 기표 완료인데 메모에 날짜가 없으면 완료로 바뀐 날 */
+const fundedShown = (c: Customer, dates: Map<number, string>): string =>
+  fundedOf(c, dates) || (isDone(c.status) ? (c.changed_at || "").slice(0, 10) : "");
+const amountNum = (s: string): number => Number(String(s ?? "").replace(/[^\d]/g, "")) || 0;
+
 /* ================= 고객 목록 ================= */
+
+/** 고객 목록을 그릴 때 채우는 고객별 기표일 */
+let listFunded = new Map<number, string>();
 
 /** 고객 목록 열: 제목을 끌어서 순서를 바꾸고, 순서는 설정에 저장 */
 const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }> = {
@@ -1114,6 +1136,15 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
   addr: { label: "담보물", cell: (c) => esc(c.addr_jibun || c.addr_road) },
   nice: { label: "NICE", cell: (c) => esc(c.nice) },
   kcb: { label: "KCB", cell: (c) => esc(c.kcb) },
+  received: { label: "접수일", cell: (c) => esc(shortDate(c.received_at)) },
+  funded: {
+    label: "기표일",
+    cell: (c) => {
+      const d = fundedShown(c, listFunded);
+      // 아직 안 지난 날은 예정이라고 표시
+      return d > today() ? `${esc(shortDate(d))} <span class="muted">예정</span>` : esc(shortDate(d));
+    },
+  },
 };
 
 /** 정렬에 쓰는 값. 비어 있으면("" 또는 0) 어느 방향이든 맨 아래로 */
@@ -1133,9 +1164,11 @@ const SORT_VAL: Record<string, (c: Customer, kind: string) => string | number> =
   addr: (c) => c.addr_jibun || c.addr_road,
   nice: (c) => Number(c.nice) || 0,
   kcb: (c) => Number(c.kcb) || 0,
+  received: (c) => c.received_at,
+  funded: (c) => fundedShown(c, listFunded),
 };
 /** 처음 누를 때 큰 것(최근 것)부터 보는 칸 */
-const DESC_FIRST = ["reaction", "last", "nice", "kcb"];
+const DESC_FIRST = ["reaction", "last", "nice", "kcb", "received", "funded"];
 const collator = new Intl.Collator("ko", { numeric: true });
 
 async function listColOrder(): Promise<string[]> {
@@ -1175,6 +1208,8 @@ async function renderList() {
   const filter = state.filter === "전체" ? "" : state.filter;
   const aliases = await loadAliases();
   noteColors = await customerColors();
+  const all = await allCustomers();
+  listFunded = await fundedDates(all);
   const kOf = (c: Customer) => kindOfC(c, aliases);
   // 거르기: 직접 / 중개 / 자건(빨강 메모, 직접 담당 건은 직접과 겹침)
   const dealHit = (c: Customer, d: string) => (d === "자건" ? isOwn(noteColors.get(c.id)) : kOf(c) === d);
@@ -1190,7 +1225,6 @@ async function renderList() {
       return desc ? -r : r;
     });
   }
-  const all = await allCustomers();
   const order = await listColOrder();
   const widths = await listColWidths();
   const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
@@ -1591,6 +1625,31 @@ function pickColor(anchor: HTMLElement, current: string, onPick: (k: string) => 
   setTimeout(() => document.addEventListener("click", () => pop.remove(), { once: true }), 0);
 }
 
+/** 고객 화면 "메모에서 읽은 정보" 칸 [고객 정보 이름, 화면 이름] */
+const AUTO_FIELDS: [keyof Customer, string][] = [
+  ["received_at", "접수일"],
+  ["funded_at", "기표일"],
+  ["lender", "진행 금융사"],
+  ["deal_amt", "진행금액"],
+  ["partner", "접수자"],
+  ["wrapper", "소개자"],
+  ["name", "차주"],
+  ["provider", "담보제공자"],
+  ["rrn", "주민번호"],
+  ["ownership", "소유"],
+  ["phone", "전화"],
+  ["carrier", "통신사"],
+  ["nice", "NICE"],
+  ["kcb", "KCB"],
+  ["addr_jibun", "지번 주소"],
+  ["addr_road", "도로명"],
+  ["kb_price", "KB시세"],
+  ["area", "면적"],
+  ["households", "세대수"],
+  ["built_year", "연차"],
+  ["existing_loans", "기존대출"],
+];
+
 async function renderDetail(id: number) {
   await loadAliases(); // 직접/중개 표시용 (설정의 직접 금융사)
   const c = await getCustomer(id);
@@ -1667,13 +1726,22 @@ async function renderDetail(id: number) {
             .join("")}</span><span class="muted" id="reaction-n">${c.reaction || ""}</span></dd>
           <dt>소통</dt><dd class="inline"><label><input type="checkbox" name="ch_sms" ${c.ch_sms ? "checked" : ""}/> 문자</label>
             <label><input type="checkbox" name="ch_kakao" ${c.ch_kakao ? "checked" : ""}/> 카톡</label></dd>
-          <dt>접수일</dt><dd>${esc(notes.length ? dateDow(notes[0].created_at) : "")}</dd>
           <dt>최종상태</dt><dd id="final">${esc(finalText())}</dd>
-          <dt>진행 금융사</dt><dd class="inline"><input name="lender" class="in" value="${esc(c.lender)}" title="메모의 최근 접수 줄 → 머리줄 태그 → 첫 견적 순으로 자동으로 읽습니다" /> <span id="deal-tags">${dealTags()}</span></dd>
           <dt>서류 폴더</dt><dd id="folder-path" title="${esc(c.folder_path)}">${esc(c.folder_path || "아직 없음")}</dd>
         </dl>
         <div class="remark"><label for="remark" class="muted">특이사항</label>
           <textarea id="remark" name="remark" spellcheck="false">${esc(c.remark)}</textarea></div>
+      </aside>
+      <aside class="box autoinfo">
+        <div class="bh">메모에서 읽은 정보<span class="muted">직접 고친 칸은 메모가 바뀌어도 그대로 둡니다</span></div>
+        <dl class="kv">${AUTO_FIELDS.map(
+          ([k, label]) =>
+            `<dt><label for="au-${k}">${label}</label></dt><dd class="${k === "existing_loans" ? "tall" : ""}" data-au="${k}">${
+              k === "existing_loans"
+                ? `<textarea id="au-${k}" class="in" data-auto="${k}" spellcheck="false"></textarea>`
+                : `<input id="au-${k}" class="in" data-auto="${k}" ${k === "received_at" || k === "funded_at" ? 'type="date" max="2099-12-31"' : 'autocomplete="off" spellcheck="false"'} />`
+            }${k === "lender" ? `<span id="deal-tags">${dealTags()}</span>` : k === "deal_amt" ? '<span class="muted">만원</span>' : ""}<button type="button" class="undo-auto" data-reset="${k}" title="직접 고친 값을 지우고 메모에 적힌 값으로" hidden>메모대로</button></dd>`,
+        ).join("")}</dl>
       </aside>
     </div>`;
 
@@ -1727,6 +1795,73 @@ async function renderDetail(id: number) {
     });
   });
 
+  /* --- 메모에서 읽은 정보: 고친 칸은 표시해 두고, 메모를 다시 읽어도 그대로 둠 --- */
+  /** 기표일·진행금액은 고객 정보에 따로 저장된 값이 아니라 메모에서 계산한 값 */
+  const autoVals = async (): Promise<Record<string, string>> => {
+    const amt = amountNum(c.deal_amt) || dealAmount(c.lender, await listQuotes(id), await loadAliases());
+    return {
+      ...(c as unknown as Record<string, string>),
+      wrapper: c.wrapper || c.referrer,
+      funded_at: fundedShown(c, await fundedDates([c])),
+      deal_amt: amt ? amt.toLocaleString("ko-KR") : "",
+    };
+  };
+  const showAuto = async () => {
+    const vals = await autoVals();
+    const mine = manualKeys(c);
+    $$<HTMLElement>("[data-au]", content).forEach((dd) => {
+      const k = dd.dataset.au!;
+      const el = $<HTMLInputElement | HTMLTextAreaElement>("[data-auto]", dd);
+      if (document.activeElement !== el) el.value = vals[k] ?? "";
+      if (el.tagName === "TEXTAREA") (el as HTMLTextAreaElement).rows = Math.min(6, Math.max(1, el.value.split("\n").length));
+      else if (el.scrollWidth > el.clientWidth) el.title = el.value;
+      dd.classList.toggle("mine", mine.has(k));
+      $<HTMLButtonElement>("[data-reset]", dd).hidden = !mine.has(k) || !notes.length;
+    });
+    $("#deal-tags").innerHTML = dealTags();
+  };
+  $$<HTMLInputElement | HTMLTextAreaElement>("[data-auto]", content).forEach((el) => {
+    const k = el.dataset.auto as keyof Customer;
+    el.addEventListener("input", () => {
+      const v = el.value.trim();
+      // 날짜는 연도까지 다 친 뒤에만 저장 (치는 중에는 0002년 같은 값이 들어옴)
+      if (el.type === "date" && v && !/^(19|20)\d\d-/.test(v)) return;
+      const mine = manualKeys({ manual: pending.manual ?? c.manual });
+      // 기표일·진행금액을 비우면 메모에서 읽은 값으로
+      if ((k === "funded_at" || k === "deal_amt") && !v) mine.delete(k);
+      else mine.add(k);
+      const patch: Partial<Customer> = { [k]: k === "deal_amt" ? String(amountNum(v) || "") : v, manual: JSON.stringify([...mine]) };
+      if (k === "deal_amt" && !patch.deal_amt) patch.manual = JSON.stringify([...mine].filter((x) => x !== k));
+      if (k === "wrapper") patch.referrer = v;
+      // 소개자를 따로 안 적은 고객은 접수자가 소개자
+      if (k === "partner" && !mine.has("wrapper") && (c.wrapper || c.referrer) === c.partner) patch.wrapper = v;
+      queue(patch);
+    });
+    // 비운 기표일·진행금액은 칸에서 나갈 때 메모 값으로 다시 채워 보임
+    el.addEventListener("blur", async () => {
+      await flushCustomer();
+      if (aside.isConnected) await showAuto();
+    });
+    el.addEventListener("change", async () => {
+      await flushCustomer();
+      await refreshState();
+      if (k === "lender" || k === "received_at") void askColor();
+      notifyChanged("all");
+    });
+  });
+  $$<HTMLButtonElement>("[data-reset]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      await flushCustomer();
+      await resetManual(id, b.dataset.reset!);
+      await refreshState();
+      void askColor();
+      notifyChanged("all");
+      toast("메모에 적힌 값으로 되돌렸습니다");
+    }),
+  );
+
+  void showAuto();
+
   /* --- 반응도: 같은 점을 다시 누르면 0 --- */
   $$<HTMLButtonElement>("#reaction [data-r]", content).forEach((b) =>
     b.addEventListener("click", () => {
@@ -1764,14 +1899,12 @@ async function renderDetail(id: number) {
     }
     $("#title-name").textContent = c.name || "(이름 없음)";
     $("#final").textContent = finalText();
-    $("#deal-tags").innerHTML = dealTags();
+    await showAuto();
     const st = $<HTMLSelectElement>('[name="status"]');
     st.innerHTML = statusOptions(c.status).map((x) => `<option ${x === c.status ? "selected" : ""}>${esc(x)}</option>`).join("");
     st.setAttribute("style", statusColor(c.status));
-    for (const k of ["sub_status", "lender"] as const) {
-      const el = $<HTMLInputElement>(`[name="${k}"]`);
-      if (document.activeElement !== el) el.value = c[k];
-    }
+    const sub = $<HTMLInputElement>('[name="sub_status"]');
+    if (document.activeElement !== sub) sub.value = c.sub_status;
     $<HTMLInputElement>('[name="report_text"]').placeholder = convert(myStatus(c), rules);
   };
 
@@ -1849,6 +1982,7 @@ async function renderDetail(id: number) {
       clearTimeout(t);
       if (!dirtyNotes.has(nid)) return;
       dirtyNotes.delete(nid);
+      await flushCustomer(); // 방금 직접 고친 칸을 먼저 저장해야 메모 값으로 덮이지 않음
       await updateNote(nid, { body: ta.value }, true);
       const r = await syncNote(nid);
       if (i === 0) {

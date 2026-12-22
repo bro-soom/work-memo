@@ -510,6 +510,23 @@ button, input, select, textarea { letter-spacing: inherit; }
 .outside { border-radius: 8px; }
 dl.kv { padding: 6px 14px 10px; row-gap: 2px; }
 dl.kv dt, dl.kv dd { height: 28px; }
+/* 메모에서 읽은 정보: 남는 폭에 맞춰 두 줄로, 직접 고친 칸은 파란 글씨 */
+.autoinfo { flex: 1 1 340px; min-width: 300px; max-width: 760px; align-self: flex-start; max-height: 100%; overflow: auto; border-radius: 8px; container-type: inline-size; }
+.detail .dsticky { flex: 0 1 420px; min-width: 310px; }
+.autoinfo .bh { gap: 8px; white-space: nowrap; }
+.autoinfo .bh .muted { font-weight: 400; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.autoinfo dl.kv { grid-template-columns: 68px minmax(0, 1fr); }
+@container (min-width: 520px) { .autoinfo dl.kv { grid-template-columns: 68px minmax(0, 1fr) 68px minmax(0, 1fr); column-gap: 10px; } }
+.autoinfo dd .in { flex: 1; min-width: 0; border-color: transparent; background: transparent; padding: 0 4px; }
+.autoinfo dd .in:hover { background: #f4f6f9; }
+.autoinfo dd .in:focus { background: #fff; border-color: transparent; }
+.autoinfo dd > span { flex: none; }
+.autoinfo dd.mine .in { color: var(--blue); font-weight: 600; }
+.autoinfo dd.tall { height: auto; min-height: 28px; grid-column: 2 / -1; }
+.autoinfo dt:has(+ dd.tall) { align-self: start; }
+.autoinfo dd textarea.in { height: auto; resize: none; line-height: 1.5; padding: 4px; border: 0; }
+.undo-auto { flex: none; border: 0; background: none; padding: 0 2px; font-size: 11px; color: var(--muted); text-decoration: underline; }
+.undo-auto:hover { color: var(--ink, #222); }
 .remark { padding: 0 14px 14px; }
 .remark textarea { border-color: var(--line); border-radius: 6px; }
 
