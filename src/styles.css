@@ -803,3 +803,8 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .settings .hk-row .lbl { flex-basis: 72px; }
 .settings .hk-row .hk { flex: 1 1 90px; min-width: 0; max-width: 180px; }
 @media (max-width: 1000px) { .page.settings { grid-template-columns: minmax(0, 1fr); } }
+
+/* 한도 안내 문구 복사 단추 (메모 아래 줄) */
+.guide { flex: none; height: 18px; padding: 0 7px; border: 1px solid rgba(0, 0, 0, 0.25); border-radius: 4px; background: rgba(255, 255, 255, 0.75); color: #222; font: inherit; font-size: 11px; line-height: 1; cursor: pointer; white-space: nowrap; }
+.guide:hover { background: #fff; border-color: #2448b8; color: #2448b8; }
+.guide[hidden] { display: none; }

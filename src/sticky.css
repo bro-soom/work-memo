@@ -464,3 +464,8 @@ body.sticky.kanban > #app > .bar { display: none; }
 
 /* 터치·원격 데스크톱에서 제목줄을 끌 때 화면이 스크롤로 가로채지 않게 (sticky.ts dragFallback) */
 [data-tauri-drag-region] { touch-action: none; }
+
+/* 한도 안내 문구 복사 단추 (메모 아래 줄) */
+.guide { flex: none; height: 18px; padding: 0 7px; border: 1px solid rgba(0, 0, 0, 0.25); border-radius: 4px; background: rgba(255, 255, 255, 0.75); color: #222; font: inherit; font-size: 11px; line-height: 1; cursor: pointer; white-space: nowrap; }
+.guide:hover { background: #fff; border-color: #2448b8; color: #2448b8; }
+.guide[hidden] { display: none; }

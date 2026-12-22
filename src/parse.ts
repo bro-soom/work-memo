@@ -12,6 +12,9 @@ export interface ParsedQuote {
   rate: string;
   /** 감액승인으로 다시 받은 한도 */
   reduced?: boolean;
+  /** 메모에 적은 그대로 (앞의 ▣·□만 뺌)와 줄 번호 */
+  raw?: string;
+  line?: number;
 }
 
 export interface ParsedHistory {
@@ -33,6 +36,8 @@ export interface Parsed {
   carrier: string;
   nice: string;
   kcb: string;
+  /** 전화 줄에 적은 등급 (예 "4등급", 덧붙였으면 마지막 것) */
+  grade: string;
   /** 소개자(래퍼) = "이래퍼 팀장 소개" 줄 또는 전화 다음 줄의 이름 (12-22 숨형) */
   referrer: string;
   addr_jibun: string;
@@ -75,7 +80,7 @@ export const CHECK_KEYWORDS: [string, RegExp][] = [
 const reducedPart = (line: string): string => line.match(/감액(?!\s*(?:등기|설정|상환)).*$/)?.[0] ?? "";
 
 /** 견적 줄 읽기: "후순위 82% 36,900 / 가용 5,100 / 8.88%", "후순위 88%이하 15,000 / 8.86%" */
-function readQuote(line: string, lender: string): ParsedQuote {
+function readQuote(line: string, lender: string, at?: number): ParsedQuote {
   const pct = [...line.matchAll(/([\d.]+)\s*%/g)].map((m) => m[1]);
   return {
     lender,
@@ -84,6 +89,8 @@ function readQuote(line: string, lender: string): ParsedQuote {
     limit_amt: line.match(/%\s*(?:이하|이내|미만|까지)?\s*([\d,]+)/)?.[1] ?? "",
     available: line.match(/가용\s*([\d,]+)/)?.[1] ?? "",
     rate: pct.length > 1 ? pct[pct.length - 1] + "%" : "",
+    raw: line.replace(/^[▣■☑✔✅□☐]\s*/, "").trim(),
+    line: at,
   };
 }
 
@@ -107,6 +114,7 @@ function empty(): Parsed {
     carrier: "",
     nice: "",
     kcb: "",
+    grade: "",
     referrer: "",
     addr_jibun: "",
     addr_road: "",
@@ -274,7 +282,7 @@ export function parseNote(body: string): Parsed {
 
     // "▣ 2순위 80% 4,900 / 9.05%": 금융사 묶음 안에서는 표시가 있어도 할 일이 아니라 견적. ▣ = 진행하는 최종 한도 (12-22 숨형)
     if (lender && !red && QUOTE_LINE.test(line)) {
-      const q = readQuote(line, lender);
+      const q = readQuote(line, lender, i);
       if (DONE_MARKS.includes(line[0])) picked.push(q);
       p.quotes.push(q);
       continue;
@@ -286,7 +294,7 @@ export function parseNote(body: string): Parsed {
       lender = lastLender = one[1].trim();
       seenLender = true;
       if (!p.lender) p.lender = lender;
-      const q = readQuote(one[2], lender);
+      const q = readQuote(one[2], lender, i);
       if (DONE_MARKS.includes(line[0])) picked.push(q);
       p.quotes.push(q);
       continue;
@@ -346,7 +354,7 @@ export function parseNote(body: string): Parsed {
 
     // 견적 줄: "후순위 82% 36,900 / 가용 5,100 / 8.88%"
     if (lender && /\d\s*%/.test(line)) {
-      p.quotes.push(readQuote(line, lender));
+      p.quotes.push(readQuote(line, lender, i));
       continue;
     }
 
@@ -363,6 +371,7 @@ export function parseNote(body: string): Parsed {
       const last = (re: RegExp) => [...line.matchAll(re)].pop()?.[1] ?? "";
       p.nice = last(/(?<![A-Za-z])[Nn]\s?(\d{3,4})(?!\d)/g) || last(/[Nn]\s?(\d{3,4})(?!\d)/g);
       p.kcb = last(/(?<![A-Za-z])[Kk]\s?(\d{3,4})(?!\d)/g) || last(/[Kk]\s?(\d{3,4})(?!\d)/g);
+      p.grade = last(/(\d{1,2}\s?등급)/g).replace(/\s/g, "");
       phoneIdx = i;
       continue;
     }
