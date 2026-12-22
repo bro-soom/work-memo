@@ -531,6 +531,22 @@ export async function seedNotesOnce(all: Customer[]): Promise<boolean> {
   return true;
 }
 
+/** 첫 줄에 "(소개자 / 진행자)"라고 쓴 고객의 접수자·소개자와, 비어 있는 신용점수를 메모에서 다시 읽음 (읽는 방법이 바뀐 뒤 처음 켤 때 한 번).
+ *  다른 칸·진행 상태·바뀐 날은 건드리지 않음 */
+export async function refreshIntroPairs(): Promise<void> {
+  const rows = await db().select<{ cid: number; body: string; nice: string; kcb: string }[]>(
+    `SELECT n.customer_id AS cid, n.body AS body, c.nice AS nice, c.kcb AS kcb FROM notes n JOIN customers c ON c.id = n.customer_id
+     WHERE n.id = (SELECT MAX(id) FROM notes WHERE customer_id = n.customer_id)`,
+  );
+  for (const r of rows) {
+    const p = parseNote(r.body);
+    if (/\([^)]*\/[^)]*\)/.test(firstLine(r.body)) && p.partner && p.referrer)
+      await db().execute("UPDATE customers SET partner = $1, referrer = $2, wrapper = $2 WHERE id = $3", [p.partner, p.referrer, r.cid]);
+    if (!r.nice && !r.kcb && (p.nice || p.kcb))
+      await db().execute("UPDATE customers SET nice = $1, kcb = $2 WHERE id = $3", [p.nice, p.kcb, r.cid]);
+  }
+}
+
 /** 모든 고객의 진행 금융사만 메모에서 다시 읽음 (금융사 통일표를 바꿨을 때, 읽는 방법이 바뀐 뒤 처음 켤 때).
  *  다른 칸·진행 상태·바뀐 날은 건드리지 않음. 돌려주는 값: 바뀐 고객 수 */
 export async function refreshLenders(): Promise<number> {
