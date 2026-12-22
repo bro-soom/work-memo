@@ -481,8 +481,9 @@ async function renderDash() {
   };
   const smDirect = smPart("직접");
   const smBroker = smPart("중개");
-  // 자건·반자건(빨강)은 직접/중개와 겹쳐 셈 (참고)
+  // 자건·반자건(빨강): 중개에는 안 들어감. BNK 건만 직접과 겹침
   const smOwnL = smList.filter((c) => isOwn(noteColors.get(c.id)));
+  const smOwnBnk = smOwnL.filter((c) => kindOf(c) === "직접").length;
   const smOwn = { n: smOwnL.length, sum: smOwnL.reduce((t, c) => t + amtOf(c), 0) };
   const byLender = new Map<string, { n: number; sum: number }>();
   for (const c of smList) {
@@ -583,7 +584,7 @@ async function renderDash() {
           <div class="settle-left">
             <div class="settle-info"><div class="settle-kpi"><div><small>${Number(sm.slice(5))}월 기표</small><b>${smList.length}<i>건</i></b></div><div><small>${Number(sm.slice(5))}월 기표 금액</small><b>${eok(smSum)}</b></div></div>
             <div class="settle-split"><div>${dealTag("직접")} ${smDirect.n}건 · ${smDirect.sum ? eok(smDirect.sum) : "0"}</div><div>${dealTag("중개")} ${smBroker.n}건 · ${smBroker.sum ? eok(smBroker.sum) : "0"}</div>${
-              smOwn.n ? `<div title="자건·반자건은 위 직접·중개에 이미 포함된 건입니다">${dealTag("자건")} ${smOwn.n}건 · ${smOwn.sum ? eok(smOwn.sum) : "0"} <span class="muted">(포함)</span></div>` : ""
+              smOwn.n ? `<div title="자건·반자건은 중개에 넣지 않습니다. BNK 건은 직접에도 들어 있습니다">${dealTag("자건")} ${smOwn.n}건 · ${smOwn.sum ? eok(smOwn.sum) : "0"} ${smOwnBnk ? `<span class="muted">(${smOwnBnk}건은 직접에 포함)</span>` : ""}</div>` : ""
             }</div>
             ${
               planned.length
@@ -1041,7 +1042,7 @@ async function renderList() {
   const aliases = await loadAliases();
   noteColors = await customerColors();
   const kOf = (c: Customer) => kindOfC(c, aliases);
-  // 거르기: 직접 / 중개 / 자건(빨강 메모, 직접·중개와 겹침)
+  // 거르기: 직접 / 중개 / 자건(빨강 메모, BNK 건은 직접과 겹침)
   const dealHit = (c: Customer, d: string) => (d === "자건" ? isOwn(noteColors.get(c.id)) : kOf(c) === d);
   const rows = (await listCustomers(state.query, filter)).filter((c) => state.deal === "전체" || dealHit(c, state.deal));
   if (state.sort) rows.sort(byScore(state.sort));
@@ -1058,7 +1059,7 @@ async function renderList() {
       .join("")}<span class="fsep"></span>${(["전체", "직접", "중개", "자건"] as const)
       .map(
         (d) =>
-          `<button class="filter ${state.deal === d ? "on" : ""}" data-deal="${d}">${d === "전체" ? "직접+중개" : d === "자건" ? "자건·반자건" : d} <span class="n">${d === "전체" ? all.length : all.filter((c) => dealHit(c, d)).length}</span></button>`,
+          `<button class="filter ${state.deal === d ? "on" : ""}" data-deal="${d}">${d === "자건" ? "자건·반자건" : d} <span class="n">${d === "전체" ? all.length : all.filter((c) => dealHit(c, d)).length}</span></button>`,
       )
       .join("")}</div>
     <table class="t list">
@@ -2495,13 +2496,13 @@ window.addEventListener("beforeunload", () => {
       await refreshLenders().catch(() => 0);
       await setSetting("lender_v", "1");
     }
-    // 견적 읽는 방법이 바뀐 뒤(감액승인·00%이하) 처음 켤 때 한 번: 진행 금융사와 견적을 메모에서 다시 읽음
-    if ((await getSetting("quote_v")) !== "1") {
+    // 견적 읽는 방법이 바뀐 뒤(감액승인·00%이하, 2: 상품 붙은 금융사 "iM캐피탈 (아파트론)>") 처음 켤 때 한 번: 진행 금융사와 견적을 메모에서 다시 읽음
+    if ((await getSetting("quote_v")) !== "2") {
       try {
         await refreshLenders();
         await refreshQuotes();
         await refreshProofNames();
-        await setSetting("quote_v", "1");
+        await setSetting("quote_v", "2");
       } catch {
         /* 실패하면 다음에 켤 때 다시 */
       }

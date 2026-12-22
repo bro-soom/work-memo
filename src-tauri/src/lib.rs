@@ -403,6 +403,12 @@ fn migrations() -> Vec<Migration> {
         description: "smemo_files",
         sql: include_str!("../migrations/011_smemo.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 12,
+        description: "im_lender",
+        sql: include_str!("../migrations/012_im_lender.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 

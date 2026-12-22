@@ -293,10 +293,10 @@ export function parseNote(body: string): Parsed {
       continue;
     }
 
-    // 금융사 묶음 시작: "BNK캐피탈>". 뒤에 설명을 붙인 "BNK캐피탈>하한가적용"은 바로 아래가 견적 줄일 때만
+    // 금융사 묶음 시작: "BNK캐피탈>". 뒤에 설명을 붙인 "BNK캐피탈>하한가적용"이나 상품을 붙인 "iM캐피탈 (아파트론)>"은 바로 아래가 견적 줄일 때만
     const lenderM =
       line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>\s*$/) ??
-      (/^(선순위|후순위|[1-9]\s*순위).*\d\s*%/.test((lines[i + 1] ?? "").trim()) ? line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>[^>%]*$/) : null);
+      (/^(선순위|후순위|[1-9]\s*순위).*\d\s*%/.test((lines[i + 1] ?? "").trim()) ? line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*(?:\([^)]*\)\s*)?>[^>%]*$/) : null);
     if (lenderM && /^기존?\s*대출$/.test(lenderM[1].trim())) {
       // "기대출>" 묶음은 견적이 아니라 기존 대출
       lender = "";
