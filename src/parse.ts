@@ -10,6 +10,8 @@ export interface ParsedQuote {
   limit_amt: string;
   available: string;
   rate: string;
+  /** 감액승인으로 다시 받은 한도 */
+  reduced?: boolean;
 }
 
 export interface ParsedHistory {
@@ -63,6 +65,22 @@ export const CHECK_KEYWORDS: [string, RegExp][] = [
   ["사업자·업종", /사업자|업종|\d{3}-\d{2}-\d{5}|과세|소매|도매|제조/],
   ["주택소유수", /주택\s*소유/],
 ];
+
+/** 감액승인 줄: "▣ 감액승인 > 후순위 88%이하 5,000 / 8.86%", "감액 >> 후순위 82% 5,000 / 9.08%" (감액등기는 아님) */
+const REDUCED = /^감액\s*(?:승인)?\s*>+\s*(?=.*\d)/;
+
+/** 견적 줄 읽기: "후순위 82% 36,900 / 가용 5,100 / 8.88%", "후순위 88%이하 15,000 / 8.86%" */
+function readQuote(line: string, lender: string): ParsedQuote {
+  const pct = [...line.matchAll(/([\d.]+)\s*%/g)].map((m) => m[1]);
+  return {
+    lender,
+    rank: line.match(/(선순위|후순위|[1-9]\s*순위)/)?.[1] ?? "",
+    ltv: pct.length ? pct[0] + "%" : "",
+    limit_amt: line.match(/%\s*(?:이하|이내|미만|까지)?\s*([\d,]+)/)?.[1] ?? "",
+    available: line.match(/가용\s*([\d,]+)/)?.[1] ?? "",
+    rate: pct.length > 1 ? pct[pct.length - 1] + "%" : "",
+  };
+}
 
 const DONE_MARKS = "▣■☑✔✅";
 const TODO_MARKS = "□☐";
@@ -176,6 +194,7 @@ export function parseNote(body: string): Parsed {
   if (lines.length === firstIdx + 1) p.isCustomer = !!p.name && !!(p.tag || p.role || p.rrn || p.partner || p.referrer);
 
   let lender = ""; // 지금 읽고 있는 "금융사>" 묶음
+  let lastLender = ""; // 마지막으로 나온 금융사 (빈 줄 뒤에 적은 감액승인 줄에 붙임)
   let seenLender = false;
   let afterKb = false;
   let lastYear: number | null = null; // 메모에서 마지막으로 본 연도 (연도 없는 날짜에 붙임)
@@ -191,6 +210,26 @@ export function parseNote(body: string): Parsed {
       continue;
     }
     if (/^[ㅡ\-─—=_@■]{5,}$/.test(line)) continue;
+
+    // 감액승인: 그 금융사의 실제 진행 한도이므로 처음 견적보다 앞에 둠 (□는 아직 안 된 것이라 할 일로만 봄)
+    const red = line.replace(new RegExp(`^[${DONE_MARKS}]\\s*`), "");
+    if (REDUCED.test(red) && (lender || lastLender)) {
+      const l = lender || lastLender;
+      const q: ParsedQuote = { ...readQuote(red, l), reduced: true };
+      if (!q.limit_amt) {
+        // LTV 없이 금액만: "감액승인 > 5,000 / 8.86%"
+        q.limit_amt = red.match(/>\s*(?:선순위|후순위)?\s*(\d[\d,]{2,})(?!\s*%)/)?.[1] ?? "";
+        if (q.limit_amt) {
+          q.rate ||= q.ltv;
+          q.ltv = "";
+        }
+      }
+      if (q.limit_amt) {
+        const at = p.quotes.findIndex((x) => x.lender === l);
+        p.quotes.splice(at < 0 ? p.quotes.length : at, 0, q);
+        continue;
+      }
+    }
 
     // 체크리스트 줄
     const mark = line[0];
@@ -221,34 +260,25 @@ export function parseNote(body: string): Parsed {
       continue;
     }
 
-    // 금융사 묶음 시작: "BNK캐피탈>"
-    const lenderM = line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>\s*$/);
+    // 금융사 묶음 시작: "BNK캐피탈>". 뒤에 설명을 붙인 "BNK캐피탈>하한가적용"은 바로 아래가 견적 줄일 때만
+    const lenderM =
+      line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>\s*$/) ??
+      (/^(선순위|후순위|[1-9]\s*순위).*\d\s*%/.test((lines[i + 1] ?? "").trim()) ? line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>[^>%]*$/) : null);
     if (lenderM && /^기존?\s*대출$/.test(lenderM[1].trim())) {
       // "기대출>" 묶음은 견적이 아니라 기존 대출
       lender = "";
       continue;
     }
     if (lenderM) {
-      lender = lenderM[1].trim();
+      lender = lastLender = lenderM[1].trim();
       seenLender = true;
       if (!p.lender) p.lender = lender; // 첫 견적의 금융사 (진행 금융사는 lender.ts pickLender에서 정함)
       continue;
     }
 
     // 견적 줄: "후순위 82% 36,900 / 가용 5,100 / 8.88%"
-    const pct = [...line.matchAll(/([\d.]+)\s*%/g)].map((m) => m[1]);
-    if (lender && pct.length) {
-      const rank = line.match(/(선순위|후순위|[1-9]\s*순위)/)?.[1] ?? "";
-      const limit = line.match(/%\s*([\d,]+)/)?.[1] ?? "";
-      const avail = line.match(/가용\s*([\d,]+)/)?.[1] ?? "";
-      p.quotes.push({
-        lender,
-        rank,
-        ltv: pct[0] + "%",
-        limit_amt: limit,
-        available: avail,
-        rate: pct.length > 1 ? pct[pct.length - 1] + "%" : "",
-      });
+    if (lender && /\d\s*%/.test(line)) {
+      p.quotes.push(readQuote(line, lender));
       continue;
     }
 

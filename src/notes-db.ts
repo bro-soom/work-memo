@@ -333,6 +333,31 @@ export async function moveNote(noteId: number, boardId: number | null, beforeId?
 
 /* ---------- 메모 → 고객 정보 자동 정리 ---------- */
 
+/** 견적: 메모에 견적이 있으면 메모 기준으로 다시 만듦. 돌려주는 값: 바뀌었는지 */
+async function saveQuotes(cid: number, parsed: Parsed): Promise<boolean> {
+  if (!parsed.quotes.length) return false;
+  const cur = await listQuotes(cid);
+  const same =
+    cur.length === parsed.quotes.length &&
+    cur.every((q, i) => ["lender", "rank", "ltv", "limit_amt", "available", "rate"].every((k) => (q as never)[k] === (parsed.quotes[i] as never)[k]));
+  if (same) return false;
+  await db().execute("DELETE FROM quotes WHERE customer_id = $1", [cid]);
+  for (const q of parsed.quotes)
+    await db().execute(
+      "INSERT INTO quotes (customer_id, lender, rank, ltv, limit_amt, available, rate, src) VALUES ($1,$2,$3,$4,$5,$6,$7,'note')",
+      [cid, q.lender, q.rank, q.ltv, q.limit_amt, q.available, q.rate],
+    );
+  return true;
+}
+
+/** 견적 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 견적을 가장 새 메모에서 다시 읽음 */
+export async function refreshQuotes(): Promise<void> {
+  const rows = await db().select<{ cid: number; body: string }[]>(
+    "SELECT customer_id AS cid, body FROM notes WHERE id IN (SELECT MAX(id) FROM notes WHERE customer_id IS NOT NULL GROUP BY customer_id)",
+  );
+  for (const r of rows) await saveQuotes(r.cid, parseNote(r.body));
+}
+
 /** 메모를 읽어 고객 목록·대시보드에 반영. 고객 이름을 못 읽으면 아무것도 바꾸지 않음 */
 export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ parsed: Parsed; customer: Customer | null }> {
   const note = await getNote(noteId);
@@ -410,21 +435,7 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
   }
   if (note.customer_id !== cid) await updateNote(noteId, { customer_id: cid });
 
-  // 견적: 메모에 견적이 있으면 메모 기준으로 다시 만듦
-  if (parsed.quotes.length) {
-    const cur = await listQuotes(cid);
-    const same =
-      cur.length === parsed.quotes.length &&
-      cur.every((q, i) => ["lender", "rank", "ltv", "limit_amt", "available", "rate"].every((k) => (q as never)[k] === (parsed.quotes[i] as never)[k]));
-    if (!same) {
-      await db().execute("DELETE FROM quotes WHERE customer_id = $1", [cid]);
-      for (const q of parsed.quotes)
-        await db().execute(
-          "INSERT INTO quotes (customer_id, lender, rank, ltv, limit_amt, available, rate, src) VALUES ($1,$2,$3,$4,$5,$6,$7,'note')",
-          [cid, q.lender, q.rank, q.ltv, q.limit_amt, q.available, q.rate],
-        );
-    }
-  }
+  await saveQuotes(cid, parsed);
   // 접수 이력: 메모에서 읽은 줄만 다시 만듦 (직접 넣은 이력은 그대로)
   // 메모의 이력 줄이 지난번과 같으면 지우고 다시 쓰지 않음 (저장 속도)
   const hk = (h: { date: string; text: string }) => h.date + "|" + h.text;
@@ -452,6 +463,8 @@ export function recognizedText(p: Parsed, c: Customer | null): string {
   if (p.lender) parts.push(p.lender);
   if (p.received_at) parts.push("접수 " + shortDate(p.received_at));
   if (p.quotes.length) parts.push(`견적 ${p.quotes.length}`);
+  const red = p.quotes.find((q) => q.reduced);
+  if (red) parts.push(`감액승인 ${red.limit_amt}`);
   if (p.todo) parts.push(`할 일 □${p.todo}`);
   return "인식됨: " + parts.join(" · ") + (c ? `  (C-${String(c.id).padStart(4, "0")})` : "");
 }
