@@ -567,16 +567,6 @@ b.ink { color: var(--ink); font-weight: 700; }
 .sit-row .amt { font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .settle-nav { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .settle-nav .b { width: 24px; height: 24px; padding: 0; }
-.mchart { display: flex; gap: 10px; height: 150px; align-items: stretch; border-bottom: 1px solid var(--line); }
-.mcol { flex: 1; display: flex; flex-direction: column; align-items: center; position: relative; padding: 18px 0 18px; }
-.mtrack { flex: 1; width: 100%; position: relative; display: flex; justify-content: center; align-items: flex-end; }
-.mbar { width: 26px; background: #b7c5ea; border-radius: 4px 4px 0 0; position: relative; }
-.mcol.on .mbar { background: var(--blue); }
-.mv { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); padding-bottom: 3px; font-size: 10px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.mcol.on .mv { color: var(--ink); font-weight: 700; }
-.ml { position: absolute; bottom: 0; font-size: 11px; color: var(--muted); }
-.mcol.on .ml { color: var(--ink); font-weight: 700; }
-.mcol:hover .mbar { filter: brightness(0.92); }
 
 /* ===== 대시보드 촘촘하게 (12-20 숨형: 칸 효율적으로, 줄 간격 좁게) ===== */
 .dash { gap: 8px; padding: 8px 12px 16px; }
@@ -591,11 +581,6 @@ b.ink { color: var(--ink); font-weight: 700; }
 .sit-row .l3 { margin-top: 1px; }
 .evt { line-height: 15px; font-size: 10.5px; padding: 0 4px; }
 .stage-body .empty { padding: 2px 5px; }
-.mchart { height: 84px; gap: 6px; }
-.mcol { padding: 14px 0 15px; }
-.mbar { width: 18px; }
-.mv { font-size: 10px; }
-.ml { font-size: 10.5px; }
 .settle-nav .b { width: 22px; height: 22px; }
 .settle-nav { font-size: 12px; }
 .sit-row .gpd { margin-left: 5px; font-size: 11px; color: #1f7a50; font-weight: 600; }
@@ -644,11 +629,6 @@ td .deal { margin-left: 0; }
 .chip.j-chip { background: #fff1e0; color: #a85a00; }
 .broker .kk { margin-top: 6px; white-space: pre-wrap; }
 
-/* 월 정산: 이번 달 기표 예정 (빗금 = 예정) */
-.mstack { width: 18px; display: flex; flex-direction: column; position: relative; min-height: 0; }
-.mstack .mbar { width: 100%; border-radius: 0; min-height: 0; }
-.mstack > :first-child { border-radius: 4px 4px 0 0; }
-.mplan { background: repeating-linear-gradient(45deg, #b9c6ef 0 4px, #dde4fa 4px 8px); }
 
 /* 설정: 백업 되살리기 · 어디서든 단축키 */
 .bk-h { margin: 16px 0 4px; font-size: 13px; font-weight: 700; }
@@ -698,10 +678,24 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .st-kinds .r, .st-lenders .r { color: var(--ink2); padding-left: 10px; }
 .st-kinds .amt, .st-lenders .amt { color: var(--ink); font-weight: 600; }
 .st-note { font-size: 11px; color: var(--muted); text-align: right; }
-.settle .mstack { width: 36px; }
-.settle .mv { font-size: 12px; }
-.settle .ml { font-size: 12px; }
-.settle .mchart { height: auto; min-height: 140px; align-self: stretch; }
+.mchart { display: flex; flex-direction: column; min-height: 150px; min-width: 0; }
+.mlegend { display: flex; justify-content: flex-end; gap: 12px; font-size: 11px; color: var(--muted); }
+.mlegend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+.mchart .d { background: var(--blue); }
+.mchart .j { background: #e09a3e; }
+.mchart .z { background: #d2564a; }
+.mchart .mplan { background: repeating-linear-gradient(45deg, #b9c6ef 0 4px, #dde4fa 4px 8px); }
+.mcols { flex: 1; display: flex; }
+.mcol { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* 막대 위 글자 자리(18px)를 남기고, 바닥 줄은 칸마다 이어지게 */
+.mtrack { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-top: 18px; position: relative; border-bottom: 1px solid var(--line); }
+.mstack { width: 68%; max-width: 44px; display: flex; flex-direction: column; gap: 2px; border-radius: 4px 4px 0 0; overflow: hidden; }
+.mstack i { min-height: 2px; }
+.mcol:not(.on) .mstack { opacity: 0.5; }
+.mcol:hover .mstack { opacity: 0.8; }
+.mv { font-size: 12px; line-height: 18px; color: var(--muted); white-space: nowrap; }
+.ml { font-size: 12px; line-height: 20px; text-align: center; color: var(--muted); }
+.mcol.on :is(.mv, .ml) { color: var(--ink); font-weight: 700; }
 .st-plan { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; background: var(--blue-soft); border-radius: 6px; padding: 8px 12px; font-size: 12px; color: var(--ink2); }
 .st-plan div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
 .st-plan div > span:first-child { flex: 1 0 100%; }

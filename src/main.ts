@@ -471,10 +471,14 @@ async function renderDash() {
     parseSchedule(c.sub_status || "", baseOf(c.changed_at || c.updated_at)).find((e) => e.kind === "기표")?.date ||
     (c.changed_at || c.updated_at || "").slice(0, 10);
   const months: string[] = [];
-  for (let k = 2; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
+  for (let k = 5; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
   const byMonth = months.map((m) => {
     const list = executed.filter((c) => gpOf(c).startsWith(m));
-    return { m, n: list.length, sum: list.reduce((t, c) => t + amtOf(c), 0) };
+    const part = (k: string) => {
+      const l = list.filter((c) => kindOf(c) === k);
+      return { n: l.length, sum: l.reduce((t, c) => t + amtOf(c), 0) };
+    };
+    return { m, n: list.length, sum: list.reduce((t, c) => t + amtOf(c), 0), d: part("직접"), j: part("중개") };
   });
   const smList = executed.filter((c) => gpOf(c).startsWith(sm)).sort((a, b) => gpOf(a).localeCompare(gpOf(b)));
   const smSum = smList.reduce((t, c) => t + amtOf(c), 0);
@@ -548,6 +552,7 @@ async function renderDash() {
   const planSum = planned.reduce((t, x) => t + amtOf(x.c), 0);
   const planNoAmt = planned.filter((x) => !amtOf(x.c)).length;
   const planOf = (m: string) => (m === sm ? planSum : 0);
+  const restOf = (b: (typeof byMonth)[number]) => b.sum - b.d.sum - b.j.sum; // 직접·중개가 아닌 금액
   const maxM = Math.max(1, ...byMonth.map((b) => b.sum + planOf(b.m)));
 
   // 받은 서류 자동 정리
@@ -626,11 +631,22 @@ async function renderDash() {
               }</tbody></table>
               ${smOwnBnk ? `<div class="st-note">자건 ${smOwnBnk}건은 직접에 포함</div>` : ""}
             </div>
-            <div class="mchart" role="img" aria-label="최근 3개월 월별 기표 금액 (빗금은 이번 달 기표 예정)">${byMonth
-              .map(
-                (b) => `<div class="mcol${b.m === sm ? " on" : ""}" title="${Number(b.m.slice(5))}월 · 완료 ${b.n}건 · ${won(b.sum)}만${planOf(b.m) ? ` · 예정 ${planned.length}건 · ${won(planOf(b.m))}만` : ""}"><span class="mtrack"><span class="mstack" style="height:${Math.round(((b.sum + planOf(b.m)) / maxM) * 100)}%">${planOf(b.m) ? `<span class="mplan" style="flex:${planOf(b.m)}"></span>` : ""}<span class="mbar" style="flex:${b.sum || (planOf(b.m) ? 0 : 1)}"></span><span class="mv">${b.sum + planOf(b.m) ? eok(b.sum + planOf(b.m)).replace(/만$/, "") : ""}</span></span></span><span class="ml">${Number(b.m.slice(5))}월</span></div>`,
-              )
-              .join("")}</div>
+            <div class="mchart" role="img" aria-label="최근 6개월 월별 기표 금액. ${byMonth.map((b) => `${Number(b.m.slice(5))}월 ${eok(b.sum)}`).join(", ")}">
+              <div class="mlegend"><span><i class="d"></i>직접</span><span><i class="j"></i>중개</span>${byMonth.some(restOf) ? `<span title="BNK가 아닌 자건·반자건, 금융사를 못 읽은 고객"><i class="z"></i>그 외</span>` : ""}${planSum ? `<span><i class="mplan"></i>예정</span>` : ""}</div>
+              <div class="mcols">${byMonth
+                .map((b) => {
+                  const all = b.sum + planOf(b.m);
+                  const seg = (cls: string, v: number) => (v ? `<i class="${cls}" style="flex:${v}"></i>` : "");
+                  const tip = [
+                    `${Number(b.m.slice(0, 4))}년 ${Number(b.m.slice(5))}월 기표 ${b.n}건 · ${eok(b.sum)}`,
+                    `직접 ${b.d.n}건 · ${eok(b.d.sum)}`,
+                    `중개 ${b.j.n}건 · ${eok(b.j.sum)}`,
+                    restOf(b) ? `그 외 ${b.n - b.d.n - b.j.n}건 · ${eok(restOf(b))}` : "",
+                    planOf(b.m) ? `예정 ${planned.length}건 · ${eok(planSum)}` : "",
+                  ].filter(Boolean);
+                  return `<div class="mcol${b.m === sm ? " on" : ""}" title="${tip.join("\n")}"><span class="mtrack"><span class="mv">${all ? (all >= 10000 ? `${Math.round(all / 10000)}억` : eok(all)) : ""}</span><span class="mstack" style="height:${Math.round((all / maxM) * 100)}%">${seg("mplan", planOf(b.m))}${seg("z", restOf(b))}${seg("j", b.j.sum)}${seg("d", b.d.sum)}</span></span><span class="ml">${Number(b.m.slice(5))}월</span></div>`;
+                })
+                .join("")}</div></div>
             ${
               planned.length
                 ? `<div class="st-plan"><div><span>이번 달 기표 예정</span><b>${planSum ? eok(planSum) : "0"}</b><span>${planned.length}건${planNoAmt ? ` (금액 없음 ${planNoAmt})` : ""}</span></div><div><span>마감 예상</span><b>${eok(smSum + planSum)}</b><span>${smList.length + planned.length}건</span></div></div>`
