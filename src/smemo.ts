@@ -105,6 +105,8 @@ function colorOfRound(body: string, aliases: AliasMap): string {
 export interface Step {
   date: string; // YYYY-MM-DD
   word: string; // "접수" "자서" "기표" …
+  /** 단계에 날짜가 직접 적혀 있음 (없으면 앞 단계 날짜를 따른 것) */
+  dated: boolean;
 }
 
 /** 이력 한 줄을 단계로: "26.11.28 접수> 3(수) 자서 > 8(월) 기표" → 11-28 접수, 12-03 자서, 12-08 기표.
@@ -131,13 +133,18 @@ export function stepsOf(h: { date: string; text: string }): Step[] {
       if (dt.getDate() === day && day >= 1) [y, mo, d] = [year, month, day];
       seg = m[3].trim();
     }
-    out.push({ date: `${y}-${pad(mo)}-${pad(d)}`, word: seg });
+    out.push({ date: `${y}-${pad(mo)}-${pad(d)}`, word: seg, dated: !i || !!m });
   });
   return out;
 }
 
 /** 기표 단계인지. "11월 내 기표필수"처럼 바라는 말은 기표가 아님 */
 const isPyo = (word: string) => /기표/.test(word) && !/기표\s*(필수|희망|요청|필요|목표|원함|원하|가능|불가|전)|(내|까지|안에)\s*기표/.test(word);
+
+/** 이력 줄 안 자서·기표 단계에 직접 적힌 날짜. 날짜 없이 "기표 예정"이라고만 쓴 단계는 "" */
+export function stepDate(h: { date: string; text: string }, kind: "자서" | "기표"): string {
+  return stepsOf(h).filter((s) => s.dated && (kind === "기표" ? isPyo(s.word) : /자서/.test(s.word))).map((s) => s.date).pop() ?? "";
+}
 
 /** 기표한 날 (기표 단계가 없으면 "") */
 export function pyoDate(h: { date: string; text: string }): string {

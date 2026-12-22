@@ -6,7 +6,7 @@ import type { Parsed } from "./parse";
 import type { Customer } from "./types";
 import { COLOR_KIND, OWN_COLOR, dealDate, dealKind, loadAliases, normLender, pickLender } from "./lender";
 import type { AliasMap, DealKind } from "./lender";
-import { CHECK_ITEMS, statuses, parseChecklist, today, shortDate, DEFAULT_STATUSES, statusCanon } from "./types";
+import { CHECK_ITEMS, statuses, parseChecklist, today, shortDate, DEFAULT_STATUSES, statusCanon, manualKeys } from "./types";
 
 export interface Board {
   id: number;
@@ -43,13 +43,13 @@ export interface Note {
 
 /** 메모 색: [위 띠, 본문, 목록 줄] */
 export const COLORS: Record<string, { name: string; bar: string; body: string; row: string }> = {
-  yellow: { name: "노랑", bar: "#F7D24A", body: "#FFFDF0", row: "#FCE38A" },
-  pink: { name: "분홍", bar: "#F27C8D", body: "#FFF4F5", row: "#F9A8B4" },
-  green: { name: "연두", bar: "#9BD46A", body: "#F6FCEF", row: "#C5EAA4" },
-  blue: { name: "하늘", bar: "#6FC0EE", body: "#F1F9FE", row: "#AEDCF6" },
-  purple: { name: "보라", bar: "#B79AF0", body: "#F8F4FE", row: "#D6C6F7" },
-  red: { name: "빨강", bar: "#E5484D", body: "#FFF4F4", row: "#F4A6A8" },
-  orange: { name: "주황", bar: "#F5A25A", body: "#FFF6EE", row: "#F9C796" },
+  yellow: { name: "노랑", bar: "#F6D769", body: "#FFFDF2", row: "#FCE38A" },
+  pink: { name: "분홍", bar: "#F193A0", body: "#FFF4F5", row: "#F9A8B4" },
+  green: { name: "연두", bar: "#A8D682", body: "#F6FCEF", row: "#C5EAA4" },
+  blue: { name: "하늘", bar: "#89C9ED", body: "#F1F9FE", row: "#AEDCF6" },
+  purple: { name: "보라", bar: "#C0A9EE", body: "#F8F4FE", row: "#D6C6F7" },
+  red: { name: "빨강", bar: "#E76C6E", body: "#FFF4F4", row: "#F4A6A8" },
+  orange: { name: "주황", bar: "#F4B176", body: "#FFF6EE", row: "#F9C796" },
   gray: { name: "회색", bar: "#B9BEC5", body: "#FAFAFA", row: "#DDE0E4" },
 };
 export const colorOf = (k: string) => COLORS[k] ?? COLORS.yellow;
@@ -367,6 +367,56 @@ export async function refreshProofNames(): Promise<void> {
   for (const r of rows) await syncNote(r.id);
 }
 
+/** 메모에서 읽어 고객 정보에 넣는 칸들 (고객 화면 "메모에서 읽은 정보"에서 직접 고칠 수 있는 칸) */
+export function memoFields(p: Parsed, aliases: AliasMap) {
+  return {
+    name: p.name,
+    ownership: [p.role, p.ownership].filter(Boolean).join(" · "),
+    rrn: p.rrn,
+    phone: p.phone,
+    carrier: p.carrier,
+    nice: p.nice,
+    kcb: p.kcb,
+    provider: p.providers.join(", "), // 담제 = 둘째·셋째 줄 사람
+    partner: p.partner,
+    // 소개자(래퍼) = "○○ 팀장 소개". 따로 안 적었으면 접수자(첫 줄 괄호 = partner)가 소개자이기도 함 (12-22 숨형)
+    wrapper: p.referrer || p.partner,
+    addr_jibun: p.addr_jibun,
+    addr_road: p.addr_road,
+    kb_price: p.kb_price,
+    area: p.area,
+    households: p.households,
+    built_year: p.built_year,
+    existing_loans: p.existing_loans,
+    lender: pickLender(p, aliases),
+    received_at: p.received_at,
+  };
+}
+
+/** 직접 고친 칸 하나를 메모에 적힌 값으로 되돌림 */
+export async function resetManual(customerId: number, key: string): Promise<void> {
+  const c = await getCustomer(customerId);
+  if (!c) return;
+  const mine = manualKeys(c);
+  mine.delete(key);
+  const patch: Record<string, unknown> = { manual: JSON.stringify([...mine]) };
+  if (key === "funded_at" || key === "deal_amt") patch[key] = "";
+  else {
+    const n = await db().select<{ body: string }[]>("SELECT body FROM notes WHERE customer_id = $1 ORDER BY id DESC LIMIT 1", [customerId]);
+    if (n[0]) {
+      const p = parseNote(n[0].body);
+      const read = memoFields(p, await loadAliases()) as Record<string, string>;
+      patch[key] = key === "name" ? read.name || c.name : read[key];
+      if (key === "wrapper") {
+        patch.referrer = p.referrer;
+        if (!p.referrer && mine.has("partner")) patch.wrapper = c.partner;
+      }
+      if (key === "partner" && !p.referrer && !mine.has("wrapper")) patch.wrapper = read.partner;
+    }
+  }
+  await updateCustomer(customerId, patch as Partial<Customer>);
+}
+
 /** 메모를 읽어 고객 목록·대시보드에 반영. 고객 이름을 못 읽으면 아무것도 바꾸지 않음 */
 export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ parsed: Parsed; customer: Customer | null }> {
   const note = await getNote(noteId);
@@ -398,33 +448,15 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
   }
   const old = cid ? await getCustomer(cid) : null;
 
-  const patch: Partial<Customer> = { name: parsed.name, tag: parsed.tag, memo: note.body };
-  const set = (k: keyof Customer, v: string) => {
-    if (v) (patch as Record<string, unknown>)[k] = v;
-  };
-  set("ownership", [parsed.role, parsed.ownership].filter(Boolean).join(" · "));
-  set("rrn", parsed.rrn);
-  set("phone", parsed.phone);
-  set("carrier", parsed.carrier);
-  set("nice", parsed.nice);
-  set("kcb", parsed.kcb);
-  set("referrer", parsed.referrer);
-  set("provider", parsed.providers.join(", ")); // 담제 = 둘째·셋째 줄 사람
-  // 소개자(래퍼) = "○○ 팀장 소개". 따로 안 적었으면 접수자(첫 줄 괄호 = partner)가 소개자이기도 함 (12-22 숨형)
-  set("wrapper", parsed.referrer || parsed.partner);
-  set("addr_jibun", parsed.addr_jibun);
-  set("addr_road", parsed.addr_road);
-  set("kb_price", parsed.kb_price);
-  set("area", parsed.area);
-  set("households", parsed.households);
-  set("built_year", parsed.built_year);
-  set("existing_loans", parsed.existing_loans);
-  set("lender", pickLender(parsed, aliases ?? (await loadAliases())));
-  set("received_at", parsed.received_at);
-  if (parsed.partner) {
-    patch.partner = parsed.partner;
-    if (!old?.relation) patch.relation = "거래처";
-  }
+  const patch: Partial<Customer> = { tag: parsed.tag, memo: note.body };
+  const mine = manualKeys(old);
+  const read = memoFields(parsed, aliases ?? (await loadAliases()));
+  // 소개자를 따로 안 적은 메모는 접수자가 소개자. 접수자를 직접 고쳤으면 고친 이름을 따름
+  if (mine.has("partner") && !parsed.referrer) read.wrapper = old!.partner;
+  // 메모에서 못 읽은 칸과 숨형이 직접 고친 칸은 그대로 둠
+  for (const [k, v] of Object.entries(read)) if (v && !mine.has(k)) (patch as Record<string, unknown>)[k] = v;
+  if (parsed.referrer && !mine.has("wrapper")) patch.referrer = parsed.referrer;
+  if (parsed.partner && !old?.relation) patch.relation = "거래처";
   if (Object.keys(parsed.checks).length) {
     const ck = parseChecklist(old?.checklist ?? "{}");
     for (const k of CHECK_ITEMS) if (parsed.checks[k]) ck[k] = parsed.checks[k];
@@ -534,15 +566,16 @@ export async function seedNotesOnce(all: Customer[]): Promise<boolean> {
 /** 첫 줄에 "(소개자 / 진행자)"라고 쓴 고객의 접수자·소개자와, 비어 있는 신용점수를 메모에서 다시 읽음 (읽는 방법이 바뀐 뒤 처음 켤 때 한 번).
  *  다른 칸·진행 상태·바뀐 날은 건드리지 않음 */
 export async function refreshIntroPairs(): Promise<void> {
-  const rows = await db().select<{ cid: number; body: string; nice: string; kcb: string }[]>(
-    `SELECT n.customer_id AS cid, n.body AS body, c.nice AS nice, c.kcb AS kcb FROM notes n JOIN customers c ON c.id = n.customer_id
+  const rows = await db().select<{ cid: number; body: string; nice: string; kcb: string; manual: string }[]>(
+    `SELECT n.customer_id AS cid, n.body AS body, c.nice AS nice, c.kcb AS kcb, c.manual AS manual FROM notes n JOIN customers c ON c.id = n.customer_id
      WHERE n.id = (SELECT MAX(id) FROM notes WHERE customer_id = n.customer_id)`,
   );
   for (const r of rows) {
     const p = parseNote(r.body);
-    if (/\([^)]*\/[^)]*\)/.test(firstLine(r.body)) && p.partner && p.referrer)
+    const mine = manualKeys(r);
+    if (!mine.has("partner") && !mine.has("wrapper") && /\([^)]*\/[^)]*\)/.test(firstLine(r.body)) && p.partner && p.referrer)
       await db().execute("UPDATE customers SET partner = $1, referrer = $2, wrapper = $2 WHERE id = $3", [p.partner, p.referrer, r.cid]);
-    if (!r.nice && !r.kcb && (p.nice || p.kcb))
+    if (!mine.has("nice") && !mine.has("kcb") && !r.nice && !r.kcb && (p.nice || p.kcb))
       await db().execute("UPDATE customers SET nice = $1, kcb = $2 WHERE id = $3", [p.nice, p.kcb, r.cid]);
   }
 }
@@ -552,8 +585,8 @@ export async function refreshIntroPairs(): Promise<void> {
 export async function refreshLenders(): Promise<number> {
   const aliases = await loadAliases();
   // 고객마다 가장 새 메모 (고객 정보는 가장 새 메모 기준)
-  const rows = await db().select<{ cid: number; body: string; lender: string }[]>(
-    `SELECT n.customer_id AS cid, n.body AS body, c.lender AS lender FROM notes n JOIN customers c ON c.id = n.customer_id
+  const rows = await db().select<{ cid: number; body: string; lender: string; manual: string }[]>(
+    `SELECT n.customer_id AS cid, n.body AS body, c.lender AS lender, c.manual AS manual FROM notes n JOIN customers c ON c.id = n.customer_id
      WHERE n.id = (SELECT MAX(id) FROM notes WHERE customer_id = n.customer_id)`,
   );
   let changed = 0;
@@ -567,6 +600,7 @@ export async function refreshLenders(): Promise<number> {
     }
   }
   for (const r of rows) {
+    if (manualKeys(r).has("lender")) continue; // 직접 고친 금융사는 그대로
     const l = pickLender(parseNote(r.body), aliases);
     if (l && l !== r.lender) {
       await db().execute("UPDATE customers SET lender = $1 WHERE id = $2", [l, r.cid]);

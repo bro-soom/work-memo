@@ -1,7 +1,7 @@
 /* 스티커 메모·목록 메모 창 */
 body.sticky {
-  --bar: #f7d24a;
-  --body: #fffdf0;
+  --bar: #f6d769;
+  --body: #fffdf2;
   --row: #fce38a;
   margin: 0;
   height: 100vh;
@@ -407,13 +407,28 @@ body.sticky.kanban > #app > .bar {
   text-overflow: ellipsis;
 }
 .kb-tag {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 10.5px;
   color: #8a4b00;
   background: #ffe2b8;
   border-radius: 3px;
   padding: 0 4px;
   line-height: 14px;
+}
+.kb-r {
+  flex: none;
+  line-height: 14px;
+  margin-left: auto;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+.kb-r.day {
+  color: #17317f;
+  font-weight: 700;
 }
 .kb-sub {
   min-width: 0;
@@ -459,7 +474,8 @@ body.sticky.kanban > #app > .bar { display: none; }
   cursor: move;
   user-select: none;
 }
-.kb-head .ic { height: 20px; }
+/* 단추를 좁혀 칸 이름이 …로 잘리지 않게 */
+.kb-head .ic { height: 20px; width: 17px; min-width: 0; padding: 0; }
 .kb-grip:hover { color: rgba(0, 0, 0, 0.8); }
 
 /* 터치·원격 데스크톱에서 제목줄을 끌 때 화면이 스크롤로 가로채지 않게 (sticky.ts dragFallback) */

@@ -98,6 +98,12 @@ export interface Customer {
   existing_loans: string;
   recent_trade: string;
   tag: string;
+  /** 고객 화면에서 직접 고친 칸 이름 목록(JSON). 이 칸은 메모를 다시 읽어도 바뀌지 않음 */
+  manual: string;
+  /** 직접 적은 기표일 (비어 있으면 메모에서 읽은 날) */
+  funded_at: string;
+  /** 직접 적은 진행금액, 만원 (비어 있으면 메모의 한도) */
+  deal_amt: string;
   changed_at: string;
   created_at: string;
   updated_at: string;
@@ -148,6 +154,16 @@ export function today(): string {
 /** 2026-12-10 → 26.12.10 */
 export function shortDate(s: string): string {
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(2, 10).replace(/-/g, ".") : s;
+}
+
+/** 직접 고친 칸 이름들 */
+export function manualKeys(c: Pick<Customer, "manual"> | null | undefined): Set<string> {
+  try {
+    const v = JSON.parse(c?.manual || "[]");
+    return new Set(Array.isArray(v) ? v : []);
+  } catch {
+    return new Set();
+  }
 }
 
 /** 2026-12-06 → 26.12.06(일) */

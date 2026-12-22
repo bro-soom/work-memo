@@ -202,6 +202,10 @@ export async function listQuotes(customerId: number): Promise<Quote[]> {
   return db.select<Quote[]>("SELECT * FROM quotes WHERE customer_id = $1 ORDER BY id", [customerId]);
 }
 
+export async function allQuotes(): Promise<Quote[]> {
+  return db.select<Quote[]>("SELECT * FROM quotes ORDER BY id");
+}
+
 export async function addQuote(customerId: number, q: Partial<Quote> = {}): Promise<number> {
   const res = await db.execute(
     "INSERT INTO quotes (customer_id, lender, rank, ltv, limit_amt, available, rate) VALUES ($1,$2,$3,$4,$5,$6,$7)",
