@@ -41,7 +41,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
-import { COLOR_KIND, aliasKey, normLender, dealAmount, deleteAlias, getDirectLenders, listAliases, loadAliases, renameLender, saveAlias, setDirect } from "./lender";
+import { COLOR_KIND, aliasKey, normLender,
+  shortLender, dealAmount, deleteAlias, getDirectLenders, listAliases, loadAliases, renameLender, saveAlias, setDirect } from "./lender";
 import { refreshLenders, refreshProofNames, refreshQuotes } from "./notes-db";
 import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
@@ -101,8 +102,8 @@ const state = {
 };
 
 /** [직접]/[중개] 꼬리표 */
-const dealTag = (kind: string, lender = "") =>
-  kind ? `<span class="deal ${kind === "직접" ? "d" : kind === "자건" ? "z" : "j"}" title="${esc(lender || (kind === "자건" ? "자건·반자건" : ""))}">${kind}</span>` : "";
+const dealTag = (kind: string, lender = "", show = "") =>
+  kind ? `<span class="deal ${kind === "직접" ? "d" : kind === "자건" ? "z" : "j"}" title="${esc(lender || (kind === "자건" ? "자건·반자건" : ""))}">${kind}${show ? ` ${esc(show)}` : ""}</span>` : "";
 
 /** 고객마다 가장 새 메모의 색 (대시보드·목록을 그릴 때 새로 읽음). 노랑=BNK(직접), 보라=중개, 빨강=자건·반자건 */
 let noteColors = new Map<number, string>();
@@ -621,7 +622,7 @@ async function renderDash() {
                       .map((c) => {
                         const sub = [c.wrapper || c.referrer, i === LAST ? "" : c.sub_status].filter(Boolean).join(" · "); // 기표 완료 칸은 이름 옆에 기표일이 있으니 상태 글은 뺌
                         const ev = evOf.get(c.id) ?? [];
-                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}${ev.map(evTag).join("")}${kindOf(c) === "중개" ? dealTag("중개", c.lender) : ""}${ownTag(c)}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
+                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}${ev.map(evTag).join("")}${kindOf(c) === "중개" ? dealTag("중개", c.lender, shortLender(normLender(c.lender, aliases))) : ""}${ownTag(c)}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`
@@ -2599,13 +2600,13 @@ window.addEventListener("beforeunload", () => {
       await refreshLenders().catch(() => 0);
       await setSetting("lender_v", "1");
     }
-    // 견적 읽는 방법이 바뀐 뒤(감액승인·00%이하, 2: 상품 붙은 금융사 "iM캐피탈 (아파트론)>") 처음 켤 때 한 번: 진행 금융사와 견적을 메모에서 다시 읽음
-    if ((await getSetting("quote_v")) !== "2") {
+    // 견적 읽는 방법이 바뀐 뒤(감액승인·00%이하, 2: 상품 붙은 금융사 "iM캐피탈 (아파트론)>", 3: "▣ 2순위 80% …") 처음 켤 때 한 번: 진행 금융사와 견적을 메모에서 다시 읽음
+    if ((await getSetting("quote_v")) !== "3") {
       try {
         await refreshLenders();
         await refreshQuotes();
         await refreshProofNames();
-        await setSetting("quote_v", "2");
+        await setSetting("quote_v", "3");
       } catch {
         /* 실패하면 다음에 켤 때 다시 */
       }

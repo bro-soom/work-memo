@@ -80,6 +80,11 @@ export function normLender(raw: string, map: AliasMap): string {
   return map.get(aliasKey(t)) ?? t;
 }
 
+/** 대시보드처럼 좁은 곳에 쓰는 짧은 이름: OK저축은행 → OK, 하나캐피탈 → 하나캐 */
+export function shortLender(name: string): string {
+  return name.trim().replace(/(.)저축은행$/, "$1").replace(/(.)캐피탈$/, "$1캐");
+}
+
 /** 글 안에서 통일표에 있는 금융사 이름을 찾음 (긴 이름 먼저). 영어 이름(OK, SBI)은 앞뒤에 영어 글자가 붙어 있으면 무시 */
 export function findLender(text: string, map: AliasMap): string {
   const low = text.toLowerCase();
