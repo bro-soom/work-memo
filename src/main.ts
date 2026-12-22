@@ -258,7 +258,10 @@ async function go(v: View) {
     flushCurrent = null;
     await f();
   }
-  if (v.kind === "detail" && state.view.kind !== "detail") backView = state.view;
+  if (v.kind === "detail" && state.view.kind !== "detail") {
+    backView = state.view;
+    history.pushState(null, ""); // 뒤로 가기 신호(popstate)를 받을 수 있게
+  }
   state.view = v;
   detailNoteChanged = null;
   $$<HTMLButtonElement>("[data-nav]").forEach((b) =>
@@ -2449,6 +2452,28 @@ document.addEventListener("keydown", async (e) => {
     go(backView);
   }
 });
+
+// 마우스 뒤로 가기(4번) 버튼·키보드 뒤로 가기 키: 고객 화면에서 들어오기 전 화면으로.
+// 마우스 프로그램에 따라 버튼(3)·키(BrowserBack, Alt+←)·웹 화면의 뒤로 가기(popstate) 중 하나로 들어와서 모두 받음
+const goBack = () => {
+  if (state.view.kind === "detail") void go(backView);
+};
+for (const type of ["mousedown", "mouseup"] as const)
+  window.addEventListener(
+    type,
+    (e) => {
+      if (e.button !== 3) return;
+      e.preventDefault();
+      if (type === "mouseup") goBack();
+    },
+    true,
+  );
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "BrowserBack" && !(e.altKey && e.key === "ArrowLeft")) return;
+  e.preventDefault();
+  goBack();
+});
+window.addEventListener("popstate", goBack);
 
 window.addEventListener("beforeunload", () => {
   flushCurrent?.();
