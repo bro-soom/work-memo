@@ -141,9 +141,9 @@ function dots(n: number) {
   return `<span class="dots">${"●".repeat(n)}${"○".repeat(5 - n)}</span>`;
 }
 
+/** 접수자 칸: 접수자 이름만. 이름이 없으면 자건 같은 관계만 보이고, "거래처"는 표시 안 함 (12-22 숨형) */
 function partnerText(c: Customer) {
-  if (c.relation === "거래처") return c.partner ? `${c.partner} · 거래처` : "거래처";
-  return c.relation || c.partner || "-";
+  return c.partner || (c.relation === "거래처" ? "" : c.relation) || "-";
 }
 
 async function copyText(text: string) {
@@ -1161,6 +1161,27 @@ async function listColOrder(): Promise<string[]> {
   return [...order, ...keys.filter((k) => !order.includes(k))];
 }
 
+/** 고객 목록 칸 너비(px). 한 번도 안 바꿨으면 비어 있고, 그때는 내용에 맞춰 자동 */
+async function listColWidths(): Promise<Record<string, number>> {
+  try {
+    const v = JSON.parse((await getSetting("list_widths")) || "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {}; // 저장값이 깨졌으면 자동 너비
+  }
+}
+const COL_MIN = 40;
+/** 정해 둔 너비로 표를 맞춤. 맨 끝 칸은 남는 자리를 채움 */
+function applyColWidths(order: string[], w: Record<string, number>): void {
+  const table = $<HTMLTableElement>("table.t.list");
+  const on = Object.keys(w).length > 0;
+  table.classList.toggle("fixed", on);
+  if (!on) return;
+  const px = (k: string) => Math.max(COL_MIN, Number(w[k]) || 120);
+  table.style.width = `max(100%, ${order.reduce((t, k) => t + px(k), 0)}px)`;
+  $$<HTMLElement>("th[data-col]", table).forEach((th, i) => (th.style.width = i === order.length - 1 ? "auto" : px(th.dataset.col!) + "px"));
+}
+
 async function renderList() {
   const filter = state.filter === "전체" ? "" : state.filter;
   const aliases = await loadAliases();
@@ -1182,6 +1203,7 @@ async function renderList() {
   }
   const all = await allCustomers();
   const order = await listColOrder();
+  const widths = await listColWidths();
   const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
   setTop("고객 목록", `${all.length}명 중 ${rows.length}명${state.query ? ` · "${state.query}"` : ""}`);
   $("#content").innerHTML = `
@@ -1204,7 +1226,7 @@ async function renderList() {
               state.sort?.k === k ? ` aria-sort="${state.sort.desc ? "descending" : "ascending"}"` : ""
             }${i === order.length - 1 ? ' class="last"' : ""}>${LIST_COLS[k].label}<i class="so" aria-hidden="true">${
               state.sort?.k === k ? (state.sort.desc ? "▼" : "▲") : "↕"
-            }</i></th>`,
+            }</i>${i === order.length - 1 ? "" : `<span class="rz" title="끌면 너비 조절 · 두 번 누르면 내용에 맞춤"></span>`}</th>`,
         )
         .join("")}</tr></thead>
       <tbody>${
@@ -1213,6 +1235,7 @@ async function renderList() {
           : `<tr><td colspan="${order.length}" class="empty">찾는 고객이 없습니다</td></tr>`
       }</tbody>
     </table>`;
+  applyColWidths(order, widths);
   $$<HTMLButtonElement>("[data-filter]").forEach((b) =>
     b.addEventListener("click", () => {
       state.filter = b.dataset.filter!;
@@ -1229,6 +1252,54 @@ async function renderList() {
   $$<HTMLTableRowElement>("[data-row]").forEach((tr) =>
     tr.addEventListener("click", () => go({ kind: "detail", id: Number(tr.dataset.row) })),
   );
+  // 머리글 오른쪽 경계: 끌면 너비 조절, 두 번 누르면 내용에 맞춤
+  $$<HTMLElement>("th[data-col] .rz").forEach((rz) => {
+    const th = rz.closest<HTMLTableCellElement>("th")!;
+    const k = th.dataset.col!;
+    // 처음 바꿀 때는 지금 보이는 너비에서 시작 (다른 칸은 그대로 있게)
+    const start = () => {
+      if (!Object.keys(widths).length)
+        $$<HTMLElement>("th[data-col]").forEach((x, i) => {
+          if (i < order.length - 1) widths[x.dataset.col!] = Math.ceil(x.getBoundingClientRect().width); // 내림하면 글자 끝이 …로 잘림
+        });
+    };
+    const save = () => setSetting("list_widths", JSON.stringify(widths));
+    rz.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation(); // 정렬·칸 옮기기로 넘어가지 않게
+      const x0 = e.clientX;
+      const w0 = th.offsetWidth;
+      let moved = false;
+      const move = (ev: PointerEvent) => {
+        if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+        moved = true;
+        document.body.classList.add("col-resizing");
+        start();
+        widths[k] = Math.max(COL_MIN, Math.round(w0 + ev.clientX - x0));
+        applyColWidths(order, widths);
+      };
+      const end = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", end);
+        window.removeEventListener("pointercancel", end);
+        document.body.classList.remove("col-resizing");
+        if (moved) void save();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
+    });
+    rz.addEventListener("dblclick", () => {
+      start();
+      widths[k] = COL_MIN;
+      applyColWidths(order, widths); // 좁힌 상태에서 넘친 길이 = 내용 너비
+      const need = [th, ...$$<HTMLElement>(`td.c-${k}`)].map((x) => x.scrollWidth);
+      widths[k] = Math.min(600, Math.max(...need) + 14);
+      applyColWidths(order, widths);
+      void save();
+    });
+  });
   // 머리글: 누르면 정렬, 끌면 칸 옮기기.
   // 윈도우 관리 창에서는 브라우저 기본 끌기(draggable)가 막힐 수 있어 마우스 움직임을 직접 따라감
   const ths = $$<HTMLTableCellElement>("th[data-col]");

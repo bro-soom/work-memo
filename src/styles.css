@@ -137,6 +137,14 @@ button:disabled { opacity: .5; cursor: default; }
 .t.list th .so { font-style: normal; font-size: 9px; margin-left: 4px; opacity: 0.45; }
 .t.list th[aria-sort] .so { opacity: 1; }
 body.col-dragging, body.col-dragging * { cursor: grabbing !important; }
+/* 칸 너비 조절: 머리글 오른쪽 경계 */
+.t.list th .rz { position: absolute; top: 0; right: 0; width: 9px; height: 100%; cursor: col-resize; touch-action: none; }
+.t.list th .rz::after { content: ""; position: absolute; top: 6px; bottom: 6px; right: 0; width: 1px; background: var(--input-line); }
+.t.list th .rz:hover::after, body.col-resizing .t.list th .rz:active::after { top: 0; bottom: 0; width: 3px; background: var(--blue); }
+body.col-resizing, body.col-resizing * { cursor: col-resize !important; }
+.t.list.fixed { table-layout: fixed; min-width: 0; }
+.t.list.fixed td { max-width: none; }
+.t.list.fixed th { overflow: hidden; text-overflow: ellipsis; }
 .t.list td { height: 24px; padding: 0 8px; border-bottom: 1px solid #edf0f3; border-right: 1px solid #f1f3f6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; color: var(--ink); }
 .t.list td:last-child { border-right: 0; }
 .t.list tbody tr:nth-child(even) td { background: #f8f9fb; }
