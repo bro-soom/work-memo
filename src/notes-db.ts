@@ -409,7 +409,8 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
   set("kcb", parsed.kcb);
   set("referrer", parsed.referrer);
   set("provider", parsed.providers.join(", ")); // 담제 = 둘째·셋째 줄 사람
-  set("wrapper", parsed.referrer); // 소개자(래퍼) = "○○ 팀장 소개". 접수자는 첫 줄 괄호 = partner
+  // 소개자(래퍼) = "○○ 팀장 소개". 따로 안 적었으면 접수자(첫 줄 괄호 = partner)가 소개자이기도 함 (12-22 숨형)
+  set("wrapper", parsed.referrer || parsed.partner);
   set("addr_jibun", parsed.addr_jibun);
   set("addr_road", parsed.addr_road);
   set("kb_price", parsed.kb_price);
@@ -487,7 +488,7 @@ export function sampleBody(c: Customer, quotes: Awaited<ReturnType<typeof listQu
   const lines: string[] = [];
   lines.push(`${c.tag ? c.tag + "] " : ""}${c.name} (소유자) ${c.rrn} ${c.ownership}${c.partner ? ` (${c.partner})` : ""}`);
   lines.push(`${c.phone} / ${c.carrier} / N${c.nice} K${c.kcb}`);
-  if (c.wrapper || c.referrer) lines.push(c.wrapper || c.referrer.replace(/\s*소개.*$/, ""));
+  if ((c.wrapper || c.referrer) && c.wrapper !== c.partner) lines.push(c.wrapper || c.referrer.replace(/\s*소개.*$/, ""));
   lines.push("", c.addr_jibun, c.addr_road, "", `KB ${c.kb_price} / ${c.area} / ${c.households}세대`);
   if (c.existing_loans) lines.push("", c.existing_loans.replace(/만/g, ""));
   const byLender = new Map<string, string[]>();

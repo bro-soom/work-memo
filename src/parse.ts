@@ -179,7 +179,9 @@ export function parseHeader(line: string, p: Parsed): void {
     if (ROLES.includes(x)) {
       if (!p.role) p.role = x;
     } else if (/소개/.test(x)) {
+      // "(김접수 소개)": 접수자이면서 소개자
       p.referrer = x.replace(/\s*소개\s*/, "").trim();
+      if (!p.partner) p.partner = p.referrer;
     } else if (/^[가-힣A-Za-z0-9 ,.·]{1,20}$/.test(x) && !/^\d+$/.test(x)) {
       p.partner = x;
     }
