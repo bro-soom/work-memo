@@ -617,21 +617,21 @@ async function renderDash() {
             }
           </div>
           <div class="settle-right"><div class="settle-scroll">
-            <table class="settle-t"><colgroup><col style="width:128px"><col style="width:14%"><col style="width:94px"><col style="width:22%"><col><col style="width:96px"></colgroup><thead><tr><th>기표일</th><th>고객</th><th>구분</th><th>금융사</th><th>소개자</th><th class="r">기표 금액</th></tr></thead><tbody>${
+            <table class="settle-t"><colgroup><col style="width:128px"><col style="width:13%"><col style="width:94px"><col style="width:20%"><col><col><col style="width:96px"></colgroup><thead><tr><th>기표일</th><th>고객</th><th>구분</th><th>금융사</th><th>접수자</th><th>소개자</th><th class="r">기표 금액</th></tr></thead><tbody>${
               smList.length
                 ? smList
                     .map(
-                      (c) => `<tr><td>${esc(mdLabel(gpOf(c)))}</td><td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td><td>${dealTag(kindOf(c), c.lender)}${ownTag(c)}</td><td>${esc(c.lender)}</td><td>${esc(c.wrapper || c.referrer)}</td><td class="r">${amtOf(c) ? won(amtOf(c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
+                      (c) => `<tr><td>${esc(mdLabel(gpOf(c)))}</td><td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td><td>${dealTag(kindOf(c), c.lender)}${ownTag(c)}</td><td>${esc(c.lender)}</td><td>${esc(c.partner)}</td><td>${esc(c.wrapper || c.referrer)}</td><td class="r">${amtOf(c) ? won(amtOf(c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
                     )
                     .join("")
-                : `<tr><td colspan="6" class="muted">이 달 기표 고객이 없습니다</td></tr>`
-            }</tbody>${smList.length ? `<tbody class="sum"><tr><td colspan="5">${planned.length ? "완료 합계" : "합계"} ${smList.length}건</td><td class="r">${won(smSum)}</td></tr></tbody>` : ""}${
+                : `<tr><td colspan="7" class="muted">이 달 기표 고객이 없습니다</td></tr>`
+            }</tbody>${smList.length ? `<tbody class="sum"><tr><td colspan="6">${planned.length ? "완료 합계" : "합계"} ${smList.length}건</td><td class="r">${won(smSum)}</td></tr></tbody>` : ""}${
               planned.length
                 ? `<tbody class="plan">${planned
                     .map(
-                      (x) => `<tr><td>${esc(mdLabel(x.date))} ${x.date < now ? `<span class="muted">지남</span>` : "예정"}</td><td><a href="#" data-open="${x.c.id}">${esc(x.c.name)}</a></td><td>${dealTag(kindOf(x.c), x.c.lender)}${ownTag(x.c)}</td><td>${esc(x.c.lender)}</td><td>${esc(x.c.wrapper || x.c.referrer)}</td><td class="r">${amtOf(x.c) ? won(amtOf(x.c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
+                      (x) => `<tr><td>${esc(mdLabel(x.date))} ${x.date < now ? `<span class="muted">지남</span>` : "예정"}</td><td><a href="#" data-open="${x.c.id}">${esc(x.c.name)}</a></td><td>${dealTag(kindOf(x.c), x.c.lender)}${ownTag(x.c)}</td><td>${esc(x.c.lender)}</td><td>${esc(x.c.partner)}</td><td>${esc(x.c.wrapper || x.c.referrer)}</td><td class="r">${amtOf(x.c) ? won(amtOf(x.c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
                     )
-                    .join("")}</tbody><tbody class="sum plan"><tr><td colspan="5">마감 예상 ${smList.length + planned.length}건 <span class="muted thin">예정 ${planned.length}건 ${won(planSum)} 포함</span></td><td class="r">${won(smSum + planSum)}</td></tr></tbody>`
+                    .join("")}</tbody><tbody class="sum plan"><tr><td colspan="6">마감 예상 ${smList.length + planned.length}건 <span class="muted thin">예정 ${planned.length}건 ${won(planSum)} 포함</span></td><td class="r">${won(smSum + planSum)}</td></tr></tbody>`
                 : ""
             }</table>
           </div></div></div>`

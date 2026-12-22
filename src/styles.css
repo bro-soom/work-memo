@@ -711,7 +711,7 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 /* 목록은 왼쪽 요약 높이에 맞추고 안에서만 넘김. 머리줄·합계는 늘 보임 */
 .settle-right { position: relative; min-height: 300px; }
 .settle-scroll { position: absolute; inset: 0; overflow: auto; }
-.settle-t { width: 100%; min-width: 560px; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.settle-t { width: 100%; min-width: 640px; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .settle-t th, .settle-t td { padding: 6px 8px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line-soft); }
 .settle-t :is(th, td):first-child { padding-left: 20px; }
 .settle-t :is(th, td):last-child { padding-right: 20px; }
@@ -725,7 +725,7 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .settle-t tbody.sum td { font-weight: 700; background: #f7f8fa; border-top: 1px solid var(--line); border-bottom: 0; }
 .settle-t tbody.sum:last-child td { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 4px 0 #f7f8fa; }
 .settle-t .deal + .deal { margin-left: 4px; }
-@media (max-width: 1320px) {
+@media (max-width: 1440px) {
   .settle { grid-template-columns: 1fr; }
   .settle-left { border-right: 0; border-bottom: 1px solid var(--line); }
 }
