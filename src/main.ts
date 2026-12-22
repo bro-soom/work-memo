@@ -81,7 +81,7 @@ import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDay
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
-import { importSmemo, importedCount as smemoImported, scanSmemo, smemoDir, undoSmemo } from "./smemo";
+import { importSmemo, importedCount as smemoImported, pyoDate, scanSmemo, smemoDir, undoSmemo } from "./smemo";
 import type { Plan as SmemoPlan } from "./smemo";
 import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras, LK_DEFAULT, localKeys, saveLocalKeys, localComboOf, RESERVED_KEYS } from "./extras";
 import type { LocalKeys } from "./extras";
@@ -386,12 +386,17 @@ async function renderDash() {
   const stages = stagesOf((c) => { const l = evOf.get(c.id); return l ? l[0].date + l[0].time : ""; });
 
   // 사후관리: 기표한 날(메모 접수 이력의 "기표" 줄 → 없으면 기표로 바뀐 날)에서 6개월·1년
-  const gpRows = await getDb().select<{ customer_id: number; d: string }[]>(
-    "SELECT customer_id, MAX(date) AS d FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '사후관리%' GROUP BY customer_id",
+  const gpRows = await getDb().select<{ customer_id: number; date: string; text: string }[]>(
+    "SELECT customer_id, date, text FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '사후관리%'",
   );
   const doneRows = await getDb().select<{ customer_id: number; text: string }[]>("SELECT customer_id, text FROM history WHERE text LIKE '사후관리%'");
   const contacted = new Set(doneRows.map((r) => `${r.customer_id}|${r.text}`));
-  const gpDate = new Map(gpRows.map((r) => [r.customer_id, r.d]));
+  // "26.12.02 접수> … > 18(금) 기표"는 줄 맨 앞 접수일이 아니라 기표 단계의 날짜(12-18)가 기표일
+  const gpDate = new Map<number, string>();
+  for (const r of gpRows) {
+    const d = pyoDate(r) || r.date;
+    if (d > (gpDate.get(r.customer_id) ?? "")) gpDate.set(r.customer_id, d);
+  }
   const executed = all.filter((c) => isDone(c.status));
   const afters: { c: Customer; label: string; gp: string; ann: string }[] = [];
   for (const c of executed) {
