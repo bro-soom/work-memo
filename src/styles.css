@@ -660,7 +660,7 @@ td .deal { margin-left: 0; }
 .t.alias-t tbody tr:last-child td { border-bottom: 0; }
 .alias-t .pds { margin: 2px 0; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .alias-t input.pd { width: 108px; height: 24px; padding: 0 4px; font-size: 12px; }
-.lname { cursor: pointer; border-bottom: 1px dashed #bbb; }
+.lname { cursor: pointer; }
 .lname:hover { color: var(--blue); }
 .lname-in { width: 160px; }
 /* 아침 보고 안 중개 보고 */
@@ -811,6 +811,9 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .settings .alias-t .pds { display: flex; align-items: center; gap: 4px; margin: 1px 2px 3px; }
 .settings .alias-t .pds .mini { padding: 1px 6px; font-size: 11px; }
 .pd-ask { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin: 2px 2px 5px; padding: 5px 8px; border: 1px solid #f0d9a0; border-radius: 6px; background: #fffaf0; font-size: 12px; }
+.settings .alias-t tbody td:last-child { width: 1%; white-space: nowrap; }
+.al-del { padding: 1px 7px; font-size: 11px; color: var(--muted); }
+.al-del:hover, .pd-ask .mini.danger { color: var(--red); }
 .settings .alias-t .row { margin: 0; flex-wrap: nowrap; }
 .settings .st-line { margin: 8px 0 0; }
 .settings .font-preview { margin-top: 6px; padding: 6px 10px; }

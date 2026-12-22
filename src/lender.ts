@@ -103,6 +103,13 @@ export async function renameLender(oldName: string, newName: string): Promise<vo
   }
 }
 
+/** 금융사를 표에서 지움: 메모에 쓰는 이름·표시 약자·직접 담당 기록까지. 고객에 적힌 진행 금융사 이름은 그대로 둠 */
+export async function deleteLender(name: string): Promise<void> {
+  await getDb().execute("DELETE FROM lender_aliases WHERE name = $1", [name]);
+  await setShort(name, "");
+  if ((await loadDirect()).delete(name)) await savePeriods();
+}
+
 export type AliasMap = Map<string, string>; // 줄인 이름(소문자·띄어쓰기 없음) → 통일 이름
 
 export const aliasKey = (s: string) => s.toLowerCase().replace(/\s+/g, "");

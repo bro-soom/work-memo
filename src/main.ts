@@ -43,7 +43,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
 import { deletePeriod, aliasKey, normLender,
-  shortLender, autoShort, customShort, setShort, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
+  shortLender, autoShort, customShort, setShort, deleteLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
 import { guideText } from "./guide";
@@ -2171,13 +2171,14 @@ async function renderSettings() {
           <h2>금융사 이름 통일 · 직접 담당</h2>
           <p class="muted">여러 가지로 적는 금융사 이름을 하나로 묶습니다. <b>체크 = 직접(내 담당)</b>, 나머지는 중개입니다. 금융사 이름을 누르면 바꿀 수 있습니다. <b>표시 약자</b>는 프로그램 화면과 카톡 문구에 줄여 쓰는 이름입니다.</p>
           <details class="more"><summary>자세히</summary><p>직접 체크를 바꾸면 그날이 기록되고, 담당하던 기간에 접수한 건은 계속 직접으로 남습니다. 날짜가 다르면 고칠 수 있고, 잘못 남은 기간은 ×로 지웁니다. 진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p></details>
-          <table class="t rules alias-t"><thead><tr><th>금융사</th><th>표시 약자</th><th>직접 담당</th><th>메모에 쓰는 이름</th></tr></thead>
+          <table class="t rules alias-t"><thead><tr><th>금융사</th><th>표시 약자</th><th>직접 담당</th><th>메모에 쓰는 이름</th><th></th></tr></thead>
           <tbody id="alias-body"></tbody>
           <tfoot><tr>
             <td><input id="new-lender" placeholder="예: 농협캐피탈" list="lender-names" /><datalist id="lender-names"></datalist></td>
             <td></td>
             <td></td>
             <td><div class="row"><input id="new-alias" placeholder="예: 농협" /><button id="add-alias" class="btn-primary small">추가</button></div></td>
+            <td></td>
           </tr></tfoot>
         </table>
         </div>
@@ -2316,19 +2317,47 @@ async function renderSettings() {
               `<tr><td><span class="lname" data-rename="${esc(n)}" title="눌러서 이름 바꾸기">${esc(n)}</span></td>
               <td><input class="short-in" data-short="${esc(n)}" value="${esc(customShort(n))}" placeholder="${esc(autoShort(n))}" title="비워 두면 흐린 글씨의 약자를 씁니다" aria-label="${esc(n)} 표시 약자" spellcheck="false" /></td>
               <td><label class="sw"><input type="checkbox" data-direct="${esc(n)}" ${direct.has(n) ? "checked" : ""}/> ${dealTag(direct.has(n) ? "직접" : "중개")}</label></td>
-              <td>${periodHtml(n)}${byName
+              <td class="al-names">${periodHtml(n)}${byName
                 .get(n)!
                 .map((a) => `<span class="alias">${esc(a)}<button class="x" data-del-alias="${esc(a)}" title="이 이름 빼기" aria-label="${esc(a)} 빼기">×</button></span>`)
-                .join(" ")}</td></tr>`,
+                .join(" ")}</td>
+              <td><button class="mini al-del" data-del-lender="${esc(n)}" aria-label="${esc(n)} 삭제">삭제</button></td></tr>`,
           )
           .join("")
-      : `<tr><td colspan="4" class="muted">통일표가 비어 있습니다</td></tr>`;
+      : `<tr><td colspan="5" class="muted">통일표가 비어 있습니다</td></tr>`;
     $$<HTMLButtonElement>("[data-del-alias]").forEach((b) =>
       b.addEventListener("click", async () => {
         await deleteAlias(b.dataset.delAlias!);
         await drawAliases();
         const n = await refreshLenders();
         if (n) toast(`고객 ${n}명의 진행 금융사를 다시 정리했습니다`);
+      }),
+    );
+    // 금융사 삭제: 쓰고 있는 고객 수를 보여 주고 한 번 더 물음
+    $$<HTMLButtonElement>("[data-del-lender]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const n = b.dataset.delLender!;
+        const cell = b.closest("tr")!.querySelector(".al-names")!;
+        if (cell.querySelector(".pd-ask")) return;
+        const used = (await allCustomers()).filter((c) => c.lender === n).length;
+        const ask = document.createElement("div");
+        ask.className = "pd-ask";
+        const warn = [
+          used ? `고객 ${used}명이 이 금융사입니다. 지우면 메모를 다시 읽을 때 이 이름으로 못 묶습니다.` : "쓰는 고객이 없습니다.",
+          periods.has(n) ? "직접 담당 기록도 지워져 이 금융사 건은 중개로 바뀝니다." : "",
+        ].filter(Boolean);
+        ask.innerHTML = `<b>${esc(n)} 삭제할까요?</b><span>${esc(warn.join(" "))}</span><button class="mini danger" data-a="del">삭제</button><button class="mini" data-a="no">취소</button>`;
+        cell.prepend(ask);
+        ask.addEventListener("click", async (e) => {
+          const a = (e.target as HTMLElement).dataset.a;
+          if (!a) return;
+          if (a === "del") {
+            await deleteLender(n);
+            notifyChanged("all");
+            toast(`${n}을(를) 표에서 지웠습니다`);
+          }
+          await drawAliases();
+        });
       }),
     );
     // 표시 약자: 칸을 떠나거나 Enter를 누르면 저장. 표를 다시 그리지 않아 Tab으로 이어서 적을 수 있음
@@ -2352,7 +2381,7 @@ async function renderSettings() {
         // 끌 때: 담당이 끝난 것인지, 잘못 체크한 것인지 물어봄 (오늘 켠 것은 물을 것 없이 지워짐)
         if (!cb.checked && open >= 0 && periods.get(n)![open].from !== today()) {
           cb.checked = true; // 고를 때까지는 그대로
-          const cell = cb.closest("tr")!.lastElementChild!;
+          const cell = cb.closest("tr")!.querySelector(".al-names")!;
           if (cell.querySelector(".pd-ask")) return;
           const ask = document.createElement("div");
           ask.className = "pd-ask";
