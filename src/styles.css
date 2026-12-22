@@ -678,32 +678,46 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .st-kinds .r, .st-lenders .r { color: var(--ink2); padding-left: 10px; }
 .st-kinds .amt, .st-lenders .amt { color: var(--ink); font-weight: 600; }
 .st-note { font-size: 11px; color: var(--muted); text-align: right; }
-.mchart { display: flex; flex-direction: column; min-height: 150px; min-width: 0; }
-.mlegend { display: flex; justify-content: flex-end; gap: 12px; font-size: 11px; color: var(--muted); }
-.mlegend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
-.mchart .d { background: var(--blue); }
-.mchart .j { background: #e09a3e; }
-.mchart .z { background: #d2564a; }
-.mchart .mplan { background: repeating-linear-gradient(45deg, #b9c6ef 0 4px, #dde4fa 4px 8px); }
-.mcols { flex: 1; display: flex; }
-.mcol { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-/* 막대 위 글자 자리(18px)를 남기고, 바닥 줄은 칸마다 이어지게 */
-.mtrack { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-top: 18px; position: relative; border-bottom: 1px solid var(--line); }
-.mstack { width: 68%; max-width: 44px; display: flex; flex-direction: column; gap: 2px; border-radius: 4px 4px 0 0; overflow: hidden; }
-.mstack i { min-height: 2px; }
-.mcol:not(.on) .mstack { opacity: 0.5; }
-.mcol:hover .mstack { opacity: 0.8; }
-.mv { font-size: 12px; line-height: 18px; color: var(--muted); white-space: nowrap; }
-.ml { font-size: 12px; line-height: 20px; text-align: center; color: var(--muted); }
-.mcol.on :is(.mv, .ml) { color: var(--ink); font-weight: 700; }
+/* 지난달과 속도 비교 (날짜별 누적) */
+.pace { display: flex; flex-direction: column; min-width: 0; min-height: 160px; }
+.pace-h { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pace-h span { margin-left: 8px; }
+.pace-h b { font-weight: 600; }
+.pace-h .now, .pace-h .now b { color: var(--ink); }
+.pace-plot { position: relative; flex: 1; margin: 14px 72px 0 0; border-bottom: 1px solid var(--line); }
+.pace-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.pace-plot path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.pace-plot .prev { stroke: #a3abba; }
+.pace-plot .cur { stroke: var(--blue); }
+.pace-plot .fill { fill: var(--blue); opacity: 0.1; }
+.pace-plot .dot { position: absolute; width: 10px; height: 10px; margin: -5px; border-radius: 50%; border: 2px solid #fff; background: #a3abba; }
+.pace-plot .dot.cur { background: var(--blue); }
+.pl { position: absolute; transform: translateY(-50%); padding-left: 10px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.pl.cur { color: var(--ink); font-weight: 700; }
+.pace-hit { position: absolute; inset: 0; display: flex; }
+.pace-hit span { flex: 1; }
+.pace-hit span:hover { background: linear-gradient(var(--input-line), var(--input-line)) right / 1px 100% no-repeat; }
+.pace-x { position: relative; height: 18px; margin-right: 72px; font-size: 11px; color: var(--muted); }
+.pace-x span { position: absolute; top: 3px; transform: translateX(-50%); white-space: nowrap; }
+/* 최근 3개월 가로 막대 */
+.mrows { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; min-width: 0; }
+.mrow > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.mrow .mn { width: 32px; }
+.mrow b { font-size: 14px; color: var(--ink); }
+.mrow .md { margin-left: auto; }
+.mrow.on .mn { color: var(--ink); font-weight: 700; }
+.mbar { display: flex; gap: 2px; height: 10px; margin-top: 4px; border-radius: 4px; overflow: hidden; background: var(--line-soft); }
+.mbar i { background: #aebfec; }
+.mrow.on .mbar i { background: var(--blue); }
+.mrow .mbar i.mplan { background: repeating-linear-gradient(45deg, #b9c6ef 0 4px, #dde4fa 4px 8px); }
 .st-plan { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; background: var(--blue-soft); border-radius: 6px; padding: 8px 12px; font-size: 12px; color: var(--ink2); }
 .st-plan div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
 .st-plan div > span:first-child { flex: 1 0 100%; }
 .st-plan b { font-size: 15px; color: var(--ink); }
-.st-lenders { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+.st-lenders { align-self: start; border-top: 1px solid var(--line); }
 .st-lenders tr:first-child td { padding-top: 10px; }
 .st-lenders td { padding: 3px 0; }
-.st-lenders .lb { width: 45%; padding-left: 14px; }
+.st-lenders .lb { width: 32%; padding-left: 14px; }
 .st-lenders .lb i { display: block; height: 6px; border-radius: 3px; background: #aebfec; }
 /* 목록은 왼쪽 요약 높이에 맞추고 안에서만 넘김. 머리줄·합계는 늘 보임 */
 .settle-right { position: relative; min-height: 300px; }

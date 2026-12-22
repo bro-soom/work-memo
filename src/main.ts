@@ -471,14 +471,12 @@ async function renderDash() {
     parseSchedule(c.sub_status || "", baseOf(c.changed_at || c.updated_at)).find((e) => e.kind === "기표")?.date ||
     (c.changed_at || c.updated_at || "").slice(0, 10);
   const months: string[] = [];
-  for (let k = 5; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
+  for (let k = 3; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
   const byMonth = months.map((m) => {
     const list = executed.filter((c) => gpOf(c).startsWith(m));
-    const part = (k: string) => {
-      const l = list.filter((c) => kindOf(c) === k);
-      return { n: l.length, sum: l.reduce((t, c) => t + amtOf(c), 0) };
-    };
-    return { m, n: list.length, sum: list.reduce((t, c) => t + amtOf(c), 0), d: part("직접"), j: part("중개") };
+    const cum: number[] = Array(32).fill(0); // 그 달 n일까지 쌓인 금액
+    for (const c of list) for (let d = Number(gpOf(c).slice(8, 10)); d <= 31; d++) cum[d] += amtOf(c);
+    return { m, n: list.length, sum: cum[31], cum };
   });
   const smList = executed.filter((c) => gpOf(c).startsWith(sm)).sort((a, b) => gpOf(a).localeCompare(gpOf(b)));
   const smSum = smList.reduce((t, c) => t + amtOf(c), 0);
@@ -552,8 +550,28 @@ async function renderDash() {
   const planSum = planned.reduce((t, x) => t + amtOf(x.c), 0);
   const planNoAmt = planned.filter((x) => !amtOf(x.c)).length;
   const planOf = (m: string) => (m === sm ? planSum : 0);
-  const restOf = (b: (typeof byMonth)[number]) => b.sum - b.d.sum - b.j.sum; // 직접·중개가 아닌 금액
-  const maxM = Math.max(1, ...byMonth.map((b) => b.sum + planOf(b.m)));
+  // 월별 가로 막대는 최근 3개월 (맨 앞 달은 '전달보다' 계산에만 씀)
+  const maxM = Math.max(1, ...byMonth.slice(1).map((b) => b.sum + planOf(b.m)));
+
+  // 속도 비교: 이번 달과 지난달의 날짜별 누적 금액. 이번 달은 오늘까지만 그림
+  const [paceP, paceC] = byMonth.slice(-2);
+  const daysIn = (m: string) => new Date(Number(m.slice(0, 4)), Number(m.slice(5)), 0).getDate();
+  const paceDay = sm === month ? Number(now.slice(8, 10)) : daysIn(sm);
+  const paceMax = Math.max(1, paceP.sum, paceC.cum[paceDay]);
+  const px = (d: number) => ((d / 31) * 100).toFixed(2);
+  const py = (v: number) => (100 - (v / paceMax) * 100).toFixed(2);
+  const pacePath = (cum: number[], end: number) => `M0 100${Array.from({ length: end }, (_, i) => `H${px(i + 1)}V${py(cum[i + 1])}`).join("")}`;
+  const mon = (m: string) => `${Number(m.slice(5))}월`;
+  const eokShort = (n: number) => (n >= 100000 ? `${Math.round(n / 10000)}억` : eok(n));
+  // 두 선의 끝 이름이 겹치면 위아래로 벌림
+  const paceY = [Number(py(paceP.sum)), Number(py(paceC.cum[paceDay]))];
+  if (paceDay > 20 && Math.abs(paceY[0] - paceY[1]) < 18) {
+    const mid = Math.min(91, Math.max(9, (paceY[0] + paceY[1]) / 2));
+    const up = paceY[0] <= paceY[1] ? 0 : 1;
+    paceY[up] = mid - 9;
+    paceY[1 - up] = mid + 9;
+  }
+  const signed = (n: number) => (n === 0 ? "같음" : `${n > 0 ? "+" : "−"}${eokShort(Math.abs(n))}`);
 
   // 받은 서류 자동 정리
   const ds = await docSettings();
@@ -631,27 +649,29 @@ async function renderDash() {
               }</tbody></table>
               ${smOwnBnk ? `<div class="st-note">자건 ${smOwnBnk}건은 직접에 포함</div>` : ""}
             </div>
-            <div class="mchart" role="img" aria-label="최근 6개월 월별 기표 금액. ${byMonth.map((b) => `${Number(b.m.slice(5))}월 ${eok(b.sum)}`).join(", ")}">
-              <div class="mlegend"><span><i class="d"></i>직접</span><span><i class="j"></i>중개</span>${byMonth.some(restOf) ? `<span title="BNK가 아닌 자건·반자건, 금융사를 못 읽은 고객"><i class="z"></i>그 외</span>` : ""}${planSum ? `<span><i class="mplan"></i>예정</span>` : ""}</div>
-              <div class="mcols">${byMonth
-                .map((b) => {
-                  const all = b.sum + planOf(b.m);
-                  const seg = (cls: string, v: number) => (v ? `<i class="${cls}" style="flex:${v}"></i>` : "");
-                  const tip = [
-                    `${Number(b.m.slice(0, 4))}년 ${Number(b.m.slice(5))}월 기표 ${b.n}건 · ${eok(b.sum)}`,
-                    `직접 ${b.d.n}건 · ${eok(b.d.sum)}`,
-                    `중개 ${b.j.n}건 · ${eok(b.j.sum)}`,
-                    restOf(b) ? `그 외 ${b.n - b.d.n - b.j.n}건 · ${eok(restOf(b))}` : "",
-                    planOf(b.m) ? `예정 ${planned.length}건 · ${eok(planSum)}` : "",
-                  ].filter(Boolean);
-                  return `<div class="mcol${b.m === sm ? " on" : ""}" title="${tip.join("\n")}"><span class="mtrack"><span class="mv">${all ? (all >= 10000 ? `${Math.round(all / 10000)}억` : eok(all)) : ""}</span><span class="mstack" style="height:${Math.round((all / maxM) * 100)}%">${seg("mplan", planOf(b.m))}${seg("z", restOf(b))}${seg("j", b.j.sum)}${seg("d", b.d.sum)}</span></span><span class="ml">${Number(b.m.slice(5))}월</span></div>`;
-                })
-                .join("")}</div></div>
+            <div class="pace" role="img" aria-label="${paceDay}일까지 쌓인 기표 금액. ${mon(paceP.m)} ${eok(paceP.cum[paceDay])}, ${mon(sm)} ${eok(paceC.cum[paceDay])}">
+              <div class="pace-h">${paceDay}일까지 <span>${mon(paceP.m)} <b>${eokShort(paceP.cum[paceDay])}</b></span> <span class="now">${mon(sm)} <b>${eokShort(paceC.cum[paceDay])}</b></span></div>
+              <div class="pace-plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path class="fill" d="${pacePath(paceC.cum, paceDay)}V100Z"/><path class="prev" d="${pacePath(paceP.cum, daysIn(paceP.m))}"/><path class="cur" d="${pacePath(paceC.cum, paceDay)}"/></svg>
+                <i class="dot prev" style="left:${px(paceDay)}%;top:${py(paceP.cum[paceDay])}%"></i><i class="dot cur" style="left:${px(paceDay)}%;top:${py(paceC.cum[paceDay])}%"></i>
+                <span class="pl" style="left:${px(daysIn(paceP.m))}%;top:${paceY[0]}%">${mon(paceP.m)} ${eokShort(paceP.sum)}</span><span class="pl cur" style="left:${px(paceDay)}%;top:${paceY[1]}%">${mon(sm)} ${eokShort(paceC.cum[paceDay])}</span>
+                <div class="pace-hit">${Array.from({ length: 31 }, (_, i) => i + 1)
+                  .map((d) => `<span title="${d}일까지\n${mon(paceP.m)} ${eok(paceP.cum[d])}${d <= paceDay ? `\n${mon(sm)} ${eok(paceC.cum[d])}` : ""}"></span>`)
+                  .join("")}</div></div>
+              <div class="pace-x">${[1, 10, 20, 30].map((d) => `<span style="left:${px(d)}%">${d}일</span>`).join("")}</div>
+            </div>
             ${
               planned.length
                 ? `<div class="st-plan"><div><span>이번 달 기표 예정</span><b>${planSum ? eok(planSum) : "0"}</b><span>${planned.length}건${planNoAmt ? ` (금액 없음 ${planNoAmt})` : ""}</span></div><div><span>마감 예상</span><b>${eok(smSum + planSum)}</b><span>${smList.length + planned.length}건</span></div></div>`
                 : ""
             }
+            <div class="mrows">${byMonth
+              .slice(1)
+              .map((b, i) => {
+                const live = b.m === month; // 아직 안 끝난 달은 지난달 같은 날까지와 비교
+                const prev = live ? byMonth[i].cum[Number(now.slice(8, 10))] : byMonth[i].sum;
+                return `<div class="mrow${b.m === sm ? " on" : ""}"><div><span class="mn">${mon(b.m)}</span><b>${eok(b.sum)}</b><span>${b.n}건</span><span class="md">${live ? "전달 같은 날보다" : "전달보다"} ${signed(b.sum - prev)}</span></div><div class="mbar"><i style="width:${((b.sum / maxM) * 100).toFixed(1)}%"></i>${planOf(b.m) ? `<i class="mplan" title="기표 예정 ${eok(planSum)}" style="width:${((planOf(b.m) / maxM) * 100).toFixed(1)}%"></i>` : ""}</div></div>`;
+              })
+              .join("")}</div>
             ${
               lenderRows.length
                 ? `<table class="st-lenders"><tbody>${lenderRows
