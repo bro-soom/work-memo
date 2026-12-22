@@ -17,6 +17,7 @@ import {
   listQuotes,
   listHistory,
   addHistoryOnce,
+  markContacted,
   getDb,
 } from "./db";
 import type { Rule } from "./db";
@@ -397,7 +398,7 @@ async function renderDash() {
   const gpRows = await getDb().select<{ customer_id: number; date: string; text: string }[]>(
     "SELECT customer_id, date, text FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '중개 보고%' AND text NOT LIKE '사후관리%'",
   );
-  const doneRows = await getDb().select<{ customer_id: number; text: string }[]>("SELECT customer_id, text FROM history WHERE text LIKE '사후관리%'");
+  const doneRows = await getDb().select<{ customer_id: number; date: string; text: string }[]>("SELECT customer_id, date, text FROM history WHERE text LIKE '사후관리%'");
   const contacted = new Set(doneRows.map((r) => `${r.customer_id}|${r.text}`));
   // "26.12.02 접수> … > 18(금) 기표"는 줄 맨 앞 접수일이 아니라 기표 단계의 날짜(12-18)가 기표일
   const gpDate = new Map<number, string>();
@@ -418,7 +419,10 @@ async function renderDash() {
   afters.sort((a, b) => a.ann.localeCompare(b.ann));
   const hol = upcomingHoliday(now, 14);
   const holLeft = hol ? (daysSince(hol.date) ?? 0) * -1 : 0;
-  const afterN = afters.length + (hol && executed.length ? 1 : 0);
+  // 이번 명절 인사를 이미 "모두 연락함"으로 표시한 고객은 뺌 (작년 명절 기록과 섞이지 않게 최근 20일만)
+  const holDone = new Set(hol ? doneRows.filter((r) => r.text === `사후관리 ${hol.kind} 연락` && r.date >= addDays(now, -20)).map((r) => r.customer_id) : []);
+  const holTo = hol ? executed.filter((c) => !holDone.has(c.id)) : [];
+  const afterN = afters.length + (holTo.length ? 1 : 0);
   const pickMsg = (key: string, list: string[], seed: number) => list[(afterPick.get(key) ?? seed) % list.length];
   const annTag = (ann: string) => {
     const dd = daysSince(ann) ?? 0;
@@ -636,20 +640,22 @@ async function renderDash() {
             : `<div class="empty small" style="padding:8px">오늘 생일인 고객이 없습니다</div>`
         }
       </section>
-      <section class="box after"><div class="bh">${foldBtn("after", "사후관리")} <span class="muted thin">${afterN}건</span></div>
+      <section class="box after"><div class="bh">${foldBtn("after", "사후관리")} <span class="muted thin">${afterN}건</span>${
+        isOpen("after") && afters.length ? `<span class="grow"></span><button class="b xs" id="after-all" title="아래 6개월·1년 고객을 모두 연락함으로 표시">모두 연락함</button>` : ""
+      }</div>
         ${
           !isOpen("after")
             ? ""
             : afterN
             ? `${
-                hol && executed.length
+                hol && holTo.length
                   ? `<div class="bday hol"><div class="bday-who col"><span><b>${hol.kind} 인사</b><span class="tag warm">${mdLabel(hol.date)}${holLeft ? ` · ${holLeft}일 남음` : " · 오늘"}</span></span>
-                    <span class="muted tiny">기표 고객 ${executed.length}명</span></div>
+                    <span class="muted tiny">기표 고객 ${holTo.length}명</span></div>
                   <textarea data-atext="hol" spellcheck="false" aria-label="${hol.kind} 인사 문자">${esc(pickMsg("hol", AFTER_MSGS[hol.kind], 0))}</textarea>
-                  <div class="bday-btn"><button class="b" data-amsg="hol" data-akind="${hol.kind}">다른 문구</button><button class="b p" data-acopy="hol">복사</button><button class="b" id="hol-list" aria-expanded="${holListOpen}">명단</button></div></div>
+                  <div class="bday-btn"><button class="b" data-amsg="hol" data-akind="${hol.kind}">다른 문구</button><button class="b p" data-acopy="hol">복사</button><button class="b" id="hol-list" aria-expanded="${holListOpen}">명단</button><button class="b" id="hol-all" title="기표 고객 모두에게 ${hol.kind} 인사를 한 것으로 표시">모두 연락함</button></div></div>
                   ${
                     holListOpen
-                      ? `<div class="hol-list">${executed
+                      ? `<div class="hol-list">${holTo
                           .map((c) => `<a href="#" data-open="${c.id}"><b>${esc(c.name)}</b> <span class="muted">${esc(c.phone)}</span></a>`)
                           .join("")}<button class="b xs" id="hol-phones">전화번호 복사</button></div>`
                       : ""
@@ -916,12 +922,25 @@ async function renderDash() {
       renderDash();
     }),
   );
+  // 모두 연락함: 6개월·1년 고객 / 명절 인사 대상 (한 번 더 눌러야 표시)
+  $<HTMLButtonElement>("#after-all")?.addEventListener("click", async (e) => {
+    if (!armTwice(e.currentTarget as HTMLButtonElement, `${afters.length}건 모두 — 한 번 더 누르세요`)) return;
+    for (const label of ["6개월", "1년"]) await markContacted(afters.filter((a) => a.label === label).map((a) => a.c.id), now, `사후관리 ${label} 연락`);
+    toast(`${afters.length}건을 연락함으로 표시했습니다`);
+    renderDash();
+  });
+  $<HTMLButtonElement>("#hol-all")?.addEventListener("click", async (e) => {
+    if (!armTwice(e.currentTarget as HTMLButtonElement, `${holTo.length}명 모두 — 한 번 더 누르세요`)) return;
+    await markContacted(holTo.map((c) => c.id), now, `사후관리 ${hol!.kind} 연락`);
+    toast(`${holTo.length}명을 연락함으로 표시했습니다`);
+    renderDash();
+  });
   $<HTMLButtonElement>("#hol-list")?.addEventListener("click", () => {
     holListOpen = !holListOpen;
     renderDash();
   });
   $<HTMLButtonElement>("#hol-phones")?.addEventListener("click", async (e) => {
-    await copyText(executed.map((c) => c.phone).filter(Boolean).join("\n"));
+    await copyText(holTo.map((c) => c.phone).filter(Boolean).join("\n"));
     (e.currentTarget as HTMLButtonElement).textContent = "복사됨";
   });
   // 받은 서류
