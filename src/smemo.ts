@@ -190,11 +190,26 @@ function nearBoard(boards: Map<string, Board>, stage: string): Board | null {
   return best;
 }
 
-/** 진행 상태 → 그 상태인 보드 칸 (대시보드에 보이는 칸 먼저) */
+/** 진행 상태 → 보드 칸. 칸 이름이 상태 이름과 같으면 그 칸이 먼저("기표 완료" 칸 = 기표완료),
+ *  기표완료는 그다음 대시보드 맨 끝 칸(= 대시보드의 기표 완료 칸), 나머지는 칸에 정한 상태. 대시보드에 보이는 칸 먼저 */
 async function boardFor(): Promise<Map<string, Board>> {
   const out = new Map<string, Board>();
   const list = await listBoards();
-  for (const b of [...list.filter((x) => x.on_dash), ...list.filter((x) => !x.on_dash)]) {
+  const ordered = [...list.filter((x) => x.on_dash), ...list.filter((x) => !x.on_dash)];
+  const norm = (t: string) => t.replace(/\s/g, "");
+  const titled = new Map<number, string>();
+  for (const b of ordered) {
+    const st = statuses().find((x) => norm(x) === norm(b.title));
+    if (st) {
+      titled.set(b.id, st);
+      if (!out.has(st)) out.set(st, b);
+    }
+  }
+  const last = statuses()[statuses().length - 1];
+  const dash = list.filter((x) => x.on_dash);
+  if (!out.has(last) && dash.length) out.set(last, dash[dash.length - 1]);
+  for (const b of ordered) {
+    if (titled.has(b.id)) continue; // 이름이 다른 상태를 가리키는 칸엔 넣지 않음
     const st = b.status || guessStatus(b.title);
     if (st && !out.has(st)) out.set(st, b);
   }
