@@ -140,7 +140,7 @@ function dots(n: number) {
 }
 
 function partnerText(c: Customer) {
-  if (c.relation === "거래처") return c.partner ? `${c.partner} · 거래처` : "거래처";
+  if (c.relation === "거래처") return c.partner || "거래처";
   return c.relation || c.partner || "-";
 }
 
@@ -203,9 +203,9 @@ function shell(): void {
   );
 }
 
-/** 아침 보고에서 카톡 문구를 펼쳐 둔 소개자 */
+/** 아침 보고에서 카톡 문구를 펼쳐 둔 래퍼 */
 const reportOpenCard = new Set<string>();
-/** 중개 보고: 마지막으로 넣은 소개자 이름 */
+/** 중개 보고: 마지막으로 넣은 래퍼 이름 */
 let brokerWho = "";
 /** 생일 문구: 고객별로 지금 고른 문구 번호 */
 const birthdayPick = new Map<number, number>();
@@ -333,7 +333,7 @@ async function renderDash() {
   const targets = all
     .filter((c) => isReportTarget(c, COLOR_KIND[noteColors.get(c.id) ?? ""]))
     .sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, "ko"));
-  // 소개자 카드도 가장 앞선 단계의 고객이 있는 순서로
+  // 래퍼 카드도 가장 앞선 단계의 고객이 있는 순서로
   const groups = groupByWrapper(targets).sort(
     (a, b) => Math.max(...b[1].map(rank)) - Math.max(...a[1].map(rank)) || a[0].localeCompare(b[0], "ko"),
   );
@@ -402,8 +402,8 @@ async function renderDash() {
   // "26.12.02 접수> … > 18(금) 기표"는 줄 맨 앞 접수일이 아니라 기표 단계의 날짜(12-18)가 기표일
   const gpDate = new Map<number, string>();
   for (const r of gpRows) {
-    const d = pyoDate(r) || r.date;
-    if (d > (gpDate.get(r.customer_id) ?? "")) gpDate.set(r.customer_id, d);
+    const d = pyoDate(r);
+    if (d && d > (gpDate.get(r.customer_id) ?? "")) gpDate.set(r.customer_id, d);
   }
   const executed = all.filter((c) => isDone(c.status));
   const afters: { c: Customer; label: string; gp: string; ann: string }[] = [];
@@ -446,9 +446,9 @@ async function renderDash() {
     const m = await colorMismatch(c, noteColors.get(c.id), aliases);
     if (m) mismatches.push({ c, m });
   }
-  // 중개 보고: 진행 중(대시보드 진행 칸에 있는) 중개 건을 소개자 이름으로 골라 "고객 - 상태 (금융사)"로
+  // 중개 보고: 진행 중(대시보드 진행 칸에 있는) 중개 건을 래퍼 이름으로 골라 "고객 - 상태 (금융사)"로
   const brokerAll = staged.map((x) => x.c).filter((c) => kindOf(c) === "중개");
-  const whoOf = (c: Customer) => (c.wrapper || c.referrer).trim() || "(소개자 없음)";
+  const whoOf = (c: Customer) => (c.wrapper || c.referrer).trim() || "(래퍼 없음)";
   const brokerWhos = [...new Set(brokerAll.map(whoOf))].sort((a, b) => a.localeCompare(b, "ko"));
   const brokerList = brokerWho.trim()
     ? brokerAll
@@ -598,7 +598,7 @@ async function renderDash() {
               .join("")}</div>
           </div>
           <div class="settle-right">
-            <table class="settle-t"><thead><tr><th>기표일</th><th>고객</th><th>구분</th><th>금융사</th><th>소개자</th><th class="r">기표 금액</th></tr></thead><tbody>${
+            <table class="settle-t"><thead><tr><th>기표일</th><th>고객</th><th>구분</th><th>금융사</th><th>래퍼</th><th class="r">기표 금액</th></tr></thead><tbody>${
               smList.length
                 ? smList
                     .map(
@@ -700,9 +700,9 @@ async function renderDash() {
       </section>
       <div class="dash-2">
         <section class="box">
-        <div class="bh">${foldBtn("report", "아침 보고 · 소개자별")}
+        <div class="bh">${foldBtn("report", "아침 보고 · 래퍼별")}
           <span class="chip dark">BNK 직접 진행</span>
-          <span class="muted thin">소개자 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span>
+          <span class="muted thin">래퍼 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span>
           <span class="grow"></span><button class="b xs" id="copy-all" ${groups.length ? "" : "disabled"}>전체 요약 복사</button></div>
         ${
           repOpen
@@ -736,7 +736,7 @@ async function renderDash() {
               }</div>
           <div class="broker">
             <div class="broker-h"><b>중개 보고</b><span class="chip j-chip">중개</span>
-              <input id="broker-who" class="in" list="broker-whos" placeholder="소개자 이름 (예: 김래퍼)" value="${esc(brokerWho)}" autocomplete="off" />
+              <input id="broker-who" class="in" list="broker-whos" placeholder="래퍼 이름 (예: 김래퍼)" value="${esc(brokerWho)}" autocomplete="off" />
               <datalist id="broker-whos">${brokerWhos.map((w) => `<option value="${esc(w)}"></option>`).join("")}</datalist>
               ${brokerWhos.map((w) => `<button class="b xs${w === brokerWho ? " on" : ""}" data-bwho="${esc(w)}">${esc(w)} <span class="muted">${brokerAll.filter((c) => whoOf(c) === w).length}</span></button>`).join("")}
               ${brokerWhos.length ? "" : `<span class="muted tiny">진행 중인 중개 건이 없습니다</span>`}
@@ -745,7 +745,7 @@ async function renderDash() {
               brokerWho.trim()
                 ? brokerList.length
                   ? `<div class="kk">${esc(brokerText)}</div>`
-                  : `<div class="muted tiny" style="padding:4px 2px">"${esc(brokerWho)}" 소개자의 진행 중인 중개 건이 없습니다</div>`
+                  : `<div class="muted tiny" style="padding:4px 2px">"${esc(brokerWho)}" 래퍼의 진행 중인 중개 건이 없습니다</div>`
                 : ""
             }
           </div>
@@ -846,7 +846,7 @@ async function renderDash() {
     for (const x of mismatches) await fixColor(x);
     renderDash();
   });
-  // ▾ : 그 소개자 카드 안에 카톡 문구 펼치기/접기
+  // ▾ : 그 래퍼 카드 안에 카톡 문구 펼치기/접기
   $$<HTMLButtonElement>("[data-rtoggle]", content).forEach((b) =>
     b.addEventListener("click", () => {
       const w = b.dataset.rtoggle!;
@@ -855,7 +855,7 @@ async function renderDash() {
       renderDash();
     }),
   );
-  // 중개 보고: 소개자 이름 넣기 / 이름 단추 / 복사 (접수 이력에도 기록)
+  // 중개 보고: 래퍼 이름 넣기 / 이름 단추 / 복사 (접수 이력에도 기록)
   const bw = $<HTMLInputElement>("#broker-who", content);
   bw?.addEventListener("keydown", (e) => {
     if ((e as KeyboardEvent).key === "Enter") {
@@ -880,7 +880,7 @@ async function renderDash() {
     btn.textContent = "복사됨";
     setTimeout(() => (btn.textContent = "카톡 복사"), 1500);
   });
-  // 카톡 복사: 그 소개자에게 보낼 문구를 바로 복사 (접수 이력에도 기록)
+  // 카톡 복사: 그 래퍼에게 보낼 문구를 바로 복사 (접수 이력에도 기록)
   $$<HTMLButtonElement>("[data-rcopy]", content).forEach((b) =>
     b.addEventListener("click", async () => {
       const g = groups.find(([w]) => w === b.dataset.rcopy);
@@ -1001,7 +1001,7 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
         c.provider && c.provider !== c.name ? ` <span class="muted">(${esc(c.provider)})</span>` : ""
       }`,
   },
-  partner: { label: "접수자", cell: (c) => esc(partnerText(c)) },
+  partner: { label: "소개자", cell: (c) => esc(partnerText(c)) },
   status: { label: "진행 상태", cell: (c) => chip(c.status) },
   sub: { label: "내 메모 상태", cell: (c) => esc(c.sub_status) },
   reaction: { label: "반응도", cell: (c) => dots(c.reaction) },
@@ -1012,7 +1012,7 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
       return `<span class="${d !== null && d > 30 ? "late" : ""}">${esc(shortDate(c.last_contact))}</span>`;
     },
   },
-  wrapper: { label: "소개자", cell: (c) => esc(c.wrapper || c.referrer) },
+  wrapper: { label: "래퍼", cell: (c) => esc(c.wrapper || c.referrer) },
   deal: { label: "직접/중개", cell: (c) => `${dealTag(kindOfC(c), c.lender)}${ownTag(c)} <span class="muted">${esc(c.lender)}</span>` },
   addr: { label: "담보물", cell: (c) => esc(c.addr_jibun || c.addr_road) },
   nice: { label: "NICE", cell: (c) => esc(c.nice) },

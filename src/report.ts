@@ -27,11 +27,11 @@ export function isReportTarget(c: Customer, colorKind?: string): boolean {
   return bnk && (i >= from || c.status === "기표");
 }
 
-/** 소개자(래퍼)별로 묶기 */
+/** 래퍼별로 묶기 */
 export function groupByWrapper(list: Customer[]): [string, Customer[]][] {
   const m = new Map<string, Customer[]>();
   for (const c of list) {
-    const k = c.wrapper.trim() || "(소개자 없음)";
+    const k = c.wrapper.trim() || "(래퍼 없음)";
     if (!m.has(k)) m.set(k, []);
     m.get(k)!.push(c);
   }
