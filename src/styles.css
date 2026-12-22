@@ -596,6 +596,14 @@ b.ink { color: var(--ink); font-weight: 700; }
 .sit-row .nm .evt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sit-row .nm b, .sit-row .nm .gpd, .sit-row .nm .deal { flex: none; }
 .sit-row .nm .deal { margin-left: 0; }
+/* 칸이 좁으면 기표일의 요일을 빼고, 그래도 넘치는 꼬리표는 잘리지 않게 다음 줄로 */
+.stage-body { container-type: inline-size; }
+.sit-row .nm { flex-wrap: wrap; row-gap: 1px; }
+.sit-row .gpd i { font-style: normal; }
+@container (max-width: 175px) {
+  .sit-row .gpd i { display: none; }
+  .sit-row .gpd { margin-left: 0; }
+}
 /* 진행 단계 칸 너비 조절 손잡이 (칸 오른쪽 경계) */
 .stage { position: relative; }
 .stage-rz { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 2; }
