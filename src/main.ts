@@ -18,14 +18,11 @@ import {
   listHistory,
   addHistoryOnce,
   getDb,
-  loadStatuses,
-  renameStatus,
 } from "./db";
 import type { Rule } from "./db";
 import { reportStatus, myStatus, convert, isReportTarget, groupByWrapper, kakaoText, summaryText } from "./report";
 import {
   statuses,
-  DEFAULT_STATUSES,
   statusOptions,
   statusColor,
   isDone,
@@ -74,6 +71,8 @@ import {
   mismatchText,
   colorForKind,
   isOwn,
+  dashSorted,
+  syncStatuses,
 } from "./notes-db";
 import type { ColorMismatch } from "./notes-db";
 import { parseNote } from "./parse";
@@ -268,24 +267,6 @@ async function go(v: View) {
 }
 
 /* ================= 영업 대시보드 ================= */
-
-/** 대시보드 진행 칸 순서 (숨형이 정함, settings dash_order = 목록 id 배열). 순서에 없는 목록은 보드 순서대로 뒤에 */
-function dashSorted<T extends { id: number }>(boards: T[], raw: string | null): T[] {
-  let order: number[] = [];
-  try {
-    order = JSON.parse(raw || "[]");
-  } catch {
-    /* 깨졌으면 보드 순서 */
-  }
-  const pos = (id: number) => {
-    const i = order.indexOf(id);
-    return i < 0 ? order.length : i;
-  };
-  return boards
-    .map((b, i) => ({ b, i }))
-    .sort((x, y) => pos(x.b.id) - pos(y.b.id) || x.i - y.i)
-    .map((x) => x.b);
-}
 
 async function renderDash() {
   const [all, rules, foldRaw, colRaw, boards, custBoard, orderRaw, colorsNow] = await Promise.all([
@@ -1215,28 +1196,25 @@ async function renderMemos() {
         </p>
       </div>
       <div class="card flush">
+        <p class="muted small" style="margin:12px 14px 4px"><b>보이기에 체크한 칸이 곧 진행 상태입니다.</b> 칸 이름 = 상태 이름, 순서 1 = 새 고객 기본, 맨 끝 = 기표 완료(월 정산). 스티커를 칸에 넣으면 그 고객 상태가 칸 이름으로 바뀝니다. 줄을 끌어 순서를 바꾸고, 칸 이름은 진행 보드에서 바꿉니다. 체크 안 한 칸(참고사항 등)은 상태와 관계없는 칸입니다.</p>
         <table class="t">
-          <thead><tr><th style="width:30%">목록</th><th style="width:18%">진행 상태</th><th style="width:26%">대시보드 진행 칸 (보이기 · 순서)</th><th>고객 수</th></tr></thead>
+          <thead><tr><th style="width:34%">목록</th><th style="width:40%">진행 상태 (대시보드에 보이기 · 순서)</th><th>고객 수</th></tr></thead>
           <tbody>${
             boards.length
               ? boards
                   .map(
                     (b, i) => `<tr${b.on_dash !== 0 ? ` data-dashrow="${b.id}"` : ""}>
               <td><span class="swatch-dot" style="background:${colorOf(b.color).bar}"></span>${esc(b.title)}</td>
-              <td><select class="in st-sel" data-bstatus="${b.id}" title="이 목록에 넣은 고객의 진행 상태">
-                <option value="" ${b.status ? "" : "selected"}>지정 안 함</option>
-                ${statusOptions(b.status).map((s) => `<option value="${esc(s)}" ${b.status === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
-              </select></td>
               <td><label class="sw"><input type="checkbox" data-bdash="${b.id}" ${b.on_dash !== 0 ? "checked" : ""} /> 보이기</label>${
                 b.on_dash !== 0
-                  ? ` <span class="dash-ord"><b>${dashIds.indexOf(b.id) + 1}</b><span class="grip" title="줄을 잡고 위아래로 끌어 순서 바꾸기">⠿</span>${dashIds.indexOf(b.id) === dashIds.length - 1 ? `<span class="muted small"> 기표 완료 칸</span>` : ""}</span>`
+                  ? ` <span class="dash-ord"><b>${dashIds.indexOf(b.id) + 1}</b><span class="grip" title="줄을 잡고 위아래로 끌어 순서 바꾸기">⠿</span>${dashIds.indexOf(b.id) === 0 ? `<span class="muted small"> 새 고객 기본</span>` : ""}${dashIds.indexOf(b.id) === dashIds.length - 1 ? `<span class="muted small"> 기표 완료 (월 정산)</span>` : ""}</span>`
                   : ""
               }</td>
               <td>${counts[i].length}명</td>
             </tr>`,
                   )
                   .join("")
-              : `<tr><td colspan="4" class="empty">목록이 없습니다. 위에서 새 목록을 만드세요.</td></tr>`
+              : `<tr><td colspan="3" class="empty">목록이 없습니다. 위에서 새 목록을 만드세요.</td></tr>`
           }</tbody>
         </table>
       </div>
@@ -1278,20 +1256,11 @@ async function renderMemos() {
         </table>
       </div>
     </section>`;
-  // 목록의 진행 상태 바꾸기: 그 목록 고객들 진행 상태도 바로 다시 정리
-  $$<HTMLSelectElement>("[data-bstatus]").forEach((sel) =>
-    sel.addEventListener("change", async () => {
-      const bid = Number(sel.dataset.bstatus);
-      await updateBoard(bid, { status: sel.value });
-      for (const n of await notesOfBoard(bid)) await syncNote(n.id);
-      notifyChanged("board", bid);
-      toast(sel.value ? `이 목록 고객은 "${sel.value}" 상태로 정리됩니다` : "진행 상태 지정을 뺐습니다");
-    }),
-  );
   // 대시보드 진행 칸 순서: 줄을 끌어서 바꿈 (위 = 대시보드 왼쪽)
   dragRows($$<HTMLElement>("tr[data-dashrow]"), (tr) => tr.dataset.dashrow!, async (keys) => {
     const ids = keys.map(Number);
     await setSetting("dash_order", JSON.stringify([...ids, ...boards.filter((b) => b.on_dash === 0).map((b) => b.id)]));
+    await syncStatuses();
     notifyChanged("all");
     renderMemos();
   });
@@ -1300,7 +1269,8 @@ async function renderMemos() {
     cb.addEventListener("change", async () => {
       await updateBoard(Number(cb.dataset.bdash), { on_dash: cb.checked ? 1 : 0 });
       notifyChanged("all");
-      toast(cb.checked ? "대시보드 진행 칸에 보입니다" : "대시보드 진행 칸에서 뺐습니다");
+      toast(cb.checked ? "진행 상태에 넣었습니다" : "진행 상태에서 뺐습니다");
+      renderMemos();
     }),
   );
   $$<HTMLButtonElement>("[data-restore]").forEach((b) =>
@@ -1699,11 +1669,7 @@ async function renderSettings() {
       </div>
       <div class="card">
         <h2>진행 상태</h2>
-        <p class="muted small">맨 앞 = 새 고객 기본, 맨 끝 = 기표 완료(월 정산 기준). 이름을 고치면 그 상태인 고객·목록도 같이 바뀜.</p>
-        <table class="t rules st-t"><tbody id="st-body"></tbody>
-          <tfoot><tr><td></td><td><input id="st-new" placeholder="새 진행 상태 (예: 용도증빙)" /></td><td><button id="st-add" class="btn-primary small">추가</button></td></tr></tfoot>
-        </table>
-        <div class="row" style="margin-top:6px"><button id="st-reset" class="mini">처음대로 (${esc(DEFAULT_STATUSES.join(" · "))})</button></div>
+        <p class="muted small">진행 상태는 진행 보드의 칸으로 정합니다. '스티커 메모' 화면 표에서 '보이기'에 체크한 칸이 순서대로 진행 상태가 됩니다. 지금: <b id="st-now"></b></p>
       </div>
       <div class="card">
         <h2>금융사 이름 통일표</h2>
@@ -1816,70 +1782,7 @@ async function renderSettings() {
   };
   await drawRules();
 
-  // 진행 상태 목록: 이름 고치기·순서·추가·삭제 (바로 저장)
-  const saveStatuses = async (list: string[]) => {
-    await setSetting("statuses", JSON.stringify(list));
-    await loadStatuses();
-    notifyChanged("all");
-    drawStatuses();
-  };
-  const drawStatuses = () => {
-    const list = statuses();
-    $("#st-body").innerHTML = list
-      .map(
-        (s, i) => `<tr data-strow="${i}"><td style="width:40px;white-space:nowrap"><span class="grip" title="줄을 잡고 위아래로 끌어 순서 바꾸기">⠿</span></td>
-        <td><input data-stname="${i}" value="${esc(s)}" />${i === 0 ? `<span class="muted small"> 새 고객 기본</span>` : ""}${i === list.length - 1 ? `<span class="muted small"> 기표 완료</span>` : ""}</td>
-        <td style="width:70px"><button class="mini" data-stdel="${i}" ${list.length <= 2 ? "disabled" : ""}>삭제</button></td></tr>`,
-      )
-      .join("");
-    $$<HTMLInputElement>("[data-stname]").forEach((inp) =>
-      inp.addEventListener("change", async () => {
-        const i = Number(inp.dataset.stname);
-        const v = inp.value.trim();
-        const cur = [...statuses()];
-        if (!v || cur.some((x, j) => j !== i && x === v)) {
-          toast(v ? "같은 이름이 이미 있습니다" : "이름을 써 주세요", true);
-          inp.value = cur[i];
-          return;
-        }
-        if (v === cur[i]) return;
-        await renameStatus(cur[i], v);
-        cur[i] = v;
-        await saveStatuses(cur);
-        toast("바꿨습니다 (그 상태인 고객·목록도 같이)");
-      }),
-    );
-    // 순서: 줄을 끌어서 바꿈
-    dragRows($$<HTMLElement>("tr[data-strow]"), (tr) => tr.dataset.strow!, (keys) => {
-      const cur = statuses();
-      void saveStatuses(keys.map((k) => cur[Number(k)]));
-    });
-    $$<HTMLButtonElement>("[data-stdel]").forEach((b) =>
-      b.addEventListener("click", () => {
-        if (!armTwice(b, "한 번 더 누르면 삭제")) return;
-        const i = Number(b.dataset.stdel);
-        void saveStatuses(statuses().filter((_, j) => j !== i));
-        toast("삭제했습니다. 이 상태였던 고객은 상태 이름이 그대로 남습니다(회색)");
-      }),
-    );
-  };
-  drawStatuses();
-  const addStatus = () => {
-    const inp = $<HTMLInputElement>("#st-new");
-    const v = inp.value.trim();
-    if (!v) return toast("이름을 써 주세요", true);
-    if (statuses().includes(v)) return toast("같은 이름이 이미 있습니다", true);
-    const cur = [...statuses()];
-    cur.splice(cur.length - 1, 0, v); // 맨 끝(기표 완료) 앞에
-    inp.value = "";
-    void saveStatuses(cur);
-  };
-  $("#st-add").addEventListener("click", addStatus);
-  $("#st-new").addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && addStatus());
-  $<HTMLButtonElement>("#st-reset").addEventListener("click", (e) => {
-    if (!armTwice(e.currentTarget as HTMLButtonElement, "한 번 더 누르면 되돌림")) return;
-    void saveStatuses([...DEFAULT_STATUSES]);
-  });
+  $("#st-now").textContent = statuses().join(" → ");
 
   // 금융사 이름 통일표
   const drawAliases = async () => {
@@ -2429,6 +2332,8 @@ window.addEventListener("beforeunload", () => {
       await refreshLenders().catch(() => 0);
       await setSetting("lender_v", "1");
     }
+    // 진행 상태 = 대시보드에 보이는 보드 칸 (켤 때마다 맞춤)
+    await syncStatuses().catch(() => {});
     await go({ kind: "dash" });
     await restoreStickies();
     // PC 켜면 자동 실행(처음 한 번 켜 둠) · 어디서든 단축키

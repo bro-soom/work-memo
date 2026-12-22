@@ -1,5 +1,5 @@
 import type { Customer } from "./types";
-import { statuses } from "./types";
+import { statuses, statusFor } from "./types";
 import type { Rule } from "./db";
 
 /** 내 메모 상태(자세히): 세부 상태가 있으면 그것, 없으면 진행 상태 */
@@ -22,7 +22,7 @@ export function reportStatus(c: Customer, rules: Rule[]): string {
 export function isReportTarget(c: Customer, colorKind?: string): boolean {
   const list = statuses();
   const i = list.indexOf(c.status);
-  const from = Math.max(1, list.indexOf("서류준비중"));
+  const from = Math.max(1, list.indexOf(statusFor("서류준비중")));
   const bnk = colorKind ? colorKind === "직접" : c.lender.trim().toUpperCase().startsWith("BNK");
   return bnk && (i >= from || c.status === "기표");
 }

@@ -1,7 +1,7 @@
 import Database from "@tauri-apps/plugin-sql";
 import { invoke } from "@tauri-apps/api/core";
 import type { Customer, Quote, HistoryItem } from "./types";
-import { customerNo, setStatusList } from "./types";
+import { customerNo, setStatusList, setStatusCanon } from "./types";
 import { FAKE_CUSTOMERS } from "./seed";
 
 let db: Database;
@@ -14,6 +14,7 @@ export function getDb(): Database {
 /** 진행 상태 목록을 설정에서 다시 읽음 (설정 화면에서 바꾼 뒤 다른 창도) */
 export async function loadStatuses(): Promise<void> {
   setStatusList(await getSetting("statuses"));
+  setStatusCanon(await getSetting("status_canon"));
 }
 
 /** 예전 진행 상태 이름을 새 이름으로 한 번 바꿈 (12-21 숨형: 신용조회(접수)~기표완료 7단계) */

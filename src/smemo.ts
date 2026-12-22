@@ -5,13 +5,13 @@
  * - 다시 가져오면 바뀌지 않은 메모는 건너뛰고, Smemo에서 고친 메모만 고침 (프로그램에서 고친 메모는 건드리지 않음) */
 import { invoke } from "@tauri-apps/api/core";
 import { getDb, getSetting, setSetting } from "./db";
-import { getNote, createNote, updateNote, syncNote, listBoards, guessStatus } from "./notes-db";
+import { getNote, createNote, updateNote, syncNote, dashBoards } from "./notes-db";
 import type { Board } from "./notes-db";
 import { trashNote } from "./trash";
 import { parseNote } from "./parse";
 import { loadAliases, pickLender, dealKind } from "./lender";
 import type { AliasMap } from "./lender";
-import { statuses, today } from "./types";
+import { statuses, today, statusFor, DEFAULT_STATUSES } from "./types";
 
 export const DEFAULT_SMEMO_DIR = "D:\\SMemo";
 
@@ -158,47 +158,41 @@ export function stageOf(body: string, mtime: number, now = new Date()): string {
   if (!touched && !steps.some((s) => s.date.startsWith(month))) return "";
   const last = steps[steps.length - 1];
   if (STOP.test(last.word)) return "";
-  const st = statuses();
-  const pick = (name: string, i: number) => (st.includes(name) ? name : st[Math.min(i, st.length - 1)]);
+  const pick = (name: string) => name; // 처음 단계 이름으로 돌려줌 → 칸은 stageBoard에서
   const pyo = steps.filter((s) => /기표/.test(s.word)).pop();
   if (pyo) {
-    if (pyo.date > todayS) return pick("기표예정", 5);
-    return pyo.date.startsWith(month) ? pick("기표완료", 6) : "";
+    if (pyo.date > todayS) return pick("기표예정");
+    return pyo.date.startsWith(month) ? pick("기표완료") : "";
   }
   const jaseo = steps.filter((s) => /자서/.test(s.word)).pop();
-  if (jaseo) return jaseo.date >= todayS ? pick("자서예정", 4) : pick("기표예정", 5);
-  if (steps.some((s) => /승인/.test(s.word))) return pick("자서예정", 4);
-  if (steps.some((s) => /심사/.test(s.word))) return pick("심사중", 3);
-  return st[0];
+  if (jaseo) return jaseo.date >= todayS ? pick("자서예정") : pick("기표예정");
+  if (steps.some((s) => /승인/.test(s.word))) return pick("자서예정");
+  if (steps.some((s) => /심사/.test(s.word))) return pick("심사중");
+  return DEFAULT_STATUSES[0];
 }
 
-/** 그 상태 칸이 없으면 가장 가까운 단계의 칸 (같은 거리면 앞 단계) */
-function nearBoard(boards: Map<string, Board>, stage: string): Board | null {
-  const hit = boards.get(stage);
-  if (hit) return hit;
-  const st = statuses();
-  const i = st.indexOf(stage);
+/** 단계(처음 단계 이름) → 넣을 진행 상태 칸. 진행 상태 = 대시보드에 보이는 칸 (12-22 숨형)
+ *  기표완료 = 맨 끝 칸, 첫 단계 = 맨 앞 칸, 나머지는 그 단계였던 칸(이름이 바뀌어도 따라감) → 없으면 가까운 단계 칸(같으면 앞 단계) */
+function stageBoard(dash: Board[], stage: string): Board | null {
+  if (!dash.length) return null;
+  const D = DEFAULT_STATUSES;
+  const i = D.indexOf(stage);
   if (i < 0) return null;
-  let best: Board | null = null;
-  let dist = 99;
-  for (const [name, b] of boards) {
-    const j = st.indexOf(name);
-    if (j < 0 || j === st.length - 1 || i === st.length - 1) continue; // 기표완료 칸은 기표완료만
-    const dd = Math.abs(j - i) + (j > i ? 0.5 : 0);
-    if (dd < dist) [best, dist] = [b, dd];
+  if (i === D.length - 1) return dash[dash.length - 1];
+  const byName = (st: string) => {
+    const name = statusFor(st);
+    const norm = (t: string) => t.replace(/\s/g, "");
+    const b = (name ? dash.find((x) => x.title.trim() === name) : undefined) ?? dash.find((x) => norm(x.title).includes(norm(st)));
+    return b && b !== dash[dash.length - 1] ? b : null; // 기표 완료 칸엔 기표완료만
+  };
+  const order = D.slice(0, -1)
+    .map((d, j) => ({ d, k: Math.abs(j - i) + (j > i ? 0.5 : 0) }))
+    .sort((x, y) => x.k - y.k);
+  for (const o of order) {
+    const b = byName(o.d);
+    if (b) return b;
   }
-  return best;
-}
-
-/** 진행 상태 → 그 상태인 보드 칸 (대시보드에 보이는 칸 먼저) */
-async function boardFor(): Promise<Map<string, Board>> {
-  const out = new Map<string, Board>();
-  const list = await listBoards();
-  for (const b of [...list.filter((x) => x.on_dash), ...list.filter((x) => !x.on_dash)]) {
-    const st = b.status || guessStatus(b.title);
-    if (st && !out.has(st)) out.set(st, b);
-  }
-  return out;
+  return i === 0 ? dash[0] : null;
 }
 
 /* ---------- 읽기·미리보기 ---------- */
@@ -255,7 +249,7 @@ export async function scanSmemo(dir: string): Promise<Plan> {
     noBoard: [],
     items: [],
   };
-  const boards = await boardFor();
+  const dash = await dashBoards();
   const cnt = new Map<string, number>();
   const miss = new Map<string, number>();
   // 옛 메모부터 (같은 고객이 여러 메모에 있으면 가장 최근 메모가 마지막 → 고객 정보 기준)
@@ -292,12 +286,12 @@ export async function scanSmemo(dir: string): Promise<Plan> {
     else plan.fresh++;
     plan.rounds += rounds.length;
     const stage = stageOf(rounds[0], f.mtime);
-    const b = stage ? nearBoard(boards, stage) : null;
+    const b = stage ? stageBoard(dash, stage) : null;
     if (b) cnt.set(b.title, (cnt.get(b.title) ?? 0) + 1);
     else if (stage) miss.set(stage, (miss.get(stage) ?? 0) + 1);
     plan.items.push({ file: f.name, mtime: f.mtime, text, hash, rounds, prev, board: b?.id ?? null });
   }
-  plan.toBoard = [...boards.values()].filter((b) => cnt.has(b.title)).map((b) => ({ title: b.title, n: cnt.get(b.title)! }));
+  plan.toBoard = dash.filter((b) => cnt.has(b.title)).map((b) => ({ title: b.title, n: cnt.get(b.title)! }));
   plan.noBoard = [...miss].map(([status, n]) => ({ status, n }));
   return plan;
 }
