@@ -21,7 +21,7 @@ import {
   getDb,
 } from "./db";
 import type { Rule } from "./db";
-import { reportStatus, myStatus, convert, isReportTarget, groupByPartner, kakaoText, summaryText } from "./report";
+import { reportStatus, myStatus, convert, isReportTarget, groupByPartner, headName, kakaoText, summaryText } from "./report";
 import {
   statuses,
   statusOptions,
@@ -41,8 +41,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
-import { COLOR_KIND, aliasKey, normLender,
-  shortLender, dealAmount, deleteAlias, getDirectLenders, listAliases, loadAliases, renameLender, saveAlias, setDirect } from "./lender";
+import { aliasKey, normLender,
+  shortLender, dealAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
 import { refreshLenders, refreshProofNames, refreshQuotes } from "./notes-db";
 import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
@@ -105,7 +105,7 @@ const state = {
 const dealTag = (kind: string, lender = "", show = "") =>
   kind ? `<span class="deal ${kind === "직접" ? "d" : kind === "자건" ? "z" : "j"}" title="${esc(lender || (kind === "자건" ? "자건·반자건" : ""))}">${kind}${show ? ` ${esc(show)}` : ""}</span>` : "";
 
-/** 고객마다 가장 새 메모의 색 (대시보드·목록을 그릴 때 새로 읽음). 노랑=BNK(직접), 보라=중개, 빨강=자건·반자건 */
+/** 고객마다 가장 새 메모의 색 (대시보드·목록을 그릴 때 새로 읽음). 노랑=직접, 보라=중개, 빨강=자건·반자건 */
 let noteColors = new Map<number, string>();
 const kindOfC = (c: Customer, aliases?: Parameters<typeof kindWithColor>[2]) => kindWithColor(c, noteColors.get(c.id), aliases);
 /** 자건·반자건 표시 (메모가 빨강) */
@@ -332,11 +332,13 @@ async function renderDash() {
   const active = staged.filter((x) => x.st < LAST).length;
   const monthDone = all.filter((c) => isDone(c.status) && (c.changed_at || c.updated_at).startsWith(month)).length;
 
+  const aliases = await loadAliases();
+
   // 아침 보고
   // 정렬: 대출 절차 역순(기표 예정 → 접수·신용조회). 같은 단계는 이름순
   const rank = (c: Customer) => stageOf(c);
   const targets = all
-    .filter((c) => isReportTarget(c, COLOR_KIND[noteColors.get(c.id) ?? ""]))
+    .filter((c) => isReportTarget(c, kindOfC(c, aliases)))
     .sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, "ko"));
   // 접수자 카드도 가장 앞선 단계의 고객이 있는 순서로
   const groups = groupByPartner(targets).sort(
@@ -431,7 +433,6 @@ async function renderDash() {
   };
 
   // 금액 (만원): 진행 금융사의 견적 금액 = 진행금액 (없으면 메모에서 가장 먼저 나온 견적 금액). 기표 고객은 이 금액을 기표금액으로 봄
-  const aliases = await loadAliases();
   const qRows = await getDb().select<{ customer_id: number; lender: string; limit_amt: string }[]>("SELECT customer_id, lender, limit_amt FROM quotes ORDER BY id");
   const qBy = new Map<number, { lender: string; limit_amt: string }[]>();
   for (const q of qRows) {
@@ -481,14 +482,14 @@ async function renderDash() {
   });
   const smList = executed.filter((c) => gpOf(c).startsWith(sm)).sort((a, b) => gpOf(a).localeCompare(gpOf(b)));
   const smSum = smList.reduce((t, c) => t + amtOf(c), 0);
-  // 이 달 기표: 직접(BNK) / 중개 따로, 금융사별 건수·금액
+  // 이 달 기표: 직접 / 중개 따로, 금융사별 건수·금액
   const smPart = (k: string) => {
     const l = smList.filter((c) => kindOf(c) === k);
     return { n: l.length, sum: l.reduce((t, c) => t + amtOf(c), 0) };
   };
   const smDirect = smPart("직접");
   const smBroker = smPart("중개");
-  // 자건·반자건(빨강): 중개에는 안 들어감. BNK 건만 직접과 겹침
+  // 자건·반자건(빨강): 중개에는 안 들어감. 직접 담당 건만 직접과 겹침
   const smOwnL = smList.filter((c) => isOwn(noteColors.get(c.id)));
   const smOwnBnk = smOwnL.filter((c) => kindOf(c) === "직접").length;
   const smOwn = { n: smOwnL.length, sum: smOwnL.reduce((t, c) => t + amtOf(c), 0) };
@@ -604,7 +605,7 @@ async function renderDash() {
                 ({ c, m }) =>
                   `<div class="cc-row"><a href="#" data-open="${c.id}"><b>${esc(c.name)}</b></a> <span class="muted">${esc(mismatchText(m))}</span>
                     <button class="b" data-cc-fix="${c.id}">${esc(colorOf(colorForKind(m.autoKind)).name)}(${esc(m.autoKind)})${m.autoKind === "중개" ? "로" : "으로"} 바꾸기</button>
-                    <button class="b" data-cc-keep="${c.id}">색 그대로 (${esc(m.colorKind === "직접" ? "BNK" : m.colorKind)})</button></div>`,
+                    <button class="b" data-cc-keep="${c.id}">색 그대로 (${esc(m.colorKind)})</button></div>`,
               )
               .join("")}${mismatches.length > 30 ? `<div class="muted">… 외 ${mismatches.length - 30}건</div>` : ""}</div></section>`
           : ""
@@ -648,7 +649,7 @@ async function renderDash() {
               <div class="st-sum"><b>${eok(smSum)}</b><span>${smList.length}건</span></div>
               <div class="st-split" aria-hidden="true">${[["d", smDirect.sum], ["j", smBroker.sum], ["z", smOwnOnly]].map(([k, v]) => (v ? `<i class="${k}" style="flex:${v}"></i>` : "")).join("")}</div>
               <table class="st-kinds"><tbody>${kindRow("직접", smDirect)}${kindRow("중개", smBroker)}${
-                smOwn.n ? kindRow("자건", smOwn, "자건·반자건은 중개에 넣지 않습니다. BNK 건은 직접에도 들어 있습니다") : ""
+                smOwn.n ? kindRow("자건", smOwn, "자건·반자건은 중개에 넣지 않습니다. 직접 담당 건은 직접에도 들어 있습니다") : ""
               }</tbody></table>
               ${smOwnBnk ? `<div class="st-note">자건 ${smOwnBnk}건은 직접에 포함</div>` : ""}
             </div>
@@ -792,7 +793,7 @@ async function renderDash() {
       <div class="dash-2">
         <section class="box">
         <div class="bh">${foldBtn("report", "아침 보고 · 접수자별")}
-          <span class="chip dark">BNK 직접 진행</span>
+          <span class="chip dark">${esc(directNow().map(headName).join("·"))} 직접 진행</span>
           <span class="muted thin">접수자 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span>
           <span class="grow"></span><button class="b xs" id="copy-all" ${groups.length ? "" : "disabled"}>전체 요약 복사</button></div>
         ${
@@ -1165,7 +1166,7 @@ async function renderList() {
   const aliases = await loadAliases();
   noteColors = await customerColors();
   const kOf = (c: Customer) => kindOfC(c, aliases);
-  // 거르기: 직접 / 중개 / 자건(빨강 메모, BNK 건은 직접과 겹침)
+  // 거르기: 직접 / 중개 / 자건(빨강 메모, 직접 담당 건은 직접과 겹침)
   const dealHit = (c: Customer, d: string) => (d === "자건" ? isOwn(noteColors.get(c.id)) : kOf(c) === d);
   const rows = (await listCustomers(state.query, filter)).filter((c) => state.deal === "전체" || dealHit(c, state.deal));
   if (state.sort) {
@@ -1762,7 +1763,7 @@ async function renderDetail(id: number) {
       "s-color-ask",
       `${mismatchText(m)}\n어느 쪽이 맞나요?`,
       `${colorOf(to).name}(${m.autoKind})${m.autoKind === "중개" ? "로" : "으로"} 바꾸기`,
-      `색 그대로 (${m.colorKind === "직접" ? "BNK" : m.colorKind})`,
+      `색 그대로 (${m.colorKind})`,
       () => void setColor(notes[0].id, to),
       () => void ackColor(c.id, m.color, m.lender),
     );
@@ -1971,9 +1972,9 @@ async function renderSettings() {
       </div>
       <div class="card">
         <h2>금융사 이름 통일표</h2>
-        <p class="muted">메모에 여러 가지로 적는 금융사 이름(예: OK, ok, 오케이저축)을 하나로 묶습니다. <b>직접(내 담당)</b>에 체크한 금융사는 직접, 나머지는 중개로 표시합니다. 금융사 이름을 누르면 이름을 바꿀 수 있습니다.
+        <p class="muted">메모에 여러 가지로 적는 금융사 이름(예: OK, ok, 오케이저축)을 하나로 묶습니다. <b>직접(내 담당)</b>에 체크한 금융사는 직접, 나머지는 중개로 표시합니다. 체크를 바꾸면 그날이 기록되고, <b>담당하던 기간에 접수한 건은 계속 직접</b>으로 남습니다. 날짜가 다르면 고칠 수 있고, 비우면 처음부터(또는 지금까지)로 봅니다. 금융사 이름을 누르면 이름을 바꿀 수 있습니다.
         진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p>
-        <table class="t rules alias-t"><thead><tr><th>금융사 (통일 이름)</th><th style="width:96px">직접(내 담당)</th><th>메모에 쓰는 이름</th></tr></thead>
+        <table class="t rules alias-t"><thead><tr><th>금융사 (통일 이름)</th><th style="width:250px">직접(내 담당)</th><th>메모에 쓰는 이름</th></tr></thead>
           <tbody id="alias-body"></tbody>
           <tfoot><tr>
             <td><input id="new-lender" placeholder="예: 농협캐피탈" list="lender-names" /><datalist id="lender-names"></datalist></td>
@@ -2085,19 +2086,27 @@ async function renderSettings() {
   // 금융사 이름 통일표
   const drawAliases = async () => {
     await loadAliases();
-    const direct = await getDirectLenders();
+    const periods = await getDirectPeriods();
+    const direct = new Set(directNow());
+    // 담당 기간: 처음부터 지금까지 쭉이면 표시 안 함
+    const day = (n: string, i: number, k: "from" | "to", v: string) =>
+      `<input type="date" class="pd" data-pd="${esc(n)}" data-pi="${i}" data-pk="${k}" value="${esc(v)}" aria-label="${esc(n)} 담당 ${k === "from" ? "시작일" : "마지막 날"}" />`;
+    const periodHtml = (n: string) =>
+      (periods.get(n) ?? [])
+        .map((p, i) => (p.from || p.to ? `<div class="pds">${p.from ? day(n, i, "from", p.from) : "처음"} ~ ${p.to ? day(n, i, "to", p.to) : "지금"}</div>` : ""))
+        .join("");
     const rows = await listAliases();
     const byName = new Map<string, string[]>();
     for (const r of rows) byName.set(r.name, [...(byName.get(r.name) ?? []), r.alias]);
     // 직접 금융사를 맨 위에
-    const names = [...byName.keys()].sort((a, b) => Number(direct.has(b)) - Number(direct.has(a)) || a.localeCompare(b, "ko"));
+    const names = [...byName.keys()].sort((a, b) => Number(direct.has(b)) - Number(direct.has(a)) || Number(periods.has(b)) - Number(periods.has(a)) || a.localeCompare(b, "ko"));
     $("#lender-names").innerHTML = names.map((n) => `<option value="${esc(n)}"></option>`).join("");
     $("#alias-body").innerHTML = names.length
       ? names
           .map(
             (n) =>
               `<tr><td><span class="lname" data-rename="${esc(n)}" title="눌러서 이름 바꾸기">${esc(n)}</span></td>
-              <td><label class="sw"><input type="checkbox" data-direct="${esc(n)}" ${direct.has(n) ? "checked" : ""}/> ${dealTag(direct.has(n) ? "직접" : "중개")}</label></td>
+              <td><label class="sw"><input type="checkbox" data-direct="${esc(n)}" ${direct.has(n) ? "checked" : ""}/> ${dealTag(direct.has(n) ? "직접" : "중개")}</label>${periodHtml(n)}</td>
               <td>${byName
                 .get(n)!
                 .map((a) => `<span class="alias">${esc(a)}<button class="x" data-del-alias="${esc(a)}" title="이 이름 빼기" aria-label="${esc(a)} 빼기">×</button></span>`)
@@ -2116,7 +2125,16 @@ async function renderSettings() {
     $$<HTMLInputElement>("[data-direct]").forEach((cb) =>
       cb.addEventListener("change", async () => {
         await setDirect(cb.dataset.direct!, cb.checked);
-        toast(`${cb.dataset.direct}: ${cb.checked ? "직접(내 담당)" : "중개"}로 표시합니다`);
+        toast(`${cb.dataset.direct}: ${cb.checked ? "오늘 접수한 건부터 직접으로" : "오늘까지 접수한 건은 직접, 내일부터는 중개로"} 표시합니다`);
+        await drawAliases();
+      }),
+    );
+    $$<HTMLInputElement>("[data-pd]").forEach((inp) =>
+      // 글자로 치는 중에 다시 그리면 끊기므로 칸을 떠날 때 저장
+      inp.addEventListener("blur", async () => {
+        if (inp.value === inp.defaultValue || inp.validity.badInput) return;
+        const ok = await setPeriodDate(inp.dataset.pd!, Number(inp.dataset.pi), inp.dataset.pk as "from" | "to", inp.value);
+        toast(ok ? "담당 기간을 저장했습니다" : "시작일이 마지막 날보다 늦을 수 없습니다", !ok);
         await drawAliases();
       }),
     );

@@ -1,35 +1,79 @@
 /* 진행 금융사와 직접/중개 구분
-   - 숨형은 BNK 담당자: BNK 건 = 직접 진행, 다른 금융사 건 = 중개 (직접 금융사는 설정에서 바꿀 수 있음)
+   - 숨형이 담당하는 금융사(지금은 BNK) 건 = 직접 진행, 다른 금융사 건 = 중개. 담당은 설정에서 바꾸고, 접수한 날의 담당으로 나눔
    - 진행 금융사 찾는 순서: ① 가장 최근 "접수" 이력 줄의 금융사 → ② 머리줄 태그의 금융사 → ③ 첫 견적의 금융사
    - 금융사 이름 통일표(lender_aliases): OK·ok·오케이저축 → OK저축은행 */
 import { getDb, getSetting, setSetting } from "./db";
 import type { Parsed } from "./parse";
+import { today } from "./types";
+import type { Customer } from "./types";
 
 export const DIRECT_LENDER = "BNK캐피탈";
 
-/** 직접 진행(내 담당) 금융사 목록. 설정 direct_lenders에 저장, 기본 BNK캐피탈 */
-let directSet = new Set<string>([DIRECT_LENDER]);
-
-async function loadDirect(): Promise<Set<string>> {
-  try {
-    const v = JSON.parse((await getSetting("direct_lenders")) || "null");
-    if (Array.isArray(v)) directSet = new Set(v.map(String));
-  } catch {
-    /* 저장값이 깨졌으면 기본값 */
-  }
-  return directSet;
+/** 직접 담당한 기간. from ""=처음부터, to ""=지금도 담당 중. from·to 날짜도 담당한 날로 봄 */
+export interface DirectPeriod {
+  from: string;
+  to: string;
 }
 
-export async function getDirectLenders(): Promise<Set<string>> {
+/** 금융사마다 직접 담당 기간. 설정 direct_periods에 저장.
+ *  담당 금융사가 바뀌어도 그 기간에 접수한 건은 계속 직접으로 남기려고 켜고 끈 날을 기록함 (12-22 숨형) */
+let periods = new Map<string, DirectPeriod[]>([[DIRECT_LENDER, [{ from: "", to: "" }]]]);
+
+async function loadDirect(): Promise<Map<string, DirectPeriod[]>> {
+  try {
+    const v = JSON.parse((await getSetting("direct_periods")) || "null");
+    if (v && typeof v === "object") return (periods = new Map(Object.entries(v as Record<string, DirectPeriod[]>)));
+    // 기간을 기록하기 전 버전의 설정: 체크된 금융사는 처음부터 담당한 것으로
+    const old = JSON.parse((await getSetting("direct_lenders")) || "null");
+    if (Array.isArray(old)) periods = new Map(old.map((n) => [String(n), [{ from: "", to: "" }]]));
+  } catch {
+    /* 저장값이 깨졌으면 지금 값 그대로 */
+  }
+  return periods;
+}
+
+async function savePeriods(): Promise<void> {
+  for (const [n, l] of periods) if (!l.length) periods.delete(n);
+  await setSetting("direct_periods", JSON.stringify(Object.fromEntries(periods)));
+}
+
+const openPeriod = (l: DirectPeriod[] | undefined) => l?.find((p) => !p.to);
+
+/** 지금 직접 담당하는 금융사 */
+export function directNow(): string[] {
+  return [...periods].filter(([, l]) => openPeriod(l)).map(([n]) => n);
+}
+
+export async function getDirectPeriods(): Promise<Map<string, DirectPeriod[]>> {
   return loadDirect();
 }
 
-/** 금융사를 직접(내 담당)으로 켜거나 끔 */
+/** 금융사를 직접(내 담당)으로 켜거나 끔. 오늘 날짜로 기간을 시작하거나 끝냄. 같은 날 다시 누르면 없던 일로 */
 export async function setDirect(name: string, on: boolean): Promise<void> {
-  const s = await loadDirect();
-  if (on) s.add(name);
-  else s.delete(name);
-  await setSetting("direct_lenders", JSON.stringify([...s]));
+  const l = (await loadDirect()).get(name) ?? [];
+  const open = openPeriod(l);
+  const now = today();
+  if (on && !open) {
+    const last = l.find((p) => p.to === now);
+    if (last) last.to = "";
+    else l.push({ from: now, to: "" });
+  } else if (!on && open) {
+    if (open.from === now) l.splice(l.indexOf(open), 1);
+    else open.to = now;
+  }
+  periods.set(name, l);
+  await savePeriods();
+}
+
+/** 담당 기간 날짜 고치기 (비우면 from=처음부터, to=지금도 담당). 시작이 끝보다 늦으면 저장하지 않고 false */
+export async function setPeriodDate(name: string, index: number, key: "from" | "to", date: string): Promise<boolean> {
+  const p = (await loadDirect()).get(name)?.[index];
+  if (!p) return false;
+  const next = { ...p, [key]: date };
+  if (next.from && next.to && next.from > next.to) return false;
+  Object.assign(p, next);
+  await savePeriods();
+  return true;
 }
 
 /** 금융사 통일 이름 바꾸기: 통일표, 고객의 진행 금융사, 직접 표시 모두 새 이름으로. 새 이름 자체도 약자로 알아보게 */
@@ -40,10 +84,11 @@ export async function renameLender(oldName: string, newName: string): Promise<vo
   await getDb().execute("UPDATE customers SET lender = $1 WHERE lender = $2", [n, oldName]);
   await saveAlias(n, n);
   const s = await loadDirect();
-  if (s.has(oldName)) {
+  const moved = s.get(oldName);
+  if (moved) {
     s.delete(oldName);
-    s.add(n);
-    await setSetting("direct_lenders", JSON.stringify([...s]));
+    s.set(n, [...(s.get(n) ?? []), ...moved]);
+    await savePeriods();
   }
 }
 
@@ -134,23 +179,28 @@ export function pickLender(p: Parsed, map: AliasMap): string {
   return q ? normLender(q.lender, map) : "";
 }
 
-/** 직접 건인지: 설정에서 "직접(내 담당)"으로 표시한 금융사면 직접 (loadAliases를 한 번 부른 뒤 정확) */
-export function isDirect(lender: string, map?: AliasMap): boolean {
-  const n = map ? normLender(lender, map) : lender.trim();
-  return directSet.has(n);
+/** 직접 건인지: 접수한 날(date)에 그 금융사를 직접 담당하고 있었으면 직접. 날짜를 모르면 지금 담당인지로 봄 (loadAliases를 한 번 부른 뒤 정확) */
+export function isDirect(lender: string, date: string, map?: AliasMap): boolean {
+  const l = periods.get(map ? normLender(lender, map) : lender.trim());
+  if (!l) return false;
+  if (!date) return !!openPeriod(l);
+  return l.some((p) => (!p.from || p.from <= date) && (!p.to || date <= p.to));
 }
+
+/** 직접·중개를 나누는 기준일: 가장 최근 접수일, 없으면 고객을 처음 넣은 날 */
+export const dealDate = (c: Pick<Customer, "received_at" | "created_at">) => (c.received_at || c.created_at || "").slice(0, 10);
 
 /** 직접 / 중개 / (금융사 없음) */
 export type DealKind = "직접" | "중개" | "";
 
-/** 스티커 메모 색 → 구분 (숨형이 정한 색이 메모 글보다 우선). 노랑=BNK 진행건(직접), 보라=중개.
- *  빨강=자건·반자건: 중개로 보지 않음. BNK 건이면 직접과 자건을 같이, 아니면 자건만 표시 (notes-db kindWithColor) */
+/** 스티커 메모 색 → 구분 (숨형이 정한 색이 메모 글보다 우선). 노랑=직접 진행건, 보라=중개.
+ *  빨강=자건·반자건: 중개로 보지 않음. 직접 담당 건이면 직접과 자건을 같이, 아니면 자건만 표시 (notes-db kindWithColor) */
 export const COLOR_KIND: Record<string, Exclude<DealKind, "">> = { yellow: "직접", purple: "중개" };
 export const OWN_COLOR = "red";
 
-export function dealKind(lender: string, map?: AliasMap): "직접" | "중개" | "" {
+export function dealKind(lender: string, date: string, map?: AliasMap): DealKind {
   if (!lender.trim()) return "";
-  return isDirect(lender, map) ? "직접" : "중개";
+  return isDirect(lender, date, map) ? "직접" : "중개";
 }
 
 /** 진행금액(만원): 진행 금융사의 견적 금액 → 없으면 첫 견적 금액 */

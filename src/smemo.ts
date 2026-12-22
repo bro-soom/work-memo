@@ -1,7 +1,7 @@
 /* Smemo 가져오기 (숨형 12-21): D:\SMemo 메모를 스티커 메모로 옮김. Smemo 원본은 읽기만 함.
  * - 한 Smemo 메모에 ㅡㅡㅡ 아래로 쌓인 지난 건(1차·2차…)은 건마다 스티커 메모 1개로 나눔 (한 고객에 메모 여러 개)
  * - 옛 건부터 만들어 가장 새 건이 마지막(번호가 가장 큼) → 고객 정보는 가장 새 건 기준
- * - 색: 진행 금융사가 BNK(직접)면 노랑, 중개면 보라 (자건 빨강은 숨형이 직접)
+ * - 색: 진행 금융사가 직접 담당이면 노랑, 중개면 보라 (자건 빨강은 숨형이 직접)
  * - 다시 가져오면 바뀌지 않은 메모는 건너뛰고, Smemo에서 고친 메모만 고침 (프로그램에서 고친 메모는 건드리지 않음) */
 import { invoke } from "@tauri-apps/api/core";
 import { getDb, getSetting, setSetting } from "./db";
@@ -99,7 +99,7 @@ export function createdOf(name: string, mtime: number): string {
 
 function colorOfRound(body: string, aliases: AliasMap): string {
   const p = parseNote(body);
-  return dealKind(pickLender(p, aliases), aliases) === "중개" ? "purple" : "yellow";
+  return dealKind(pickLender(p, aliases), p.received_at, aliases) === "중개" ? "purple" : "yellow";
 }
 
 export interface Step {

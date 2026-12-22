@@ -4,7 +4,7 @@ import { getDb, getSetting, setSetting, loadStatuses, getCustomer, insertCustome
 import { parseNote, firstLine } from "./parse";
 import type { Parsed } from "./parse";
 import type { Customer } from "./types";
-import { COLOR_KIND, OWN_COLOR, dealKind, loadAliases, normLender, pickLender } from "./lender";
+import { COLOR_KIND, OWN_COLOR, dealDate, dealKind, loadAliases, normLender, pickLender } from "./lender";
 import type { AliasMap, DealKind } from "./lender";
 import { CHECK_ITEMS, statuses, parseChecklist, today, shortDate, DEFAULT_STATUSES, statusCanon } from "./types";
 
@@ -65,14 +65,14 @@ export async function customerColors(): Promise<Map<number, string>> {
   return new Map(r.map((x) => [x.customer_id, x.color]));
 }
 
-/** 구분: 메모 색(노랑·보라)이 있으면 그것, 아니면 진행 금융사로 자동 (BNK=직접, 나머지=중개).
- *  빨강(자건·반자건)은 중개가 아님 → BNK 건이면 직접, 아니면 구분 없이 '자건' 표시만 (12-22 숨형) */
+/** 구분: 메모 색(노랑·보라)이 있으면 그것, 아니면 진행 금융사로 자동 (접수한 날 내 담당이던 금융사=직접, 나머지=중개).
+ *  빨강(자건·반자건)은 중개가 아님 → 직접 담당 건이면 직접, 아니면 구분 없이 '자건' 표시만 (12-22 숨형) */
 export function kindWithColor(c: Customer, color: string | undefined, aliases?: AliasMap): DealKind {
-  if (isOwn(color)) return dealKind(c.lender, aliases) === "직접" ? "직접" : "";
-  return (color && COLOR_KIND[color]) || dealKind(c.lender, aliases);
+  if (isOwn(color)) return dealKind(c.lender, dealDate(c), aliases) === "직접" ? "직접" : "";
+  return (color && COLOR_KIND[color]) || dealKind(c.lender, dealDate(c), aliases);
 }
 
-/** 색과 메모 글(진행 금융사)이 어긋나는지. 노랑인데 BNK가 아니거나 보라인데 BNK면 어긋남.
+/** 색과 메모 글(진행 금융사)이 어긋나는지. 노랑인데 직접 담당이 아니거나 보라인데 직접 담당이면 어긋남.
  *  빨강(자건·반자건)과 다른 색은 비교 안 함. "그대로 두기"를 누른 같은 조합은 다시 묻지 않음 */
 export interface ColorMismatch {
   color: string;
@@ -83,7 +83,7 @@ export interface ColorMismatch {
 export async function colorMismatch(c: Customer, color: string | undefined, aliases?: AliasMap): Promise<ColorMismatch | null> {
   const ck = color ? COLOR_KIND[color] : undefined;
   if (!ck) return null;
-  const auto = dealKind(c.lender, aliases);
+  const auto = dealKind(c.lender, dealDate(c), aliases);
   if (!auto || auto === ck) return null;
   const acks = await colorAcks();
   if (acks[c.id] === `${color}|${c.lender}`) return null;
@@ -105,8 +105,7 @@ export async function ackColor(customerId: number, color: string, lender: string
 /** 어긋남 안내 문구 */
 export function mismatchText(m: ColorMismatch): string {
   const cn = colorOf(m.color).name;
-  const ck = m.colorKind === "직접" ? "BNK 진행건" : m.colorKind;
-  return `메모 색은 ${cn}(${ck})인데, 메모에 적힌 진행 금융사는 ${m.lender}(${m.autoKind})입니다.`;
+  return `메모 색은 ${cn}(${m.colorKind})인데, 메모에 적힌 진행 금융사는 ${m.lender}(${m.autoKind})입니다.`;
 }
 /** 글에 맞는 색 (직접→노랑, 중개→보라) */
 export const colorForKind = (k: DealKind) => (k === "직접" ? "yellow" : k === "중개" ? "purple" : "");
