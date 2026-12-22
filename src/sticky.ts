@@ -329,7 +329,7 @@ async function noteView(id: number) {
   await fillBoards();
   await refreshRecognized();
 
-  // 메모 색(노랑=BNK, 보라=중개)과 메모에 적힌 진행 금융사가 다르면 위에 띄워 물어봄. 색이 우선
+  // 메모 색(노랑=직접, 보라=중개)과 메모에 적힌 진행 금융사가 다르면 위에 띄워 물어봄. 색이 우선
   async function askColor() {
     const old = document.querySelector<HTMLElement>(".s-color-ask");
     const c = note.customer_id ? await getCustomer(note.customer_id) : null;
@@ -343,7 +343,7 @@ async function noteView(id: number) {
     const bar = document.createElement("div");
     bar.className = "s-confirm s-color-ask";
     bar.dataset.text = text;
-    bar.innerHTML = `<div class="msg">${esc(text)}\n어느 쪽이 맞나요?</div><div class="btns"><button class="ok">${esc(colorOf(to).name)}(${esc(m.autoKind)})${m.autoKind === "중개" ? "로" : "으로"} 바꾸기</button><button class="no">색 그대로 (${esc(m.colorKind === "직접" ? "BNK" : m.colorKind)})</button></div>`;
+    bar.innerHTML = `<div class="msg">${esc(text)}\n어느 쪽이 맞나요?</div><div class="btns"><button class="ok">${esc(colorOf(to).name)}(${esc(m.autoKind)})${m.autoKind === "중개" ? "로" : "으로"} 바꾸기</button><button class="no">색 그대로 (${esc(m.colorKind)})</button></div>`;
     document.body.appendChild(bar);
     bar.querySelector(".ok")!.addEventListener("click", async () => {
       bar.remove();
@@ -849,7 +849,9 @@ async function kanbanView(only = 0) {
             const name = (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
             const kind = cu ? kindWithColor(cu, n.color) : "";
             const tag = kind === "중개" ? `<span class="kb-tag">중개·${esc(cu!.lender)}</span>` : "";
-            const sub = cu?.sub_status ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
+            // 칸 이름과 같은 상태 글은 겹치는 정보라 뺌
+            const same = cu?.sub_status.replace(/\s/g, "") === b.title.replace(/\s/g, "");
+            const sub = cu?.sub_status && !same ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
             // 줄 색 = 그 스티커 메모의 제목줄 색 (보드 칸 색과 관계없이)
             return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}</div></li>`;
           })

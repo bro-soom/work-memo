@@ -1,6 +1,8 @@
 import type { Customer } from "./types";
 import { isDone, statuses, statusFor } from "./types";
 import type { Rule } from "./db";
+import { dealDate, directNow, isDirect, shortLender } from "./lender";
+import type { DealKind } from "./lender";
 
 /** 내 메모 상태(자세히): 세부 상태가 있으면 그것, 없으면 진행 상태 */
 export function myStatus(c: Customer): string {
@@ -17,14 +19,13 @@ export function reportStatus(c: Customer, rules: Rule[]): string {
   return c.report_text.trim() || convert(myStatus(c), rules);
 }
 
-/** 아침 보고 대상: BNK 진행건(메모 색이 노랑이면 BNK, 보라·빨강이면 아님, 다른 색이면 진행 금융사로 판단)이고 진행 상태가 "서류준비중"부터 기표 완료 앞까지인 고객 (기표 완료는 일이 끝난 것이라 보고 안 함, 12-22 숨형).
+/** 아침 보고 대상: 직접 진행건(kind)이고 진행 상태가 "서류준비중"부터 기표 완료 앞까지인 고객 (기표 완료는 일이 끝난 것이라 보고 안 함, 12-22 숨형).
  *  진행 상태 목록에 "서류준비중"이 없으면 맨 앞(접수) 상태만 빼고 모두 */
-export function isReportTarget(c: Customer, colorKind?: string): boolean {
+export function isReportTarget(c: Customer, kind: DealKind): boolean {
   const list = statuses();
   const i = list.indexOf(c.status);
   const from = Math.max(1, list.indexOf(statusFor("서류준비중")));
-  const bnk = colorKind ? colorKind === "직접" : c.lender.trim().toUpperCase().startsWith("BNK");
-  return bnk && i >= from && !isDone(c.status);
+  return kind === "직접" && i >= from && !isDone(c.status);
 }
 
 /** 접수자(첫 줄 괄호)별로 묶기. 아침 보고는 접수자에게 함 (12-22 숨형) */
@@ -38,9 +39,17 @@ export function groupByPartner(list: Customer[]): [string, Customer[]][] {
   return [...m.entries()];
 }
 
-/** 접수자에게 보낼 카톡 문구 */
+/** 카톡 문구 머리에 쓰는 금융사 이름: BNK캐피탈 → BNK, 하나캐피탈 → 하나캐 */
+export const headName = (lender: string) => shortLender(lender.trim().replace(/^([A-Za-z]+)캐피탈$/, "$1"));
+
+/** 접수자에게 보낼 카톡 문구. 직접 담당한 금융사마다 "BNK>" 머리를 붙임 (금융사를 못 읽은 건은 지금 담당 금융사로) */
 export function kakaoText(list: Customer[], rules: Rule[]): string {
-  return `BNK>\n\n${list.map((c) => `${c.name} - ${reportStatus(c, rules)}`).join("\n")}\n\n이상입니다.`;
+  const by = new Map<string, string[]>();
+  for (const c of list) {
+    const k = headName(isDirect(c.lender, dealDate(c)) ? c.lender : (directNow()[0] ?? c.lender));
+    by.set(k, [...(by.get(k) ?? []), `${c.name} - ${reportStatus(c, rules)}`]);
+  }
+  return `${[...by].map(([k, l]) => `${k}>\n\n${l.join("\n")}`).join("\n\n")}\n\n이상입니다.`;
 }
 
 /** 내 메모용 전체 요약: "고객명 - 상태 / 접수자" (접수자별 빈 줄로 구분) */
