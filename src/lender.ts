@@ -99,6 +99,18 @@ export function findLender(text: string, map: AliasMap): string {
   return "";
 }
 
+/** 접수 이력 한 줄에서 진행 금융사 찾기. ">"로 나눈 단계 중 '접수'가 있는 단계를 먼저, 없으면 심사·승인·자서·기표 단계를 봄 (뒤 단계 먼저).
+ *  "우금캐로 감"처럼 고객이 다른 곳으로 옮겨 간 말이나 그냥 적은 금융사 이름은 진행 금융사가 아님 */
+export function historyLender(text: string, map: AliasMap): string {
+  const steps = text.split(">").filter((x) => !/(으로|로)\s*(감|갔|간|갈|넘어|옮|이탈)|도망|이탈/.test(x));
+  for (const re of [/접수/, /심사|승인|자서|기표/])
+    for (const x of steps.filter((y) => re.test(y)).reverse()) {
+      const l = findLender(x, map);
+      if (l) return l;
+    }
+  return "";
+}
+
 /** 메모에서 진행 금융사 고르기 */
 export function pickLender(p: Parsed, map: AliasMap): string {
   const hist = p.history
@@ -106,7 +118,7 @@ export function pickLender(p: Parsed, map: AliasMap): string {
     .filter((h) => /접수/.test(h.text))
     .sort((a, b) => b.date.localeCompare(a.date) || b.i - a.i);
   for (const h of hist) {
-    const l = findLender(h.text, map);
+    const l = historyLender(h.text, map);
     if (l) return l;
   }
   const fromTag = p.tag ? findLender(p.tag, map) : "";
