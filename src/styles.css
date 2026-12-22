@@ -312,7 +312,7 @@ ol.hist li > span:first-child { width: 64px; flex-shrink: 0; }
 /* 고객 상세: 스티커 메모(크게) + 메모 밖 정보 */
 .top .status-select { font-size: 11px; height: 20px; padding: 0 4px; border-radius: 3px; border: 0; }
 .detail { display: flex; gap: 8px; padding: 8px; height: 100%; min-height: 0; box-sizing: border-box; align-items: stretch; }
-.dsticky { --bar: #f7d24a; --body: #fffdf0; width: 420px; flex: none; display: flex; flex-direction: column; background: var(--body); border: 1px solid rgba(0,0,0,.18); box-shadow: 0 1px 4px rgba(0,0,0,.08); min-height: 0; }
+.dsticky { --bar: #f7d24a; --body: #fffdf0; position: relative; width: 420px; flex: none; display: flex; flex-direction: column; background: var(--body); border: 1px solid rgba(0,0,0,.18); box-shadow: 0 1px 4px rgba(0,0,0,.08); min-height: 0; }
 .dsticky.empty-sticky { align-items: center; justify-content: center; background: #fffdf0; }
 .dbar { height: 26px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 8px; background: var(--bar); font-size: 12px; }
 .dbar .who { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -321,7 +321,10 @@ ol.hist li > span:first-child { width: 64px; flex-shrink: 0; }
 .dbar button { height: 20px; padding: 0 6px; background: transparent; border: 0; font-size: 12px; border-radius: 3px; }
 .dbar button:hover { background: rgba(0,0,0,.08); }
 .dsticky textarea { flex: 1; min-height: 0; resize: none; border: 0; outline: none; background: transparent; padding: 6px 8px; line-height: 1.55; color: #222; }
-.dfoot { height: 22px; flex: none; display: flex; align-items: center; padding: 0 6px; border-top: 1px solid rgba(0,0,0,.08); font-size: 11px; color: rgba(0,0,0,.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 22px; }
+.dfoot { height: 24px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 6px; border-top: 1px solid rgba(0,0,0,.08); font-size: 11px; color: rgba(0,0,0,.55); }
+.dfoot select { font: inherit; border: 0; background: transparent; color: #333; max-width: 140px; cursor: pointer; }
+.dfoot .rec { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dsticky .s-confirm { position: absolute; font-size: 12px; }
 .box { background: #fff; border: 1px solid var(--line); border-radius: 6px; }
 .bh { display: flex; align-items: center; height: 30px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); font-weight: 700; font-size: 12px; }
 .outside { width: 250px; flex: none; align-self: flex-start; }
