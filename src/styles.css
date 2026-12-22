@@ -620,7 +620,8 @@ b.ink { color: var(--ink); font-weight: 700; }
 .sit-row .nm { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .sit-row .nm .evt { flex: none; }
 .sit-row .nm .evt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.sit-row .nm b { flex: none; }
+.sit-row .nm b, .sit-row .nm .gpd, .sit-row .nm .deal { flex: none; }
+.sit-row .nm .deal { margin-left: 0; }
 /* 진행 단계 칸 너비 조절 손잡이 (칸 오른쪽 경계) */
 .stage { position: relative; }
 .stage-rz { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 2; }
