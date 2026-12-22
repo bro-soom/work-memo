@@ -287,15 +287,15 @@ body.sticky.kanban > #app > .bar {
   flex: 1;
   min-height: 0;
   display: flex;
-  gap: 6px;
-  padding: 6px;
+  gap: 3px;
+  padding: 3px;
   overflow-x: auto;
   align-items: flex-start;
 }
 .kb-col {
   max-height: 100%;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-  flex: 1 0 170px;
+  flex: 1 0 130px;
   max-width: 300px;
   min-width: 0;
   display: flex;
@@ -315,7 +315,7 @@ body.sticky.kanban > #app > .bar {
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 26px;
+  height: 22px;
   padding: 0 2px 0 8px;
   background: var(--bar);
   flex: none;
@@ -366,7 +366,7 @@ body.sticky.kanban > #app > .bar {
 }
 .kb-list li[data-id] {
   background: var(--note, transparent);
-  padding: 3px 7px;
+  padding: 0 6px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.6);
   cursor: pointer;
 }
@@ -393,9 +393,12 @@ body.sticky.kanban > #app > .bar {
 .kb-row {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
   overflow: hidden;
+  /* 한 줄 = 18px + 구분선 1px (Smemo는 21px, 12-22 숨형: 더 작게) */
+  font-size: calc(1em - 1px); /* 메모 글자 크기 설정(기본 13px)보다 1px 작게 */
+  line-height: 1.5;
 }
 .kb-name {
   flex: none;
@@ -410,12 +413,14 @@ body.sticky.kanban > #app > .bar {
   background: #ffe2b8;
   border-radius: 3px;
   padding: 0 4px;
+  line-height: 14px;
 }
 .kb-sub {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 11px;
+  line-height: 14px;
   color: rgba(0, 0, 0, 0.5);
 }
 /* 내용 보기 팝업 */
@@ -454,6 +459,7 @@ body.sticky.kanban > #app > .bar { display: none; }
   cursor: move;
   user-select: none;
 }
+.kb-head .ic { height: 20px; }
 .kb-grip:hover { color: rgba(0, 0, 0, 0.8); }
 
 /* 터치·원격 데스크톱에서 제목줄을 끌 때 화면이 스크롤로 가로채지 않게 (sticky.ts dragFallback) */

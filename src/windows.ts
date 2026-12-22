@@ -69,7 +69,7 @@ export async function openColWindow(id: number): Promise<void> {
       y: b.y,
       w: b.w,
       h: b.h,
-      min_w: 160,
+      min_w: 120,
       min_h: 80,
       transparent: true,
     },

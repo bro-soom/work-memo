@@ -849,7 +849,9 @@ async function kanbanView(only = 0) {
             const name = (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
             const kind = cu ? kindWithColor(cu, n.color) : "";
             const tag = kind === "중개" ? `<span class="kb-tag">중개·${esc(cu!.lender)}</span>` : "";
-            const sub = cu?.sub_status ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
+            // 칸 이름과 같은 상태 글은 겹치는 정보라 뺌
+            const same = cu?.sub_status.replace(/\s/g, "") === b.title.replace(/\s/g, "");
+            const sub = cu?.sub_status && !same ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
             // 줄 색 = 그 스티커 메모의 제목줄 색 (보드 칸 색과 관계없이)
             return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}</div></li>`;
           })
