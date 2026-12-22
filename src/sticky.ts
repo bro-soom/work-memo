@@ -1,6 +1,6 @@
 /* 바탕화면에 띄우는 스티커 메모 창과 목록 메모 창 */
 import { toggleMark, addBox, setTextKeepCaret } from "./marks";
-import { getCurrentWindow, LogicalSize, LogicalPosition } from "@tauri-apps/api/window";
+import { getCurrentWindow, LogicalSize, LogicalPosition, PhysicalPosition } from "@tauri-apps/api/window";
 import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
@@ -883,7 +883,9 @@ async function kanbanView(only = 0) {
     const f = await win.scaleFactor();
     const p = (await win.innerPosition()).toLogical(f);
     const r = li.getBoundingClientRect();
-    return { x: Math.round(p.x + r.left), y: Math.round(p.y + r.top) };
+    const s = window.screen as Screen & { availTop?: number };
+    const top = s.availTop ?? 0;
+    return { x: Math.round(p.x + r.left), y: Math.round(p.y + r.top), f, top, bottom: top + s.availHeight };
   }
 
   /** 두 번 누른 줄 자리(화면 좌표)에 스티커를 펼침. 화면 밖으로 나가지 않게 맞춤 */
@@ -920,7 +922,7 @@ async function kanbanView(only = 0) {
       // 이미 스티커 창으로 열려 있는 메모는 그 창을 앞으로 (두 곳에서 고치다 내용이 엇갈리지 않게)
       if ((await getNote(nid))?.is_open) return void openNoteWindow(nid);
       const at = await rowScreen(li);
-      await emitTo("peek", "wm-peek-show", { id: nid, x: at.x, y: at.y, from: me }).catch(() => {});
+      await emitTo("peek", "wm-peek-show", { id: nid, ...at, from: me }).catch(() => {});
     })();
   });
   colsEl.addEventListener("dblclick", (e) => {
@@ -1249,8 +1251,9 @@ async function peekView() {
   applyColor("yellow");
   app.innerHTML = `<textarea class="pk" spellcheck="false"></textarea>`;
   const ta = document.querySelector<HTMLTextAreaElement>(".pk")!;
-  // 숨긴 채 만들어도 윈도우에서 보이는 경우가 있어, 줄을 누르기 전까지는 확실히 숨김
-  await win.hide().catch(() => {});
+  // 숨긴 채 만들어도 윈도우에서 보이는 경우가 있어, 줄을 누르기 전까지는 확실히 치움 (숨기고 화면 밖으로)
+  const putAway = () => invoke("hide_peek").catch(() => {});
+  await putAway();
   let id = 0;
   let from = "kanban";
   let shownAt = 0;
@@ -1271,16 +1274,17 @@ async function peekView() {
     clearTimeout(t);
     t = window.setTimeout(save, 600);
   });
+  // 띄우기와 치우기가 겹치면 띄운 창이 화면 밖으로 갈 수 있어 온 순서대로 하나씩 함
+  let queue: Promise<unknown> = Promise.resolve();
+  const inOrder = (fn: () => Promise<void>) => (queue = queue.then(fn, fn));
   const hide = async () => {
-    if (!shown) {
-      // 아무 줄도 누르지 않았는데 창이 보이면(빈 창) 그냥 숨김
-      if (!showing) await win.hide().catch(() => {});
-      return;
-    }
+    if (!showing) await inOrder(doHide);
+  };
+  const doHide = async () => {
+    if (!shown) return void (await putAway()); // 아무 줄도 누르지 않았는데 창이 보이면(빈 창) 그냥 치움
     shown = false;
     await save();
-    if (shown) return; // 그 사이 다른 줄을 눌러 다시 띄웠으면 그대로
-    await win.hide().catch(() => {});
+    await putAway();
     await emitTo(from, "wm-peek-closed", { id, to: from }).catch(() => {});
   };
   // 띄우자마자 또 누르면 = 보드에서 두 번 누른 것 → 스티커로 열기
@@ -1291,8 +1295,7 @@ async function peekView() {
     const to = from;
     void hide().then(() => emitTo(to, "wm-peek-open", { id: nid, to }));
   });
-  await listen("wm-peek-show", async (e) => {
-    const p = e.payload as { id: number; x: number; y: number; from?: string };
+  const show = async (p: { id: number; x: number; y: number; f: number; top: number; bottom: number; from?: string }) => {
     if (shown) await save();
     from = p.from || "kanban";
     const n = await getNote(p.id);
@@ -1302,15 +1305,14 @@ async function peekView() {
     applyColor(n.color);
     ta.value = n.body;
     ta.scrollTop = 0;
-    // 내용 길이에 맞춰 높이, 화면 아래로 넘치면 위로 올림
-    const s = window.screen as Screen & { availTop?: number };
-    const T = s.availTop ?? 0;
-    const maxH = Math.min(640, s.availHeight - 20);
+    // 내용 길이에 맞춰 높이, 화면 아래로 넘치면 위로 올림. 이 창은 화면 밖에 있으므로 화면 크기·배율은 보드가 알려 준 값을 씀
+    const maxH = Math.min(640, p.bottom - p.top - 20);
     ta.style.height = "auto";
     const h = Math.max(60, Math.min(maxH, ta.scrollHeight + 4));
     ta.style.height = "";
-    const y = p.y + h > T + s.availHeight ? Math.max(T, T + s.availHeight - h) : p.y;
-    await Promise.all([win.setSize(new LogicalSize(340, h)), win.setPosition(new LogicalPosition(p.x, y))]).catch(() => {});
+    const y = p.y + h > p.bottom ? Math.max(p.top, p.bottom - h) : p.y;
+    await win.setPosition(new PhysicalPosition(Math.round(p.x * p.f), Math.round(y * p.f))).catch(() => {});
+    await win.setSize(new LogicalSize(340, h)).catch(() => {});
     await win.show().catch(() => {});
     await win.setFocus().catch(() => {});
     ta.focus();
@@ -1319,7 +1321,8 @@ async function peekView() {
     shown = true;
     showing = false;
     shownAt = Date.now();
-  });
+  };
+  await listen("wm-peek-show", (e) => void inOrder(() => show(e.payload as Parameters<typeof show>[0]).finally(() => (showing = false))));
   await win.onFocusChanged(({ payload }) => {
     if (!payload) void hide();
   });

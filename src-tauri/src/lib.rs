@@ -84,11 +84,39 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
         let _ = w.show();
         let _ = w.set_focus();
     } else {
-        // 숨긴 채 만들라고 했는데 윈도우에서 그냥 보이는 경우가 있어 한 번 더 숨김
-        // (켤 때 끄는 버튼 없는 빈 노란 창이 뜨던 문제 = 내용 보기 팝업)
-        let _ = w.hide();
+        // 켤 때 끄는 버튼 없는 빈 노란 창이 뜨던 문제 (내용 보기 팝업)
+        put_away(&w);
     }
     Ok(true)
+}
+
+/// 내용 보기 팝업을 확실히 치움: 숨기고, 화면 밖으로도 옮김.
+/// - w.hide()는 이미 숨긴 창으로 알고 있으면 아무 일도 안 함 → 실제로는 보이고 있어도 안 숨겨지므로 윈도우에 직접 숨기라고 함
+/// - 창을 만들 때 화면 밖 자리를 주면 무시되고 윈도우가 아무 데나 놓음 → 만든 다음 옮김
+fn put_away(w: &tauri::WebviewWindow) {
+    let _ = w.hide();
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+        }
+        const SW_HIDE: i32 = 0;
+        if let Ok(h) = w.hwnd() {
+            unsafe {
+                ShowWindow(h.0 as isize, SW_HIDE);
+            }
+        }
+    }
+    let _ = w.set_position(tauri::PhysicalPosition::new(-20000, -20000));
+}
+
+/// 내용 보기 팝업 닫기 (팝업 창이 스스로 부름)
+#[tauri::command]
+fn hide_peek(window: tauri::WebviewWindow) {
+    if window.label() == "peek" {
+        put_away(&window);
+    }
 }
 
 /// 윈도우의 창 열기·닫기 애니메이션(커지며 나타나기)을 끔. 스티커가 바로 뜨게
@@ -501,6 +529,7 @@ pub fn run() {
             open_folder,
             open_sticky,
             show_all_stickies,
+            hide_peek,
             list_fonts,
             default_downloads_dir,
             list_new_files,

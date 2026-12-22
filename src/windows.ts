@@ -117,8 +117,9 @@ export async function preparePeekWindow(): Promise<void> {
       label: "peek",
       url: "index.html?peek=1",
       title: "메모 내용",
-      x: -10000,
-      y: -10000,
+      // 화면 밖 자리를 주면 윈도우가 무시하고 아무 데나 놓음 → 구석에 만들고, 만든 직후 화면 밖으로 옮김 (lib.rs put_away)
+      x: 0,
+      y: 0,
       w: 340,
       h: 120,
       min_w: 200,
