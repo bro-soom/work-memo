@@ -43,13 +43,13 @@ export interface Note {
 
 /** 메모 색: [위 띠, 본문, 목록 줄] */
 export const COLORS: Record<string, { name: string; bar: string; body: string; row: string }> = {
-  yellow: { name: "노랑", bar: "#F7D24A", body: "#FFFDF0", row: "#FCE38A" },
-  pink: { name: "분홍", bar: "#F27C8D", body: "#FFF4F5", row: "#F9A8B4" },
-  green: { name: "연두", bar: "#9BD46A", body: "#F6FCEF", row: "#C5EAA4" },
-  blue: { name: "하늘", bar: "#6FC0EE", body: "#F1F9FE", row: "#AEDCF6" },
-  purple: { name: "보라", bar: "#B79AF0", body: "#F8F4FE", row: "#D6C6F7" },
-  red: { name: "빨강", bar: "#E5484D", body: "#FFF4F4", row: "#F4A6A8" },
-  orange: { name: "주황", bar: "#F5A25A", body: "#FFF6EE", row: "#F9C796" },
+  yellow: { name: "노랑", bar: "#F6D769", body: "#FFFDF2", row: "#FCE38A" },
+  pink: { name: "분홍", bar: "#F193A0", body: "#FFF4F5", row: "#F9A8B4" },
+  green: { name: "연두", bar: "#A8D682", body: "#F6FCEF", row: "#C5EAA4" },
+  blue: { name: "하늘", bar: "#89C9ED", body: "#F1F9FE", row: "#AEDCF6" },
+  purple: { name: "보라", bar: "#C0A9EE", body: "#F8F4FE", row: "#D6C6F7" },
+  red: { name: "빨강", bar: "#E76C6E", body: "#FFF4F4", row: "#F4A6A8" },
+  orange: { name: "주황", bar: "#F4B176", body: "#FFF6EE", row: "#F9C796" },
   gray: { name: "회색", bar: "#B9BEC5", body: "#FAFAFA", row: "#DDE0E4" },
 };
 export const colorOf = (k: string) => COLORS[k] ?? COLORS.yellow;

@@ -1,7 +1,7 @@
 /* 스티커 메모·목록 메모 창 */
 body.sticky {
-  --bar: #f7d24a;
-  --body: #fffdf0;
+  --bar: #f6d769;
+  --body: #fffdf2;
   --row: #fce38a;
   margin: 0;
   height: 100vh;
