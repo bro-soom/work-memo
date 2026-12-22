@@ -41,7 +41,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
-import { COLOR_KIND, aliasKey, normLender, dealAmount, deleteAlias, getDirectLenders, listAliases, loadAliases, renameLender, saveAlias, setDirect } from "./lender";
+import { COLOR_KIND, aliasKey, normLender,
+  shortLender, dealAmount, deleteAlias, getDirectLenders, listAliases, loadAliases, renameLender, saveAlias, setDirect } from "./lender";
 import { refreshLenders, refreshProofNames, refreshQuotes } from "./notes-db";
 import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
@@ -96,13 +97,13 @@ const state = {
   query: "",
   filter: "전체",
   deal: "전체" as "전체" | "직접" | "중개" | "자건",
-  /** 고객 목록 정렬: "" = 기본, "nice"/"kcb" = 그 점수 높은 순 */
-  sort: "" as "" | "nice" | "kcb",
+  /** 고객 목록 정렬: 머리글을 눌러 고름. null = 기본 순서 */
+  sort: null as { k: string; desc: boolean } | null,
 };
 
 /** [직접]/[중개] 꼬리표 */
-const dealTag = (kind: string, lender = "") =>
-  kind ? `<span class="deal ${kind === "직접" ? "d" : kind === "자건" ? "z" : "j"}" title="${esc(lender || (kind === "자건" ? "자건·반자건" : ""))}">${kind}</span>` : "";
+const dealTag = (kind: string, lender = "", show = "") =>
+  kind ? `<span class="deal ${kind === "직접" ? "d" : kind === "자건" ? "z" : "j"}" title="${esc(lender || (kind === "자건" ? "자건·반자건" : ""))}">${kind}${show ? ` ${esc(show)}` : ""}</span>` : "";
 
 /** 고객마다 가장 새 메모의 색 (대시보드·목록을 그릴 때 새로 읽음). 노랑=BNK(직접), 보라=중개, 빨강=자건·반자건 */
 let noteColors = new Map<number, string>();
@@ -619,9 +620,11 @@ async function renderDash() {
                 g.list.length
                   ? g.list
                       .map((c) => {
-                        const sub = [c.wrapper || c.referrer, i === LAST ? "" : c.sub_status].filter(Boolean).join(" · "); // 기표 완료 칸은 이름 옆에 기표일이 있으니 상태 글은 뺌
+                        // 상태 글이 칸 이름과 같으면 뺌(겹치는 정보). 기표 완료 칸은 이름 옆에 기표일이 있으니 늘 뺌
+                        const same = c.sub_status.replace(/\s/g, "") === g.label.replace(/\s/g, "");
+                        const sub = [c.wrapper || c.referrer, i === LAST || same ? "" : c.sub_status].filter(Boolean).join(" · ");
                         const ev = evOf.get(c.id) ?? [];
-                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c)))}</span>` : ""}${ev.map(evTag).join("")}${kindOf(c) === "중개" ? dealTag("중개", c.lender) : ""}${ownTag(c)}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
+                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c))).replace(/\(.\)$/, "<i>$&</i>")}</span>` : ""}${ev.map(evTag).join("")}${kindOf(c) === "중개" ? dealTag("중개", c.lender, shortLender(normLender(c.lender, aliases))) : ""}${ownTag(c)}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`
@@ -1123,10 +1126,27 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
   kcb: { label: "KCB", cell: (c) => esc(c.kcb) },
 };
 
-/** 정렬할 수 있는 칸: NICE·KCB 점수 높은 순 (점수 없으면 맨 아래) */
-const SORT_COLS = ["nice", "kcb"] as const;
-const scoreOf = (v: string) => (v ? Number(v) : -1);
-const byScore = (k: "nice" | "kcb") => (a: Customer, b: Customer) => scoreOf(b[k]) - scoreOf(a[k]);
+/** 정렬에 쓰는 값. 비어 있으면("" 또는 0) 어느 방향이든 맨 아래로 */
+const SORT_VAL: Record<string, (c: Customer, kind: string) => string | number> = {
+  name: (c) => c.name,
+  partner: (c) => (partnerText(c) === "-" ? "" : partnerText(c)),
+  // 글자순이 아니라 진행 순서대로. 진행 칸에 없는 상태(부결·보류 등)는 그 뒤에 이름끼리 모음
+  status: (c) => (c.status ? `${statuses().indexOf(c.status) + 1 || 999} ${c.status}` : ""),
+  sub: (c) => c.sub_status,
+  reaction: (c) => Number(c.reaction) || 0,
+  last: (c) => c.last_contact,
+  wrapper: (c) => c.wrapper || c.referrer,
+  deal: (c, kind) => {
+    const n = ["직접", "중개"].indexOf(kind) + 1 || (isOwn(noteColors.get(c.id)) ? 3 : 0);
+    return n || c.lender ? `${n || 9}${c.lender}` : "";
+  },
+  addr: (c) => c.addr_jibun || c.addr_road,
+  nice: (c) => Number(c.nice) || 0,
+  kcb: (c) => Number(c.kcb) || 0,
+};
+/** 처음 누를 때 큰 것(최근 것)부터 보는 칸 */
+const DESC_FIRST = ["reaction", "last", "nice", "kcb"];
+const collator = new Intl.Collator("ko", { numeric: true });
 
 async function listColOrder(): Promise<string[]> {
   const keys = Object.keys(LIST_COLS);
@@ -1148,7 +1168,17 @@ async function renderList() {
   // 거르기: 직접 / 중개 / 자건(빨강 메모, BNK 건은 직접과 겹침)
   const dealHit = (c: Customer, d: string) => (d === "자건" ? isOwn(noteColors.get(c.id)) : kOf(c) === d);
   const rows = (await listCustomers(state.query, filter)).filter((c) => state.deal === "전체" || dealHit(c, state.deal));
-  if (state.sort) rows.sort(byScore(state.sort));
+  if (state.sort) {
+    const { k, desc } = state.sort;
+    const val = new Map(rows.map((c) => [c.id, SORT_VAL[k](c, kOf(c))]));
+    rows.sort((a, b) => {
+      const x = val.get(a.id)!;
+      const y = val.get(b.id)!;
+      if (!x || !y) return (x ? 0 : 1) - (y ? 0 : 1);
+      const r = typeof x === "number" && typeof y === "number" ? x - y : collator.compare(String(x), String(y));
+      return desc ? -r : r;
+    });
+  }
   const all = await allCustomers();
   const order = await listColOrder();
   const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
@@ -1169,9 +1199,11 @@ async function renderList() {
       <thead><tr>${order
         .map(
           (k, i) =>
-            `<th draggable="true" data-col="${k}" title="${(SORT_COLS as readonly string[]).includes(k) ? "누르면 점수 높은 순으로 정렬 (한 번 더 누르면 원래대로) · " : ""}끌어서 순서 바꾸기"${
-              i === order.length - 1 ? ' class="last"' : ""
-            }>${LIST_COLS[k].label}${k === state.sort ? " ▼" : ""}</th>`,
+            `<th data-col="${k}" tabindex="0" title="누르면 정렬 (▲ ▼ 원래대로) · 끌면 칸 옮기기"${
+              state.sort?.k === k ? ` aria-sort="${state.sort.desc ? "descending" : "ascending"}"` : ""
+            }${i === order.length - 1 ? ' class="last"' : ""}>${LIST_COLS[k].label}<i class="so" aria-hidden="true">${
+              state.sort?.k === k ? (state.sort.desc ? "▼" : "▲") : "↕"
+            }</i></th>`,
         )
         .join("")}</tr></thead>
       <tbody>${
@@ -1196,40 +1228,61 @@ async function renderList() {
   $$<HTMLTableRowElement>("[data-row]").forEach((tr) =>
     tr.addEventListener("click", () => go({ kind: "detail", id: Number(tr.dataset.row) })),
   );
-  // 'NICE'·'KCB' 제목 누르면 그 점수 높은 순 ↔ 원래 순서
-  for (const k of SORT_COLS) {
-    $<HTMLTableCellElement>(`th[data-col="${k}"]`)?.addEventListener("click", () => {
-      state.sort = state.sort === k ? "" : k;
-      renderList();
-    });
-  }
-  // 열 제목 끌어서 순서 바꾸기
-  let drag = "";
-  $$<HTMLTableCellElement>("th[data-col]").forEach((th) => {
-    th.addEventListener("dragstart", (e) => {
-      drag = th.dataset.col!;
-      e.dataTransfer?.setData("text/plain", drag);
-      if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-      th.classList.add("dragging");
-    });
-    th.addEventListener("dragend", () => {
-      drag = "";
-      $$("th[data-col]").forEach((x) => x.classList.remove("dragging", "over"));
-    });
-    th.addEventListener("dragover", (e) => {
-      if (!drag || drag === th.dataset.col) return;
+  // 머리글: 누르면 정렬, 끌면 칸 옮기기.
+  // 윈도우 관리 창에서는 브라우저 기본 끌기(draggable)가 막힐 수 있어 마우스 움직임을 직접 따라감
+  const ths = $$<HTMLTableCellElement>("th[data-col]");
+  const sortBy = async (k: string) => {
+    const first = DESC_FIRST.includes(k);
+    state.sort = state.sort?.k !== k ? { k, desc: first } : state.sort.desc === first ? { k, desc: !first } : null;
+    await renderList();
+  };
+  ths.forEach((th) => {
+    const k = th.dataset.col!;
+    th.addEventListener("keydown", async (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
       e.preventDefault();
-      $$("th[data-col]").forEach((x) => x.classList.toggle("over", x === th));
+      await sortBy(k);
+      $<HTMLElement>(`th[data-col="${k}"]`)?.focus();
     });
-    th.addEventListener("drop", async (e) => {
-      e.preventDefault();
-      const to = th.dataset.col!;
-      if (!drag || drag === to) return;
-      const from = order.indexOf(drag);
-      const next = order.filter((k) => k !== drag);
-      next.splice(next.indexOf(to) + (from < order.indexOf(to) ? 1 : 0), 0, drag);
-      await setSetting("list_cols", JSON.stringify(next));
-      renderList();
+    th.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); // 글자가 파랗게 선택되지 않게
+      const x0 = e.clientX;
+      let moving = false;
+      let to: { k: string; after: boolean } | null = null;
+      const move = (ev: PointerEvent) => {
+        if (!moving && Math.abs(ev.clientX - x0) < 6) return;
+        moving = true;
+        th.classList.add("dragging");
+        document.body.classList.add("col-dragging");
+        to = null;
+        for (const x of ths) {
+          const b = x.getBoundingClientRect();
+          const hit = x !== th && ev.clientX >= b.left && ev.clientX <= b.right;
+          const after = ev.clientX > b.left + b.width / 2;
+          x.classList.toggle("over", hit && !after);
+          x.classList.toggle("over-r", hit && after);
+          if (hit) to = { k: x.dataset.col!, after };
+        }
+      };
+      const end = async (ev: Event) => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", end);
+        window.removeEventListener("pointercancel", end);
+        document.body.classList.remove("col-dragging");
+        ths.forEach((x) => x.classList.remove("dragging", "over", "over-r"));
+        if (ev.type === "pointercancel") return;
+        if (!moving) return void (await sortBy(k));
+        if (!to) return;
+        const next = order.filter((x) => x !== k);
+        next.splice(next.indexOf(to.k) + (to.after ? 1 : 0), 0, k);
+        if (next.join() === order.join()) return;
+        await setSetting("list_cols", JSON.stringify(next));
+        await renderList();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
     });
   });
 }
@@ -2599,13 +2652,13 @@ window.addEventListener("beforeunload", () => {
       await refreshLenders().catch(() => 0);
       await setSetting("lender_v", "1");
     }
-    // 견적 읽는 방법이 바뀐 뒤(감액승인·00%이하, 2: 상품 붙은 금융사 "iM캐피탈 (아파트론)>") 처음 켤 때 한 번: 진행 금융사와 견적을 메모에서 다시 읽음
-    if ((await getSetting("quote_v")) !== "2") {
+    // 견적 읽는 방법이 바뀐 뒤(감액승인·00%이하, 2: 상품 붙은 금융사 "iM캐피탈 (아파트론)>", 3: "▣ 2순위 80% …") 처음 켤 때 한 번: 진행 금융사와 견적을 메모에서 다시 읽음
+    if ((await getSetting("quote_v")) !== "3") {
       try {
         await refreshLenders();
         await refreshQuotes();
         await refreshProofNames();
-        await setSetting("quote_v", "2");
+        await setSetting("quote_v", "3");
       } catch {
         /* 실패하면 다음에 켤 때 다시 */
       }

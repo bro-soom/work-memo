@@ -89,6 +89,8 @@ function readQuote(line: string, lender: string): ParsedQuote {
 
 const DONE_MARKS = "▣■☑✔✅";
 const TODO_MARKS = "□☐";
+/** 견적 줄 모양: "2순위 80% 4,900 …". 앞에 ▣·□ 표시가 있어도 됨 */
+const QUOTE_LINE = new RegExp(`^(?:[${DONE_MARKS}${TODO_MARKS}]\\s*)?(?:선순위|후순위|[1-9]\\s*순위).*\\d\\s*%`);
 
 function empty(): Parsed {
   return {
@@ -221,6 +223,7 @@ export function parseNote(body: string): Parsed {
   }
   if (lines.length === firstIdx + 1) p.isCustomer = !!p.name && !!(p.tag || p.role || p.rrn || p.partner || p.referrer);
 
+  const picked: ParsedQuote[] = []; // ▣ 표시한 최종 한도
   let lender = ""; // 지금 읽고 있는 "금융사>" 묶음
   let lastLender = ""; // 마지막으로 나온 금융사 (빈 줄 뒤에 적은 감액승인 줄에 붙임)
   let seenLender = false;
@@ -261,6 +264,14 @@ export function parseNote(body: string): Parsed {
       }
     }
 
+    // "▣ 2순위 80% 4,900 / 9.05%": 금융사 묶음 안에서는 표시가 있어도 할 일이 아니라 견적. ▣ = 진행하는 최종 한도 (12-22 숨형)
+    if (lender && !red && QUOTE_LINE.test(line)) {
+      const q = readQuote(line, lender);
+      if (DONE_MARKS.includes(line[0])) picked.push(q);
+      p.quotes.push(q);
+      continue;
+    }
+
     // 체크리스트 줄
     const mark = line[0];
     if (DONE_MARKS.includes(mark) || TODO_MARKS.includes(mark)) {
@@ -296,7 +307,7 @@ export function parseNote(body: string): Parsed {
     // 금융사 묶음 시작: "BNK캐피탈>". 뒤에 설명을 붙인 "BNK캐피탈>하한가적용"이나 상품을 붙인 "iM캐피탈 (아파트론)>"은 바로 아래가 견적 줄일 때만
     const lenderM =
       line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>\s*$/) ??
-      (/^(선순위|후순위|[1-9]\s*순위).*\d\s*%/.test((lines[i + 1] ?? "").trim()) ? line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*(?:\([^)]*\)\s*)?>[^>%]*$/) : null);
+      (QUOTE_LINE.test((lines[i + 1] ?? "").trim()) ? line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*(?:\([^)]*\)\s*)?>[^>%]*$/) : null);
     if (lenderM && /^기존?\s*대출$/.test(lenderM[1].trim())) {
       // "기대출>" 묶음은 견적이 아니라 기존 대출
       lender = "";
@@ -387,6 +398,11 @@ export function parseNote(body: string): Parsed {
   p.isCustomer = !!p.name && !!(p.tag || p.role || p.rrn || p.partner || p.referrer || p.phone);
   for (const [item, h] of Object.entries(checkHits)) {
     p.checks[item] = { done: h.done.every(Boolean), note: h.notes.join(" / ") };
+  }
+  // ▣ 한도를 맨 앞으로 (맨 앞 = 진행금액). 같은 금융사의 감액승인 금액이 있으면 그것이 더 나중에 정해진 금액이라 먼저
+  if (picked.length) {
+    const cut = p.quotes.filter((q) => q.reduced && picked.some((x) => x.lender === q.lender));
+    p.quotes = [...cut, ...picked, ...p.quotes.filter((q) => !cut.includes(q) && !picked.includes(q))];
   }
   return p;
 }
