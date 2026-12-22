@@ -41,7 +41,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
-import { aliasKey, normLender,
+import { deletePeriod, aliasKey, normLender,
   shortLender, dealAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
 import { refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
@@ -2024,28 +2024,13 @@ async function renderSettings() {
   const ds = await docSettings();
   setTop("설정");
   content.innerHTML = `
-    <section class="page narrow">
-      <div class="card">
-        <h2>줄임말 → 거래처 보고 문구</h2>
-        <p class="muted">고객의 "내 메모 상태"에 왼쪽 말이 들어 있으면, 아침 보고 카톡 문구에서는 오른쪽 말로 바뀌어 들어갑니다.</p>
-        <table class="t rules"><thead><tr><th>내 메모 상태(줄임말)</th><th>거래처 보고 문구</th><th style="width:70px"></th></tr></thead>
-          <tbody id="rules-body"></tbody>
-          <tfoot><tr>
-            <td><input id="new-abbr" placeholder="예: 직견" /></td>
-            <td><input id="new-report" placeholder="예: 서류준비중" /></td>
-            <td><button id="add-rule" class="btn-primary small">추가</button></td>
-          </tr></tfoot>
-        </table>
-      </div>
-      <div class="card">
-        <h2>진행 상태</h2>
-        <p class="muted small">진행 상태는 진행 보드의 칸으로 정합니다. '스티커 메모' 화면 표에서 '보이기'에 체크한 칸이 순서대로 진행 상태가 됩니다. 지금: <b id="st-now"></b></p>
-      </div>
-      <div class="card">
-        <h2>금융사 이름 통일표</h2>
-        <p class="muted">메모에 여러 가지로 적는 금융사 이름(예: OK, ok, 오케이저축)을 하나로 묶습니다. <b>직접(내 담당)</b>에 체크한 금융사는 직접, 나머지는 중개로 표시합니다. 체크를 바꾸면 그날이 기록되고, <b>담당하던 기간에 접수한 건은 계속 직접</b>으로 남습니다. 날짜가 다르면 고칠 수 있고, 비우면 처음부터(또는 지금까지)로 봅니다. 금융사 이름을 누르면 이름을 바꿀 수 있습니다.
-        진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p>
-        <table class="t rules alias-t"><thead><tr><th>금융사 (통일 이름)</th><th style="width:250px">직접(내 담당)</th><th>메모에 쓰는 이름</th></tr></thead>
+    <section class="page settings">
+      <div class="set-col">
+        <div class="card">
+          <h2>금융사 이름 통일 · 직접 담당</h2>
+          <p class="muted">여러 가지로 적는 금융사 이름을 하나로 묶습니다. <b>체크 = 직접(내 담당)</b>, 나머지는 중개입니다. 금융사 이름을 누르면 바꿀 수 있습니다.</p>
+          <details class="more"><summary>자세히</summary><p>직접 체크를 바꾸면 그날이 기록되고, 담당하던 기간에 접수한 건은 계속 직접으로 남습니다. 날짜가 다르면 고칠 수 있고, 잘못 남은 기간은 ×로 지웁니다. 진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p></details>
+          <table class="t rules alias-t"><thead><tr><th>금융사</th><th>직접 담당</th><th>메모에 쓰는 이름</th></tr></thead>
           <tbody id="alias-body"></tbody>
           <tfoot><tr>
             <td><input id="new-lender" placeholder="예: 농협캐피탈" list="lender-names" /><datalist id="lender-names"></datalist></td>
@@ -2053,75 +2038,85 @@ async function renderSettings() {
             <td><div class="row"><input id="new-alias" placeholder="예: 농협" /><button id="add-alias" class="btn-primary small">추가</button></div></td>
           </tr></tfoot>
         </table>
+        </div>
+        <div class="card">
+          <h2>줄임말 → 거래처 보고 문구</h2>
+          <p class="muted">"내 메모 상태"에 왼쪽 말이 있으면, 아침 보고 카톡에서는 오른쪽 말로 바뀝니다.</p>
+          <table class="t rules"><thead><tr><th>내 메모 상태(줄임말)</th><th>거래처 보고 문구</th><th style="width:70px"></th></tr></thead>
+          <tbody id="rules-body"></tbody>
+          <tfoot><tr>
+            <td><input id="new-abbr" placeholder="예: 직견" /></td>
+            <td><input id="new-report" placeholder="예: 서류준비중" /></td>
+            <td><button id="add-rule" class="btn-primary small">추가</button></td>
+          </tr></tfoot>
+        </table>
+          <p class="muted st-line" title="'스티커 메모' 화면 표에서 '보이기'에 체크한 칸이 순서대로 진행 상태가 됩니다">진행 상태(진행 보드의 칸 순서): <b id="st-now"></b></p>
+        </div>
+        <div class="card">
+          <h2>프로그램</h2>
+          <div class="row"><span class="lbl">지금 버전</span><b id="app-ver"></b><button id="check-up" class="btn-primary small">업데이트 확인</button><span id="up-msg" class="muted"></span></div>
+          <div class="row"><span class="lbl"></span><label class="sw"><input type="checkbox" id="autostart" /> 윈도우를 켜면 이 프로그램도 같이 켜기</label></div>
+          <div class="row"><span class="lbl">업데이트 열쇠</span><input id="up-token" type="password" autocomplete="off" placeholder="지금은 비워 두세요 (저장소를 비공개로 바꿀 때만 필요)" /><button id="save-token" class="btn-primary">저장</button></div>
+          <details class="more"><summary>자세히</summary><p>새 버전은 누르지 않아도 알아서 설치하고 다시 켜집니다. 켤 때 바로, 켜 둔 동안에는 1시간마다 확인해 2분 동안 키보드·마우스를 안 쓸 때 설치합니다. 고객 자료는 그대로 남습니다.</p></details>
+        </div>
       </div>
-      <div class="card">
-        <h2>관리 창 글꼴 · 글자 크기</h2>
-        <p class="muted">대시보드·고객 목록·설정 화면에 쓸 글꼴과 글자 크기입니다. 고르면 바로 적용됩니다. 크기를 바꾸면 글자와 칸이 같이 커지거나 작아집니다.</p>
-        <div class="row font-row">
+      <div class="set-col">
+        <div class="card">
+          <h2>글꼴 · 글자 크기</h2>
+          <h3>관리 창 <span class="muted">대시보드·고객 목록·설정</span></h3>
+          <div class="row font-row">
           ${fontPickHtml("ui-font")}
           <label>글자 크기 <select id="ui-scale">${UI_SCALES.map(([n, t]) => `<option value="${n}">${t} (${n}%)</option>`).join("")}</select></label>
           <button id="ui-font-reset" class="mini">처음대로</button>
         </div>
-      </div>
-      <div class="card">
-        <h2>메모 글꼴</h2>
-        <p class="muted">바탕화면 메모와 목록 메모에 쓸 글꼴입니다. 이 PC에 설치된 글꼴 중에서 고르면 열려 있는 메모에 바로 적용됩니다.</p>
-        <div class="row font-row">
+          <h3>메모 <span class="muted">바탕화면 메모·진행 보드</span></h3>
+          <div class="row font-row">
           ${fontPickHtml("font")}
           <label>크기 <select id="font-size">${[11, 12, 13, 14, 15, 16, 17, 18, 20]
             .map((n) => `<option value="${n}">${n}</option>`)
             .join("")}</select></label>
         </div>
         <div id="font-preview" class="font-preview">견] 홍길동 (소유자) 800101-1 단독소유 (거래처)<br/>▣ 대지권  □ 전입세대원  가나다 ABC 0123</div>
-      </div>
-      <div class="card">
-        <h2>고객 서류 폴더 위치</h2>
-        <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>차주, 담보제공자 (접수자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: 홍길동, 김영희 (전다연) C-0012)를 붙입니다.</p>
-        <div class="row"><input id="base" value="${esc(dir)}" /><button class="mini" data-pick="base">폴더 고르기</button><button id="save-base" class="btn-primary">저장</button></div>
-      </div>
-      <div class="card">
-        <h2>받은 서류 자동 정리</h2>
-        <div class="row"><label class="sw"><input type="checkbox" id="doc-auto" ${ds.on ? "checked" : ""} /> 자동 정리</label></div>
-        <div class="row"><span class="lbl">지켜볼 폴더</span><input id="doc-dir" value="${esc(ds.dir)}" /><button class="mini" data-pick="doc-dir">폴더 고르기</button><button id="save-doc-dir" class="btn-primary">저장</button></div>
-      </div>
-      <div class="card">
-        <h2>자동 백업</h2>
-        <p class="muted">하루 한 번(그날 처음 켤 때) 고객 자료 전체를 아래 폴더에 복사해 둡니다. 최근 ${KEEP}개를 남기고 오래된 것은 정리합니다. PC가 고장 나도 남도록 나중에 USB나 다른 드라이브로 바꾸는 것을 권합니다.</p>
-        <div class="row"><span class="lbl">백업 폴더</span><input id="bk-dir" /><button class="mini" data-pick="bk-dir">폴더 고르기</button><button id="save-bk-dir" class="btn-primary">저장</button></div>
-        <div class="row"><button id="bk-now" class="btn-primary small">지금 백업</button><span id="bk-msg" class="muted"></span></div>
-        <h3 class="bk-h">백업 되살리기</h3>
-        <p class="muted">고른 백업 시점으로 모든 고객·메모 자료를 되돌립니다. 되돌리기 전에 지금 자료를 한 번 더 백업해 두므로, 잘못 골랐으면 그 백업으로 다시 되살리면 됩니다. 되살리면 프로그램이 저절로 다시 켜집니다.</p>
-        <div id="bk-list" class="bk-list"></div>
-      </div>
-      <div class="card">
-        <h2>Smemo 가져오기</h2>
-        <p class="muted">Smemo 메모를 스티커 메모로 옮깁니다. Smemo 원본은 읽기만 하고 고치지 않습니다. 한 메모에 ㅡㅡㅡ 아래로 쌓인 지난 건(1차·2차…)은 건마다 메모를 따로 만들어 한 고객에 붙입니다. 색은 BNK 건 노랑, 중개 건 보라로 칠합니다. 이번 달 진행 건(이력 날짜가 이번 달이거나 이번 달에 고친 메모, 부결·취소 제외)은 이력의 마지막 단계(접수·심사·승인·자서·기표)에 맞는 진행 보드 칸에 넣습니다. 다시 가져오면 Smemo에서 고친 메모만 고치고, 이 프로그램에서 고친 메모는 건드리지 않습니다. 가져오기 전에 자동으로 백업합니다.</p>
-        <div class="row"><span class="lbl">Smemo 폴더</span><input id="sm-dir" /><button class="mini" data-pick="sm-dir">폴더 고르기</button></div>
-        <div class="row"><button id="sm-scan" class="btn-primary small">미리보기</button><button id="sm-go" class="btn-primary small" disabled>가져오기</button><button id="sm-undo" class="mini">가져온 것 모두 지우기</button></div>
-        <div id="sm-msg" class="muted sm-msg"></div>
-      </div>
-      <div class="card">
-        <h2>PC 켜면 자동 실행</h2>
-        <div class="row"><label class="sw"><input type="checkbox" id="autostart" /> 윈도우를 켜면 이 프로그램도 같이 켜기</label></div>
-      </div>
-      <div class="card">
-        <h2>프로그램 업데이트</h2>
-        <p class="muted">새 버전이 나오면 누르지 않아도 알아서 설치하고 다시 켜집니다. 켤 때 바로, 켜 둔 동안에는 1시간마다 확인해 2분 동안 키보드·마우스를 안 쓸 때 설치합니다. 고객 자료는 그대로 남습니다.</p>
-        <div class="row"><span class="lbl">지금 버전</span><b id="app-ver"></b></div>
-        <div class="row"><span class="lbl">업데이트 열쇠</span><input id="up-token" type="password" autocomplete="off" placeholder="지금은 비워 두세요 (저장소를 비공개로 바꿀 때만 필요)" /><button id="save-token" class="btn-primary">저장</button></div>
-        <div class="row"><button id="check-up" class="btn-primary small">업데이트 확인</button><span id="up-msg" class="muted"></span></div>
-      </div>
-      <div class="card">
-        <h2>단축키</h2>
-        <p class="muted">어디서든 단축키는 다른 프로그램(카톡, 엑셀 등)을 쓰는 중에도 됩니다. 칸을 누르고 원하는 키 조합을 그대로 누르면 바뀝니다.</p>
+        </div>
+        <div class="card">
+          <h2>고객 서류</h2>
+          <div class="row"><span class="lbl">서류 폴더</span><input id="base" value="${esc(dir)}" /><button class="mini" data-pick="base">폴더 고르기</button><button id="save-base" class="btn-primary">저장</button></div>
+          <div class="row"><span class="lbl">지켜볼 폴더</span><input id="doc-dir" value="${esc(ds.dir)}" /><button class="mini" data-pick="doc-dir">폴더 고르기</button><button id="save-doc-dir" class="btn-primary">저장</button></div>
+          <div class="row"><span class="lbl"></span><label class="sw"><input type="checkbox" id="doc-auto" ${ds.on ? "checked" : ""} /> 지켜볼 폴더에 받은 서류 자동 정리</label></div>
+          <details class="more"><summary>자세히</summary><p>"서류 폴더 열기"를 처음 누르면 서류 폴더 아래에 <code>차주, 담보제공자 (접수자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: C-0012)를 붙입니다.</p></details>
+        </div>
+        <div class="card">
+          <h2>자동 백업</h2>
+          <p class="muted">하루 한 번 고객 자료 전체를 복사해 최근 ${KEEP}개를 남깁니다. PC 고장에 대비해 USB나 다른 드라이브를 권합니다.</p>
+          <div class="row"><span class="lbl">백업 폴더</span><input id="bk-dir" /><button class="mini" data-pick="bk-dir">폴더 고르기</button><button id="save-bk-dir" class="btn-primary">저장</button></div>
+          <div class="row"><span class="lbl"></span><button id="bk-now" class="btn-primary small">지금 백업</button><span id="bk-msg" class="muted"></span></div>
+          <h3>백업 되살리기</h3>
+          <p class="muted">고른 시점으로 모든 고객·메모 자료를 되돌리고 프로그램이 다시 켜집니다. 지금 자료도 먼저 백업해 두므로 다시 되돌릴 수 있습니다.</p>
+          <div id="bk-list" class="bk-list"></div>
+        </div>
+        <div class="card">
+          <h2>단축키</h2>
+          <p class="muted">칸을 누르고 원하는 키를 그대로 누르면 바뀝니다.</p>
+          <div class="hk-2">
+            <div><h3>어디서든 <span class="muted">카톡·엑셀을 쓰는 중에도</span></h3>
         <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="hk-new" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-new">끄기</button></div>
         <div class="row hk-row"><span class="lbl">빠른 검색</span><input id="hk-search" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-search">끄기</button></div>
-        <div class="row"><button id="hk-save" class="btn-primary small">단축키 저장</button><button id="hk-default" class="mini">처음대로 (${HK_DEFAULT.new_memo} · ${HK_DEFAULT.search})</button><span id="hk-msg" class="muted"></span></div>
-        <h3 class="bk-h">이 프로그램 창 안에서만 되는 단축키</h3>
+        <div class="row"><button id="hk-save" class="btn-primary small">단축키 저장</button><button id="hk-default" class="mini">처음대로 (${HK_DEFAULT.new_memo} · ${HK_DEFAULT.search})</button><span id="hk-msg" class="muted"></span></div></div>
+            <div><h3>이 프로그램 창 안에서만</h3>
         <div class="row hk-row"><span class="lbl">빠른 검색</span><input id="lk-search" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-search">끄기</button></div>
         <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="lk-new_memo" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-new_memo">끄기</button></div>
-        <div class="row hk-row"><span class="lbl">뒤로</span><input id="lk-back" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-back">끄기</button><span class="muted">고객 화면에서 보던 화면(대시보드·목록)으로 돌아가기</span></div>
-        <div class="row"><button id="lk-save" class="btn-primary small">단축키 저장</button><button id="lk-default" class="mini">처음대로 (${LK_DEFAULT.search} · ${LK_DEFAULT.new_memo} · ${LK_DEFAULT.back})</button><span id="lk-msg" class="muted"></span></div>
+        <div class="row hk-row"><span class="lbl" title="고객 화면에서 보던 화면(대시보드·목록)으로 돌아가기">뒤로</span><input id="lk-back" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-back">끄기</button></div>
+        <div class="row"><button id="lk-save" class="btn-primary small">단축키 저장</button><button id="lk-default" class="mini">처음대로 (${LK_DEFAULT.search} · ${LK_DEFAULT.new_memo} · ${LK_DEFAULT.back})</button><span id="lk-msg" class="muted"></span></div></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Smemo 가져오기</h2>
+          <p class="muted">Smemo 메모를 스티커 메모로 옮깁니다. 원본은 고치지 않고, 가져오기 전에 자동으로 백업합니다.</p>
+          <div class="row"><span class="lbl">Smemo 폴더</span><input id="sm-dir" /><button class="mini" data-pick="sm-dir">폴더 고르기</button></div>
+        <div class="row"><button id="sm-scan" class="btn-primary small">미리보기</button><button id="sm-go" class="btn-primary small" disabled>가져오기</button><button id="sm-undo" class="mini">가져온 것 모두 지우기</button></div>
+        <div id="sm-msg" class="muted sm-msg"></div>
+          <details class="more"><summary>자세히</summary><p>한 메모에 ㅡㅡㅡ 아래로 쌓인 지난 건(1차·2차…)은 건마다 메모를 따로 만들어 한 고객에 붙입니다. 색은 직접 건 노랑, 중개 건 보라로 칠합니다. 이번 달 진행 건(이력 날짜가 이번 달이거나 이번 달에 고친 메모, 부결·취소 제외)은 이력의 마지막 단계(접수·심사·승인·자서·기표)에 맞는 진행 보드 칸에 넣습니다. 다시 가져오면 Smemo에서 고친 메모만 고치고, 이 프로그램에서 고친 메모는 건드리지 않습니다.</p></details>
+        </div>
       </div>
     </section>`;
 
@@ -2164,7 +2159,7 @@ async function renderSettings() {
       `<input type="date" class="pd" data-pd="${esc(n)}" data-pi="${i}" data-pk="${k}" value="${esc(v)}" aria-label="${esc(n)} 담당 ${k === "from" ? "시작일" : "마지막 날"}" />`;
     const periodHtml = (n: string) =>
       (periods.get(n) ?? [])
-        .map((p, i) => (p.from || p.to ? `<div class="pds">${p.from ? day(n, i, "from", p.from) : "처음"} ~ ${p.to ? day(n, i, "to", p.to) : "지금"}</div>` : ""))
+        .map((p, i) => (p.from || p.to ? `<div class="pds">담당 기간 ${p.from ? `${day(n, i, "from", p.from)}<button class="mini" data-pfirst="${esc(n)}" data-pi="${i}" title="시작일 없이 처음부터 담당한 것으로">처음부터</button>` : "처음"} ~ ${p.to ? day(n, i, "to", p.to) : "지금"}${p.to ? `<button class="x" data-pdel="${esc(n)}" data-pi="${i}" title="이 담당 기간 지우기 (이 기간 건도 중개로)" aria-label="${esc(n)} 담당 기간 지우기">×</button>` : ""}</div>` : ""))
         .join("");
     const rows = await listAliases();
     const byName = new Map<string, string[]>();
@@ -2177,8 +2172,8 @@ async function renderSettings() {
           .map(
             (n) =>
               `<tr><td><span class="lname" data-rename="${esc(n)}" title="눌러서 이름 바꾸기">${esc(n)}</span></td>
-              <td><label class="sw"><input type="checkbox" data-direct="${esc(n)}" ${direct.has(n) ? "checked" : ""}/> ${dealTag(direct.has(n) ? "직접" : "중개")}</label>${periodHtml(n)}</td>
-              <td>${byName
+              <td><label class="sw"><input type="checkbox" data-direct="${esc(n)}" ${direct.has(n) ? "checked" : ""}/> ${dealTag(direct.has(n) ? "직접" : "중개")}</label></td>
+              <td>${periodHtml(n)}${byName
                 .get(n)!
                 .map((a) => `<span class="alias">${esc(a)}<button class="x" data-del-alias="${esc(a)}" title="이 이름 빼기" aria-label="${esc(a)} 빼기">×</button></span>`)
                 .join(" ")}</td></tr>`,
@@ -2197,6 +2192,20 @@ async function renderSettings() {
       cb.addEventListener("change", async () => {
         await setDirect(cb.dataset.direct!, cb.checked);
         toast(`${cb.dataset.direct}: ${cb.checked ? "오늘 접수한 건부터 직접으로" : "오늘까지 접수한 건은 직접, 내일부터는 중개로"} 표시합니다`);
+        await drawAliases();
+      }),
+    );
+    $$<HTMLButtonElement>("[data-pfirst]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        await setPeriodDate(b.dataset.pfirst!, Number(b.dataset.pi), "from", "");
+        toast(`${b.dataset.pfirst}: 처음부터 직접 담당한 것으로 표시합니다`);
+        await drawAliases();
+      }),
+    );
+    $$<HTMLButtonElement>("[data-pdel]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        await deletePeriod(b.dataset.pdel!, Number(b.dataset.pi));
+        toast(`${b.dataset.pdel}: 담당 기간을 지웠습니다`);
         await drawAliases();
       }),
     );

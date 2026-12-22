@@ -76,6 +76,12 @@ export async function setPeriodDate(name: string, index: number, key: "from" | "
   return true;
 }
 
+/** 담당 기간 하나 지우기 (잘못 체크했을 때) */
+export async function deletePeriod(name: string, index: number): Promise<void> {
+  (await loadDirect()).get(name)?.splice(index, 1);
+  await savePeriods();
+}
+
 /** 금융사 통일 이름 바꾸기: 통일표, 고객의 진행 금융사, 직접 표시 모두 새 이름으로. 새 이름 자체도 약자로 알아보게 */
 export async function renameLender(oldName: string, newName: string): Promise<void> {
   const n = newName.trim();
