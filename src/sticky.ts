@@ -4,9 +4,10 @@ import { getCurrentWindow, LogicalSize, LogicalPosition, PhysicalPosition } from
 import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { normalizeScheduleText } from "./schedule";
-import { openDb, loadStatuses, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers } from "./db";
-import { loadAliases } from "./lender";
+import { normalizeScheduleText, parseSchedule, baseOf, mdLabel } from "./schedule";
+import { stepDate } from "./smemo";
+import { openDb, loadStatuses, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers, allQuotes } from "./db";
+import { loadAliases, customerAmount } from "./lender";
 import {
   COLORS,
   colorOf,
@@ -816,6 +817,15 @@ const PEEK_W = 340;
 /** 같은 줄을 이 시간(ms) 안에 다시 누르면 두 번 누르기로 봄 (12-22 숨형: 0.45초는 너무 빨라서 힘듦) */
 const DOUBLE_MS = 1000;
 
+/** 줄 오른쪽에 보일 예정일: 자서·기표 예정 칸만. 직접 적은 기표일 → 메모의 일정 줄 → 접수 이력 순. 날짜가 여러 개면 가장 늦은 날 */
+function rowDate(boardTitle: string, n: Note, funded: string): string {
+  const kind = /자서/.test(boardTitle) ? "자서" : /기표/.test(boardTitle) && !/완료/.test(boardTitle) ? "기표" : "";
+  if (!kind) return "";
+  if (kind === "기표" && funded) return funded;
+  const line = parseSchedule(n.body, baseOf(n.updated_at)).filter((e) => e.kind === kind).map((e) => e.date).sort().pop();
+  return line || parseNote(n.body).history.map((h) => stepDate(h, kind)).filter(Boolean).sort().pop() || "";
+}
+
 /** 진행 보드. only가 있으면 보드에서 떼어 낸 그 칸 하나만 보여 주는 창 (라벨 col-칸번호) */
 async function kanbanView(only = 0) {
   document.body.classList.add("kanban");
@@ -848,13 +858,15 @@ async function kanbanView(only = 0) {
   void preparePeekWindow().catch(() => {});
 
   async function render() {
-    await loadAliases();
     const all = await listBoards();
     // 떼어 낸 칸은 보드에서 빼고 자기 창에만
     const boards = only ? all.filter((b) => b.id === only) : all.filter((b) => !b.detached);
     if (only && !boards.length) return void win.destroy(); // 칸이 지워졌으면 창도 닫음
     if (only && !boards[0].detached) return void win.destroy(); // 다른 곳에서 다시 붙였으면 닫음
     const custs = new Map((await allCustomers()).map((c) => [c.id, c]));
+    const aliases = await loadAliases();
+    const quotes = new Map<number, Awaited<ReturnType<typeof allQuotes>>>();
+    for (const q of await allQuotes()) quotes.set(q.customer_id, [...(quotes.get(q.customer_id) ?? []), q]);
     const lists = await Promise.all(boards.map((b) => notesOfBoard(b.id)));
     const total = lists.reduce((n, l) => n + l.length, 0);
     titleEl.textContent = `진행 보드 · ${total}명`;
@@ -869,12 +881,21 @@ async function kanbanView(only = 0) {
             const p = parseNote(n.body);
             const name = (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
             const kind = cu ? kindWithColor(cu, n.color) : "";
-            const tag = kind === "중개" ? `<span class="kb-tag">중개·${esc(cu!.lender)}</span>` : "";
+            const tag = kind === "중개" ? `<span class="kb-tag" title="중개 · ${esc(cu!.lender)}">${esc(cu!.lender.replace(/(.)(저축은행|캐피탈)$/, "$1") || "중개")}</span>` : "";
             // 칸 이름과 같은 상태 글은 겹치는 정보라 뺌
             const same = cu?.sub_status.replace(/\s/g, "") === b.title.replace(/\s/g, "");
             const sub = cu?.sub_status && !same ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
+            // 이름 오른쪽 빈 자리: 자서·기표 예정 칸은 날짜, 나머지는 진행금액 (12-22 숨형 2안)
+            const date = rowDate(b.title, n, cu?.funded_at ?? "");
+            const amt = cu ? customerAmount(cu, quotes.get(cu.id) ?? [], aliases) : 0;
+            const amtText = amt.toLocaleString("ko-KR");
+            const right = date
+              ? `<span class="kb-r day" title="${amt ? `진행금액 ${amtText}만원` : ""}">${mdLabel(date)}</span>`
+              : amt
+                ? `<span class="kb-r">${amtText}</span>`
+                : "";
             // 줄 색 = 그 스티커 메모의 제목줄 색 (보드 칸 색과 관계없이)
-            return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}</div></li>`;
+            return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}${right}</div></li>`;
           })
           .join("");
         return `<section class="kb-col" data-bid="${b.id}" style="--bar:${c.bar};--body:${c.body};--row:${c.row}">

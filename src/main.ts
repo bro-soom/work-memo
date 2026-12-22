@@ -43,7 +43,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
 import { deletePeriod, aliasKey, normLender,
-  shortLender, dealAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
+  shortLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
 import { guideText } from "./guide";
@@ -423,7 +423,7 @@ async function renderDash() {
   }
   const amtMap = new Map<number, number>();
   for (const c of all) {
-    const n = amountNum(c.deal_amt) || dealAmount(c.lender, qBy.get(c.id) ?? [], aliases);
+    const n = customerAmount(c, qBy.get(c.id) ?? [], aliases);
     if (n) amtMap.set(c.id, n);
   }
   const amtOf = (c: Customer) => amtMap.get(c.id) ?? 0;
@@ -1104,7 +1104,6 @@ const fundedOf = (c: Customer, dates: Map<number, string>): string =>
 /** 화면에 보일 기표일. 기표 완료인데 메모에 날짜가 없으면 완료로 바뀐 날 */
 const fundedShown = (c: Customer, dates: Map<number, string>): string =>
   fundedOf(c, dates) || (isDone(c.status) ? (c.changed_at || "").slice(0, 10) : "");
-const amountNum = (s: string): number => Number(String(s ?? "").replace(/[^\d]/g, "")) || 0;
 
 /* ================= 고객 목록 ================= */
 
@@ -1798,7 +1797,7 @@ async function renderDetail(id: number) {
   /* --- 메모에서 읽은 정보: 고친 칸은 표시해 두고, 메모를 다시 읽어도 그대로 둠 --- */
   /** 기표일·진행금액은 고객 정보에 따로 저장된 값이 아니라 메모에서 계산한 값 */
   const autoVals = async (): Promise<Record<string, string>> => {
-    const amt = amountNum(c.deal_amt) || dealAmount(c.lender, await listQuotes(id), await loadAliases());
+    const amt = customerAmount(c, await listQuotes(id), await loadAliases());
     return {
       ...(c as unknown as Record<string, string>),
       wrapper: c.wrapper || c.referrer,

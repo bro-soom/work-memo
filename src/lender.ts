@@ -131,6 +131,14 @@ export function normLender(raw: string, map: AliasMap): string {
   return map.get(aliasKey(t)) ?? t;
 }
 
+/** "12,000만" → 12000 */
+export const amountNum = (s: string): number => Number(String(s ?? "").replace(/[^\d]/g, "")) || 0;
+
+/** 고객의 진행금액(만원): 직접 적은 금액 → 메모의 진행 금융사 한도 */
+export function customerAmount(c: { deal_amt: string; lender: string }, quotes: { lender: string; limit_amt: string }[], map: AliasMap): number {
+  return amountNum(c.deal_amt) || dealAmount(c.lender, quotes, map);
+}
+
 /** 대시보드처럼 좁은 곳에 쓰는 짧은 이름: OK저축은행 → OK, 하나캐피탈 → 하나캐 */
 export function shortLender(name: string): string {
   return name.trim().replace(/(.)저축은행$/, "$1").replace(/(.)캐피탈$/, "$1캐");
