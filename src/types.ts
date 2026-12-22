@@ -13,6 +13,25 @@ export function setStatusList(raw: string | null): void {
     statusList = [...DEFAULT_STATUSES];
   }
 }
+/** 처음 단계 이름(DEFAULT_STATUSES) → 지금 칸 이름 (12-22 숨형: 진행 상태 = 대시보드에 보이는 보드 칸).
+ *  칸 이름을 바꿔도 "서류준비중부터 아침 보고" 같은 규칙이 따라가도록 설정 status_canon에 둠 */
+let canon: Record<string, string> = {};
+export function setStatusCanon(raw: string | null): void {
+  try {
+    const v = JSON.parse(raw || "{}");
+    canon = v && typeof v === "object" ? v : {};
+  } catch {
+    canon = {};
+  }
+}
+export function statusCanon(): Record<string, string> {
+  return canon;
+}
+/** 처음 단계 이름에 해당하는 지금 진행 상태 이름 (없으면 "") */
+export function statusFor(stage: string): string {
+  const v = canon[stage] ?? stage;
+  return statusList.includes(v) ? v : "";
+}
 /** 기표 완료 상태인지 (맨 끝 상태, 예전 이름 "기표"도) */
 export function isDone(status: string): boolean {
   return status === statusList[statusList.length - 1] || status === "기표";

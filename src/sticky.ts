@@ -35,7 +35,6 @@ import {
 import type { Note, Board } from "./notes-db";
 import { parseNote } from "./parse";
 import { openNoteWindow, preparePeekWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
-import { statusOptions } from "./types";
 
 const win = getCurrentWindow();
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -739,16 +738,6 @@ async function boardView(id: number) {
           }),
       },
       "-",
-      ...statusOptions(board.status).map((s) => ({
-        label: `${board.status === s ? "● " : "　"}진행 상태: ${s}`,
-        run: async () => {
-          await updateBoard(id, { status: s });
-          for (const n of await notesOfBoard(id)) await syncNote(n.id);
-          notifyChanged("board", id);
-          toast(`이 목록의 고객은 "${s}" 상태로 정리됩니다`);
-        },
-      })),
-      "-",
       {
         label: "목록 삭제 (메모는 남음)",
         danger: true,
@@ -1023,23 +1012,13 @@ async function kanbanView(only = 0) {
           }),
       },
       {
-        label: `${b.on_dash !== 0 ? "☑" : "☐"} 대시보드 진행 칸에 보이기`,
+        label: `${b.on_dash !== 0 ? "☑" : "☐"} 진행 상태 칸 (대시보드에 보이기)`,
         run: async () => {
           await updateBoard(bid, { on_dash: b.on_dash !== 0 ? 0 : 1 });
           notifyChanged("board", bid);
-          toast(b.on_dash !== 0 ? "대시보드 진행 칸에서 뺐습니다" : "대시보드 진행 칸에 보입니다");
+          toast(b.on_dash !== 0 ? "진행 상태에서 뺐습니다" : "진행 상태에 넣었습니다");
         },
       },
-      "-",
-      ...statusOptions(b.status).map((s) => ({
-        label: `${b.status === s ? "● " : "　"}진행 상태: ${s}`,
-        run: async () => {
-          await updateBoard(bid, { status: s });
-          for (const n of await notesOfBoard(bid)) await syncNote(n.id);
-          notifyChanged("board", bid);
-          toast(`이 칸의 고객은 "${s}" 상태로 정리됩니다`);
-        },
-      })),
       "-",
       {
         label: "칸 삭제 (메모는 남음)",

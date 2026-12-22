@@ -1,12 +1,12 @@
 /* 스티커 메모·목록 메모 저장과, 메모 → 고객 정보 자동 정리 */
 import { trashNote } from "./trash";
-import { getDb, getSetting, setSetting, getCustomer, insertCustomer, updateCustomer, listQuotes, listHistory } from "./db";
+import { getDb, getSetting, setSetting, loadStatuses, getCustomer, insertCustomer, updateCustomer, listQuotes, listHistory } from "./db";
 import { parseNote, firstLine } from "./parse";
 import type { Parsed } from "./parse";
 import type { Customer } from "./types";
 import { COLOR_KIND, OWN_COLOR, dealKind, loadAliases, normLender, pickLender } from "./lender";
 import type { AliasMap, DealKind } from "./lender";
-import { CHECK_ITEMS, statuses, parseChecklist, today, shortDate } from "./types";
+import { CHECK_ITEMS, statuses, parseChecklist, today, shortDate, DEFAULT_STATUSES, statusCanon } from "./types";
 
 export interface Board {
   id: number;
@@ -130,6 +130,91 @@ export async function getBoard(id: number): Promise<Board | null> {
   return r[0] ?? null;
 }
 
+/** 대시보드 진행 칸 순서 (settings dash_order = 목록 id 배열). 순서에 없는 목록은 보드 순서대로 뒤에 */
+export function dashSorted<T extends { id: number }>(boards: T[], raw: string | null): T[] {
+  let order: number[] = [];
+  try {
+    order = JSON.parse(raw || "[]");
+  } catch {
+    /* 깨졌으면 보드 순서 */
+  }
+  const pos = (id: number) => {
+    const i = order.indexOf(id);
+    return i < 0 ? order.length : i;
+  };
+  return boards
+    .map((b, i) => ({ b, i }))
+    .sort((x, y) => pos(x.b.id) - pos(y.b.id) || x.i - y.i)
+    .map((x) => x.b);
+}
+
+/** 대시보드에 보이는 칸 (대시보드 순서) */
+export async function dashBoards(): Promise<Board[]> {
+  return dashSorted(await listBoards(), await getSetting("dash_order")).filter((b) => b.on_dash !== 0);
+}
+
+let syncing: Promise<void> | null = null;
+let again = false;
+/** 진행 상태 = 대시보드에 보이는 보드 칸 (12-22 숨형). 칸 이름·순서·보이기가 바뀌면 불러서 맞춤:
+ *  진행 상태 목록 = 보이는 칸 이름(순서대로), 칸마다 상태 = 자기 이름, 안 보이는 칸은 상태 없음.
+ *  고객 상태도 새 이름으로 (칸 이름과 같은 상태 → 그 칸, 칸에 정해 두었던 상태 → 그 칸), 보이는 칸에 메모가 있는 고객은 그 칸 */
+export async function syncStatuses(): Promise<void> {
+  if (syncing) {
+    again = true;
+    return syncing;
+  }
+  syncing = (async () => {
+    await loadStatuses(); // 다른 창에서 바꿨을 수 있어 늘 저장된 값에서 시작
+    const dash = await dashBoards();
+    const names: string[] = [];
+    for (const b of dash) {
+      const t = b.title.trim();
+      if (t && !names.includes(t)) names.push(t);
+    }
+    if (!names.length) return; // 보이는 칸이 없으면 예전 목록 그대로
+    const norm = (x: string) => x.replace(/\s/g, "");
+    const old = statuses();
+    const map = new Map<string, string>(); // 예전 상태 → 새 상태
+    for (const b of dash) if (b.status && b.status !== b.title.trim() && names.includes(b.title.trim())) map.set(b.status, b.title.trim());
+    for (const s of old) {
+      const hit = names.find((n) => norm(n) === norm(s));
+      if (hit) map.set(s, hit); // 이름이 같은 칸이 먼저
+    }
+    for (const n of names) map.delete(n); // 이미 새 이름인 것은 그대로
+    // 처음 단계 이름 → 새 이름
+    const canon: Record<string, string> = { ...statusCanon() };
+    for (const d of DEFAULT_STATUSES) {
+      const cur = canon[d] ?? d;
+      const same = names.find((n) => norm(n) === norm(d));
+      canon[d] = same ?? map.get(cur) ?? cur; // 없는 이름이어도 남겨 둠 (그 칸을 다시 보이면 이어짐)
+    }
+    // 고객 상태
+    const custs = await db().select<{ id: number; status: string }[]>("SELECT id, status FROM customers");
+    const inBoard = await customerBoards();
+    const title = new Map(dash.map((b) => [b.id, b.title.trim()]));
+    for (const c of custs) {
+      const bt = title.get(inBoard.get(c.id) ?? -1);
+      const want = bt ?? map.get(c.status) ?? c.status;
+      if (want !== c.status) await db().execute("UPDATE customers SET status = $1 WHERE id = $2", [want, c.id]);
+    }
+    // 칸 상태
+    for (const b of await listBoards()) {
+      const want = b.on_dash !== 0 ? b.title.trim() : "";
+      if (b.status !== want) await db().execute("UPDATE boards SET status = $1 WHERE id = $2", [want, b.id]);
+    }
+    await setSetting("statuses", JSON.stringify(names));
+    await setSetting("status_canon", JSON.stringify(canon));
+    await loadStatuses();
+  })().finally(() => {
+    syncing = null;
+    if (again) {
+      again = false;
+      void syncStatuses();
+    }
+  });
+  return syncing;
+}
+
 /** 목록 이름으로 진행 상태를 짐작 (목록 메뉴에서 바꿀 수 있음) */
 export function guessStatus(title: string): string {
   const t = title.replace(/\s/g, "");
@@ -143,7 +228,16 @@ export async function createBoard(title: string, color = "yellow", x?: number, y
     "INSERT INTO boards (title, status, color, x, y, sort) VALUES ($1, $2, $3, $4, $5, (SELECT COALESCE(MAX(sort),0)+1 FROM boards))",
     [title, guessStatus(title), color, x ?? null, y ?? null],
   );
-  return Number(r.lastInsertId);
+  const id = Number(r.lastInsertId);
+  // 새 칸은 대시보드 맨 끝 칸(기표 완료) 앞에 → 기표 완료가 계속 맨 끝 진행 상태
+  const dash = (await dashBoards()).map((b) => b.id).filter((x) => x !== id);
+  if (dash.length) {
+    const rest = (await listBoards()).map((b) => b.id).filter((x) => x !== id && !dash.includes(x));
+    dash.splice(dash.length - 1, 0, id);
+    await setSetting("dash_order", JSON.stringify([...dash, ...rest]));
+  }
+  await syncStatuses();
+  return id;
 }
 
 const BOARD_COLS = ["title", "status", "color", "x", "y", "w", "h", "is_open", "sort", "detached", "on_dash"];
@@ -154,12 +248,14 @@ export async function updateBoard(id: number, patch: Partial<Board>): Promise<vo
     ...keys.map((k) => (patch as Record<string, unknown>)[k]),
     id,
   ]);
+  if (keys.some((k) => k === "title" || k === "on_dash" || k === "sort")) await syncStatuses();
 }
 
 /** 목록 삭제: 그 안의 메모는 지우지 않고 "목록 없음"으로 */
 export async function deleteBoard(id: number): Promise<void> {
   await db().execute("UPDATE notes SET board_id = NULL WHERE board_id = $1", [id]);
   await db().execute("DELETE FROM boards WHERE id = $1", [id]);
+  await syncStatuses();
 }
 
 /* ---------- 메모 ---------- */
@@ -301,7 +397,7 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
   }
   if (board) {
     patch.sub_status = board.title;
-    if (board.status && statuses().includes(board.status) && board.status !== old?.status) {
+    if (board.status && board.status !== old?.status) {
       patch.status = board.status;
       patch.changed_at = today();
     }
