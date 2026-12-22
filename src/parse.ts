@@ -239,6 +239,9 @@ export function parseNote(body: string): Parsed {
       const done = DONE_MARKS.includes(mark);
       const text = line.slice(1).trim();
       if (!done) p.todo++;
+      // "□ 이래퍼 팀장 소개": 표시가 있어도 '소개'로 끝나면 소개자 ("소개비 입금", "소개자 확인" 같은 할 일은 아님)
+      const intro = text.match(/^([가-힣][가-힣A-Za-z ·]{0,19}?)\s*소개$/);
+      if (intro && !p.referrer) p.referrer = intro[1].trim();
       for (const [item, re] of CHECK_KEYWORDS) {
         if (re.test(text)) {
           checkHits[item] ??= { done: [], notes: [] };
