@@ -223,6 +223,7 @@ export function parseNote(body: string): Parsed {
   }
   if (lines.length === firstIdx + 1) p.isCustomer = !!p.name && !!(p.tag || p.role || p.rrn || p.partner || p.referrer);
 
+  const picked: ParsedQuote[] = []; // ▣ 표시한 최종 한도
   let lender = ""; // 지금 읽고 있는 "금융사>" 묶음
   let lastLender = ""; // 마지막으로 나온 금융사 (빈 줄 뒤에 적은 감액승인 줄에 붙임)
   let seenLender = false;
@@ -263,9 +264,11 @@ export function parseNote(body: string): Parsed {
       }
     }
 
-    // "▣ 2순위 80% 4,900 / 9.05%": 금융사 묶음 안에서는 표시가 있어도 할 일이 아니라 견적
+    // "▣ 2순위 80% 4,900 / 9.05%": 금융사 묶음 안에서는 표시가 있어도 할 일이 아니라 견적. ▣ = 진행하는 최종 한도 (12-22 숨형)
     if (lender && !red && QUOTE_LINE.test(line)) {
-      p.quotes.push(readQuote(line, lender));
+      const q = readQuote(line, lender);
+      if (DONE_MARKS.includes(line[0])) picked.push(q);
+      p.quotes.push(q);
       continue;
     }
 
@@ -395,6 +398,11 @@ export function parseNote(body: string): Parsed {
   p.isCustomer = !!p.name && !!(p.tag || p.role || p.rrn || p.partner || p.referrer || p.phone);
   for (const [item, h] of Object.entries(checkHits)) {
     p.checks[item] = { done: h.done.every(Boolean), note: h.notes.join(" / ") };
+  }
+  // ▣ 한도를 맨 앞으로 (맨 앞 = 진행금액). 같은 금융사의 감액승인 금액이 있으면 그것이 더 나중에 정해진 금액이라 먼저
+  if (picked.length) {
+    const cut = p.quotes.filter((q) => q.reduced && picked.some((x) => x.lender === q.lender));
+    p.quotes = [...cut, ...picked, ...p.quotes.filter((q) => !cut.includes(q) && !picked.includes(q))];
   }
   return p;
 }
