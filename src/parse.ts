@@ -91,6 +91,8 @@ const DONE_MARKS = "▣■☑✔✅";
 const TODO_MARKS = "□☐";
 /** 견적 줄 모양: "2순위 80% 4,900 …". 앞에 ▣·□ 표시가 있어도 됨 */
 const QUOTE_LINE = new RegExp(`^(?:[${DONE_MARKS}${TODO_MARKS}]\\s*)?(?:선순위|후순위|[1-9]\\s*순위).*\\d\\s*%`);
+/** 금융사까지 한 줄에 쓴 견적: "OK저축 : 4순위 65%이하 9,900 / 7.83%" */
+const INLINE_QUOTE = new RegExp(`^(?:[${DONE_MARKS}${TODO_MARKS}]\\s*)?([가-힣A-Za-z][가-힣A-Za-z0-9 ]{0,19}?)\\s*:\\s*((?:선순위|후순위|[1-9]\\s*순위).*\\d\\s*%.*)$`);
 
 function empty(): Parsed {
   return {
@@ -177,7 +179,12 @@ export function parseHeader(line: string, p: Parsed): void {
   if (nameM) p.name = nameM[1];
 
   const parens = [...rest.matchAll(/\(([^)]*)\)/g)].map((m) => m[1].trim());
-  for (const x of parens) {
+  for (const whole of parens) {
+    // "(이래퍼 / 정담당)" = 소개자 / 진행자. 진행자는 그 금융사 담당자라 읽지 않음 (12-22 숨형, 중개 건)
+    const pair = whole.split("/").map((v) => v.trim());
+    const two = pair.length === 2 && pair.every((v) => /^[가-힣][가-힣A-Za-z0-9 .·]{0,19}$/.test(v)) && !pair.some((v) => ROLES.includes(v));
+    const x = two ? pair[0] : whole;
+    if (two && !/소개/.test(x)) p.referrer = x;
     if (ROLES.includes(x)) {
       if (!p.role) p.role = x;
     } else if (/소개/.test(x)) {
@@ -231,6 +238,7 @@ export function parseNote(body: string): Parsed {
   let lastYear: number | null = null; // 메모에서 마지막으로 본 연도 (연도 없는 날짜에 붙임)
   let phoneIdx = -1; // 전화 줄 위치 (바로 다음 줄이 소개자)
   let ownPhone = false; // 고객 이름으로 시작하는 전화 줄에서 읽었는지
+  let loose: string[] = []; // 전화 줄 밖에 적은 NICE·KCB 점수
   const loans: string[] = [];
   const checkHits: Record<string, { done: boolean[]; notes: string[] }> = {};
 
@@ -271,6 +279,22 @@ export function parseNote(body: string): Parsed {
       p.quotes.push(q);
       continue;
     }
+
+    // 한 줄에 금융사와 견적을 같이 쓴 줄: "□ OK저축 : 4순위 65%이하 9,900 / 7.83%"
+    const one = red ? null : line.match(INLINE_QUOTE);
+    if (one) {
+      lender = lastLender = one[1].trim();
+      seenLender = true;
+      if (!p.lender) p.lender = lender;
+      const q = readQuote(one[2], lender);
+      if (DONE_MARKS.includes(line[0])) picked.push(q);
+      p.quotes.push(q);
+      continue;
+    }
+
+    // 전화 줄이 아닌 곳에 따로 쓴 신용점수: "□ 화물실사업자 / N755 k691" (전화 줄에 점수가 있으면 그것이 먼저)
+    const nk = line.match(/(?<![A-Za-z])[Nn]\s?(\d{3})(?!\d)[\s/,]*[Kk]\s?(\d{3})(?!\d)/);
+    if (nk && !/01[016789][\s-]?\d{3,4}[\s-]?\d{4}/.test(line)) loose = [nk[1], nk[2]];
 
     // 체크리스트 줄
     const mark = line[0];
@@ -394,6 +418,7 @@ export function parseNote(body: string): Parsed {
   }
 
   p.referrer = wrapperName(p.referrer);
+  if (loose.length && !p.nice && !p.kcb) [p.nice, p.kcb] = loose;
   p.existing_loans = loans.join("\n");
   p.isCustomer = !!p.name && !!(p.tag || p.role || p.rrn || p.partner || p.referrer || p.phone);
   for (const [item, h] of Object.entries(checkHits)) {

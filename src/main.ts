@@ -43,7 +43,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
 import { aliasKey, normLender,
   shortLender, dealAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
-import { refreshLenders, refreshProofNames, refreshQuotes } from "./notes-db";
+import { refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -2741,13 +2741,14 @@ window.addEventListener("beforeunload", () => {
       await refreshLenders().catch(() => 0);
       await setSetting("lender_v", "1");
     }
-    // 견적 읽는 방법이 바뀐 뒤(감액승인·00%이하, 2: 상품 붙은 금융사 "iM캐피탈 (아파트론)>", 3: "▣ 2순위 80% …") 처음 켤 때 한 번: 진행 금융사와 견적을 메모에서 다시 읽음
-    if ((await getSetting("quote_v")) !== "3") {
+    // 견적 읽는 방법이 바뀐 뒤(감액승인·00%이하, 2: 상품 붙은 금융사 "iM캐피탈 (아파트론)>", 3: "▣ 2순위 80% …", 4: "OK저축 : 4순위 65% …"와 첫 줄 "(소개자 / 진행자)") 처음 켤 때 한 번: 진행 금융사와 견적을 메모에서 다시 읽음
+    if ((await getSetting("quote_v")) !== "4") {
       try {
         await refreshLenders();
         await refreshQuotes();
         await refreshProofNames();
-        await setSetting("quote_v", "3");
+        await refreshIntroPairs();
+        await setSetting("quote_v", "4");
       } catch {
         /* 실패하면 다음에 켤 때 다시 */
       }
