@@ -247,6 +247,10 @@ function setTop(title: string, count = "", html = "", extra = "") {
   $("#top-slot").innerHTML = html || `<h1>${esc(title)}</h1>${count ? `<span class="cnt">${esc(count)}</span>` : ""}`;
 }
 
+/** 고객 화면에서 되돌아갈 곳 = 고객 화면을 열기 전에 보던 화면 */
+let backView: View = { kind: "list" };
+const VIEW_NAMES: Record<View["kind"], string> = { dash: "대시보드", list: "목록", memos: "스티커 메모", detail: "목록", settings: "설정" };
+
 async function go(v: View) {
   // 고객 화면을 떠나기 전에 아직 안 저장된 내용을 먼저 저장
   if (flushCurrent) {
@@ -254,6 +258,7 @@ async function go(v: View) {
     flushCurrent = null;
     await f();
   }
+  if (v.kind === "detail" && state.view.kind !== "detail") backView = state.view;
   state.view = v;
   detailNoteChanged = null;
   $$<HTMLButtonElement>("[data-nav]").forEach((b) =>
@@ -1408,7 +1413,7 @@ async function renderDetail(id: number) {
   setTop(
     "",
     "",
-    `<button class="b" id="back" title="목록으로 (Esc)">← 목록</button>
+    `<button class="b" id="back" title="${VIEW_NAMES[backView.kind]}(으)로 돌아가기">← ${VIEW_NAMES[backView.kind]}</button>
     <h1 id="title-name">${esc(c.name) || "(이름 없음)"}</h1><span class="cnt">${customerNo(c.id)}</span>
     <select name="status" class="status-select" style="${statusColor(c.status)}" aria-label="진행 상태">${statusOptions(c.status).map(
       (s) => `<option ${s === c.status ? "selected" : ""}>${esc(s)}</option>`,
@@ -1721,7 +1726,7 @@ async function renderDetail(id: number) {
   };
 
   /* --- 버튼들 --- */
-  $("#back").addEventListener("click", () => go({ kind: "list" }));
+  $("#back").addEventListener("click", () => go(backView));
 
   $("#called").addEventListener("click", async () => {
     await flushCustomer();
@@ -1775,7 +1780,7 @@ async function renderDetail(id: number) {
     for (const nid of gone) notifyChanged("note-deleted", nid);
     notifyChanged("all");
     toast(`${c.name || "고객"} 휴지통으로 옮김${gone.length ? ` (스티커 메모 ${gone.length}개 포함)` : ""} (30일 안에 되살리기, 서류 폴더는 그대로)`);
-    go({ kind: "list" });
+    go(backView);
   });
 }
 
@@ -1883,7 +1888,7 @@ async function renderSettings() {
         <h3 class="bk-h">이 프로그램 창 안에서만 되는 단축키</h3>
         <div class="row hk-row"><span class="lbl">빠른 검색</span><input id="lk-search" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-search">끄기</button></div>
         <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="lk-new_memo" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-new_memo">끄기</button></div>
-        <div class="row hk-row"><span class="lbl">목록으로</span><input id="lk-back" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-back">끄기</button><span class="muted">고객 화면에서 목록으로 돌아가기</span></div>
+        <div class="row hk-row"><span class="lbl">뒤로</span><input id="lk-back" class="hk lk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="lk-back">끄기</button><span class="muted">고객 화면에서 보던 화면(대시보드·목록)으로 돌아가기</span></div>
         <div class="row"><button id="lk-save" class="btn-primary small">단축키 저장</button><button id="lk-default" class="mini">처음대로 (${LK_DEFAULT.search} · ${LK_DEFAULT.new_memo} · ${LK_DEFAULT.back})</button><span id="lk-msg" class="muted"></span></div>
       </div>
     </section>`;
@@ -2441,7 +2446,7 @@ document.addEventListener("keydown", async (e) => {
     e.preventDefault();
     newStickyNote();
   } else if (c === lk.back && state.view.kind === "detail") {
-    go({ kind: "list" });
+    go(backView);
   }
 });
 
