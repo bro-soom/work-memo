@@ -237,6 +237,9 @@ function segStyle(i: number, last: number): string {
 
 /** 월 정산 카드에서 보고 있는 달 (YYYY-MM, 비면 이번 달) */
 let settleMonth = "";
+/** 월 정산 목록 정렬: 제목을 누르면 오름차순 → 내림차순 → 원래대로(기표일순) */
+type SettleKey = "date" | "name" | "kind" | "lender" | "partner" | "intro" | "amt";
+let settleSort: { k: SettleKey; desc: boolean } | null = null;
 let flushCurrent: (() => Promise<void>) | null = null;
 /** 고객 상세에 보이는 메모를 다른 창에서 고쳤을 때 다시 불러오기 */
 let detailNoteChanged: ((kind: string, id: number) => void) | null = null;
@@ -514,6 +517,34 @@ async function renderDash() {
     for (const [id, date] of planDate) planned.push({ c: byId.get(id)!, date });
     planned.sort((a, b) => a.date.localeCompare(b.date) || a.c.name.localeCompare(b.c.name, "ko"));
   }
+  // 정렬: 빈 칸은 늘 맨 아래, 같은 값끼리는 기표일순 유지. 완료·예정은 섞지 않고 각각 정렬
+  const settleVal = (c: Customer, date: string): string | number => {
+    switch (settleSort?.k) {
+      case "name": return c.name;
+      case "kind": return [kindOf(c), isOwn(noteColors.get(c.id)) ? "자건" : ""].filter(Boolean).map((k) => ["직접", "중개", "자건"].indexOf(k) + 1).join("");
+      case "lender": return c.lender;
+      case "partner": return c.partner;
+      case "intro": return c.wrapper || c.referrer;
+      case "amt": return amtOf(c);
+      default: return date;
+    }
+  };
+  const settleCmp = (a: { c: Customer; date: string }, b: { c: Customer; date: string }) => {
+    const x = settleVal(a.c, a.date);
+    const y = settleVal(b.c, b.date);
+    if (!x || !y) return (x ? 0 : 1) - (y ? 0 : 1);
+    const r = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "ko");
+    return settleSort?.desc ? -r : r;
+  };
+  if (settleSort) {
+    const rows = smList.map((c) => ({ c, date: gpOf(c) })).sort(settleCmp);
+    smList.splice(0, smList.length, ...rows.map((r) => r.c));
+    planned.sort(settleCmp);
+  }
+  const settleTh = (k: SettleKey, label: string, cls = "") => {
+    const on = settleSort?.k === k;
+    return `<th${cls ? ` class="${cls}"` : ""}${on ? ` aria-sort="${settleSort!.desc ? "descending" : "ascending"}"` : ""}><button data-ssort="${k}" title="누르면 정렬 (오름차순 → 내림차순 → 원래대로)">${label}<i aria-hidden="true">${on ? (settleSort!.desc ? "▼" : "▲") : "↕"}</i></button></th>`;
+  };
   const planSum = planned.reduce((t, x) => t + amtOf(x.c), 0);
   const planNoAmt = planned.filter((x) => !amtOf(x.c)).length;
   const planOf = (m: string) => (m === sm ? planSum : 0);
@@ -617,7 +648,7 @@ async function renderDash() {
             }
           </div>
           <div class="settle-right"><div class="settle-scroll">
-            <table class="settle-t"><colgroup><col style="width:128px"><col style="width:13%"><col style="width:94px"><col style="width:20%"><col><col><col style="width:96px"></colgroup><thead><tr><th>기표일</th><th>고객</th><th>구분</th><th>금융사</th><th>접수자</th><th>소개자</th><th class="r">기표 금액</th></tr></thead><tbody>${
+            <table class="settle-t"><colgroup><col style="width:128px"><col style="width:13%"><col style="width:94px"><col style="width:20%"><col><col><col style="width:96px"></colgroup><thead><tr>${settleTh("date", "기표일")}${settleTh("name", "고객")}${settleTh("kind", "구분")}${settleTh("lender", "금융사")}${settleTh("partner", "접수자")}${settleTh("intro", "소개자")}${settleTh("amt", "기표 금액", "r")}</tr></thead><tbody>${
               smList.length
                 ? smList
                     .map(
@@ -813,6 +844,15 @@ async function renderDash() {
       document.addEventListener("mouseup", up);
     });
   });
+  $$<HTMLButtonElement>("[data-ssort]", content).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const k = b.dataset.ssort as SettleKey;
+      // 기표일은 원래 순서가 이미 오름차순이라 첫 클릭에 바로 내림차순
+      settleSort = settleSort?.k !== k ? { k, desc: k === "date" } : settleSort.desc ? null : { k, desc: true };
+      await renderDash();
+      $<HTMLButtonElement>(`[data-ssort="${k}"]`, content)?.focus({ preventScroll: true });
+    }),
+  );
   $$<HTMLButtonElement>("[data-sm]", content).forEach((b) =>
     b.addEventListener("click", () => {
       settleMonth = addMonths((settleMonth || today().slice(0, 7)) + "-01", Number(b.dataset.sm)).slice(0, 7);
