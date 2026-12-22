@@ -328,7 +328,7 @@ async function renderDash() {
   const monthDone = all.filter((c) => isDone(c.status) && (c.changed_at || c.updated_at).startsWith(month)).length;
 
   // 아침 보고
-  // 정렬: 대출 절차 역순(기표 완료 → 접수·신용조회). 같은 단계는 이름순
+  // 정렬: 대출 절차 역순(기표 예정 → 접수·신용조회). 같은 단계는 이름순
   const rank = (c: Customer) => stageOf(c);
   const targets = all
     .filter((c) => isReportTarget(c, COLOR_KIND[noteColors.get(c.id) ?? ""]))
@@ -447,7 +447,7 @@ async function renderDash() {
     if (m) mismatches.push({ c, m });
   }
   // 중개 보고: 진행 중(대시보드 진행 칸에 있는) 중개 건을 소개자 이름으로 골라 "고객 - 상태 (금융사)"로
-  const brokerAll = staged.map((x) => x.c).filter((c) => kindOf(c) === "중개");
+  const brokerAll = staged.filter((x) => x.st < LAST).map((x) => x.c).filter((c) => kindOf(c) === "중개");
   const whoOf = (c: Customer) => (c.wrapper || c.referrer).trim() || "(소개자 없음)";
   const brokerWhos = [...new Set(brokerAll.map(whoOf))].sort((a, b) => a.localeCompare(b, "ko"));
   const brokerList = brokerWho.trim()

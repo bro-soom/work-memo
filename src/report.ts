@@ -1,5 +1,5 @@
 import type { Customer } from "./types";
-import { statuses, statusFor } from "./types";
+import { isDone, statuses, statusFor } from "./types";
 import type { Rule } from "./db";
 
 /** 내 메모 상태(자세히): 세부 상태가 있으면 그것, 없으면 진행 상태 */
@@ -17,14 +17,14 @@ export function reportStatus(c: Customer, rules: Rule[]): string {
   return c.report_text.trim() || convert(myStatus(c), rules);
 }
 
-/** 아침 보고 대상: BNK 진행건(메모 색이 노랑이면 BNK, 보라·빨강이면 아님, 다른 색이면 진행 금융사로 판단)이고 진행 상태가 "서류준비중"부터 맨 끝(기표 완료)까지인 고객.
+/** 아침 보고 대상: BNK 진행건(메모 색이 노랑이면 BNK, 보라·빨강이면 아님, 다른 색이면 진행 금융사로 판단)이고 진행 상태가 "서류준비중"부터 기표 완료 앞까지인 고객 (기표 완료는 일이 끝난 것이라 보고 안 함, 12-22 숨형).
  *  진행 상태 목록에 "서류준비중"이 없으면 맨 앞(접수) 상태만 빼고 모두 */
 export function isReportTarget(c: Customer, colorKind?: string): boolean {
   const list = statuses();
   const i = list.indexOf(c.status);
   const from = Math.max(1, list.indexOf(statusFor("서류준비중")));
   const bnk = colorKind ? colorKind === "직접" : c.lender.trim().toUpperCase().startsWith("BNK");
-  return bnk && (i >= from || c.status === "기표");
+  return bnk && i >= from && !isDone(c.status);
 }
 
 /** 접수자(첫 줄 괄호)별로 묶기. 아침 보고는 접수자에게 함 (12-22 숨형) */
