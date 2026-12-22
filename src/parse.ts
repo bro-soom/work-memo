@@ -66,8 +66,9 @@ export const CHECK_KEYWORDS: [string, RegExp][] = [
   ["주택소유수", /주택\s*소유/],
 ];
 
-/** 감액승인 줄: "▣ 감액승인 > 후순위 88%이하 5,000 / 8.86%", "감액 >> 후순위 82% 5,000 / 9.08%" (감액등기는 아님) */
-const REDUCED = /^감액\s*(?:승인)?\s*>+\s*(?=.*\d)/;
+/** 감액승인 한도가 적힌 부분: "감액승인"이라는 말이 있으면 줄 앞 표시(▣ □ 날짜 등)와 관계없이 그 뒤를 읽음.
+ *  예 "▣ 감액승인 > 후순위 88%이하 5,000 / 8.86%". 예전 방식 "감액 >> 후순위 82% 5,000"도 읽음 (감액등기는 아님) */
+const reducedPart = (line: string): string => line.match(/감액\s*(?:승인|>+).*$/)?.[0] ?? "";
 
 /** 견적 줄 읽기: "후순위 82% 36,900 / 가용 5,100 / 8.88%", "후순위 88%이하 15,000 / 8.86%" */
 function readQuote(line: string, lender: string): ParsedQuote {
@@ -211,14 +212,14 @@ export function parseNote(body: string): Parsed {
     }
     if (/^[ㅡ\-─—=_@■]{5,}$/.test(line)) continue;
 
-    // 감액승인: 그 금융사의 실제 진행 한도이므로 처음 견적보다 앞에 둠 (□는 아직 안 된 것이라 할 일로만 봄)
-    const red = line.replace(new RegExp(`^[${DONE_MARKS}]\\s*`), "");
-    if (REDUCED.test(red) && (lender || lastLender)) {
+    // 감액승인: 그 금융사의 실제 진행 한도이므로 처음 견적보다 앞에 둠
+    const red = reducedPart(line);
+    if (red && lastLender) {
       const l = lender || lastLender;
       const q: ParsedQuote = { ...readQuote(red, l), reduced: true };
       if (!q.limit_amt) {
         // LTV 없이 금액만: "감액승인 > 5,000 / 8.86%"
-        q.limit_amt = red.match(/>\s*(?:선순위|후순위)?\s*(\d[\d,]{2,})(?!\s*%)/)?.[1] ?? "";
+        q.limit_amt = red.match(/^감액\s*(?:승인)?[\s>:]*(?:선순위|후순위)?\s*(\d[\d,]{2,})(?![\d,.\-/년]|\s*%)/)?.[1] ?? "";
         if (q.limit_amt) {
           q.rate ||= q.ltv;
           q.ltv = "";
@@ -227,7 +228,8 @@ export function parseNote(body: string): Parsed {
       if (q.limit_amt) {
         const at = p.quotes.findIndex((x) => x.lender === l);
         p.quotes.splice(at < 0 ? p.quotes.length : at, 0, q);
-        continue;
+        // □·▣ 줄과 날짜 줄은 아래에서 할 일·이력으로도 그대로 셈
+        if (!DONE_MARKS.includes(line[0]) && !TODO_MARKS.includes(line[0]) && !/^\d/.test(line)) continue;
       }
     }
 
