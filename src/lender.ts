@@ -89,6 +89,11 @@ export async function renameLender(oldName: string, newName: string): Promise<vo
   await getDb().execute("UPDATE lender_aliases SET name = $1 WHERE name = $2", [n, oldName]);
   await getDb().execute("UPDATE customers SET lender = $1 WHERE lender = $2", [n, oldName]);
   await saveAlias(n, n);
+  const short = (await loadShorts()).get(oldName);
+  if (short) {
+    if (!customShort(n)) await setShort(n, short);
+    await setShort(oldName, "");
+  }
   const s = await loadDirect();
   const moved = s.get(oldName);
   if (moved) {
@@ -105,6 +110,7 @@ export const aliasKey = (s: string) => s.toLowerCase().replace(/\s+/g, "");
 /** 통일표 읽기 (작은 표라 매번 새로 읽음: 다른 창에서 고친 것도 바로 반영) */
 export async function loadAliases(): Promise<AliasMap> {
   await loadDirect();
+  await loadShorts();
   const rows = await getDb().select<{ alias: string; name: string }[]>("SELECT alias, name FROM lender_aliases");
   return new Map(rows.map((r) => [r.alias, r.name]));
 }
@@ -139,9 +145,42 @@ export function customerAmount(c: { deal_amt: string; lender: string }, quotes: 
   return amountNum(c.deal_amt) || dealAmount(c.lender, quotes, map);
 }
 
-/** 대시보드처럼 좁은 곳에 쓰는 짧은 이름: OK저축은행 → OK, 하나캐피탈 → 하나캐 */
+/** 숨형이 설정에서 정한 약자 (통일 이름 → 약자). 설정 lender_short에 저장. 정산표에 쓰는 단어와 똑같이 맞추려는 것 (12-22 숨형).
+ *  메모에서 금융사를 알아보는 이름(lender_aliases)과는 따로임 */
+let shorts = new Map<string, string>();
+
+async function loadShorts(): Promise<Map<string, string>> {
+  try {
+    const v = JSON.parse((await getSetting("lender_short")) || "{}");
+    shorts = new Map(Object.entries((v && typeof v === "object" ? v : {}) as Record<string, string>));
+  } catch {
+    /* 저장값이 깨졌으면 지금 값 그대로 */
+  }
+  return shorts;
+}
+
+/** 약자 저장. 비우면 자동 약자로 */
+export async function setShort(name: string, short: string): Promise<void> {
+  const m = await loadShorts();
+  if (short.trim()) m.set(name, short.trim());
+  else m.delete(name);
+  await setSetting("lender_short", JSON.stringify(Object.fromEntries(m)));
+}
+
+export const customShort = (name: string): string => shorts.get(name) ?? "";
+
+/** 숨형이 알려 준 약자. 규칙대로 줄이면 틀리는 것만 */
+const KNOWN_SHORT: Record<string, string> = { BNK캐피탈: "BNK", 애큐온캐피탈: "애캐" };
+
+/** 약자를 따로 정하지 않았을 때: OK저축은행 → OK, 하나캐피탈 → 하나캐 */
+export function autoShort(name: string): string {
+  const n = name.trim();
+  return KNOWN_SHORT[n] ?? n.replace(/(.)저축은행$/, "$1").replace(/(.)캐피탈$/, "$1캐");
+}
+
+/** 프로그램에서 금융사를 줄여 쓸 때의 이름. 모든 화면과 카톡 문구가 이것을 씀 (loadAliases를 한 번 부른 뒤 정확) */
 export function shortLender(name: string): string {
-  return name.trim().replace(/(.)저축은행$/, "$1").replace(/(.)캐피탈$/, "$1캐");
+  return shorts.get(name.trim()) || autoShort(name);
 }
 
 /** 글 안에서 통일표에 있는 금융사 이름을 찾음 (긴 이름 먼저). 영어 이름(OK, SBI)은 앞뒤에 영어 글자가 붙어 있으면 무시 */

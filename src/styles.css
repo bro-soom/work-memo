@@ -805,7 +805,9 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .settings .t td { padding: 3px 8px; font-size: 12.5px; }
 .settings .t.rules input:not([type="checkbox"]) { height: 28px; }
 .settings .t.alias-t tbody td { padding: 2px 8px; }
-.settings .alias-t tbody td:first-child, .settings .alias-t tbody td:nth-child(2) { width: 1%; white-space: nowrap; }
+.settings .alias-t tbody td:first-child, .settings .alias-t tbody td:nth-child(2), .settings .alias-t tbody td:nth-child(3) { width: 1%; white-space: nowrap; }
+.settings .t.alias-t input.short-in { width: 84px; height: 24px; padding: 0 6px; font-weight: 600; }
+.settings .t.alias-t input.short-in::placeholder { font-weight: 400; color: var(--muted); opacity: .8; }
 .settings .alias-t .pds { display: flex; align-items: center; gap: 4px; margin: 1px 2px 3px; }
 .settings .alias-t .pds .mini { padding: 1px 6px; font-size: 11px; }
 .pd-ask { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin: 2px 2px 5px; padding: 5px 8px; border: 1px solid #f0d9a0; border-radius: 6px; background: #fffaf0; font-size: 12px; }

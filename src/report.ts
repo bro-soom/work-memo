@@ -39,8 +39,8 @@ export function groupByPartner(list: Customer[]): [string, Customer[]][] {
   return [...m.entries()];
 }
 
-/** 카톡 문구 머리에 쓰는 금융사 이름: BNK캐피탈 → BNK, 하나캐피탈 → 하나캐 */
-export const headName = (lender: string) => shortLender(lender.trim().replace(/^([A-Za-z]+)캐피탈$/, "$1"));
+/** 카톡 문구 머리에 쓰는 금융사 이름 = 설정의 약자 (BNK캐피탈 → BNK) */
+export const headName = (lender: string) => shortLender(lender);
 
 /** 접수자에게 보낼 카톡 문구. 직접 담당한 금융사마다 "BNK>" 머리를 붙임 (금융사를 못 읽은 건은 지금 담당 금융사로) */
 export function kakaoText(list: Customer[], rules: Rule[]): string {

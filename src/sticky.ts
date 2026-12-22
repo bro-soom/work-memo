@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { normalizeScheduleText, parseSchedule, baseOf, mdLabel } from "./schedule";
 import { stepDate } from "./smemo";
 import { openDb, loadStatuses, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers, allQuotes } from "./db";
-import { loadAliases, customerAmount } from "./lender";
+import { loadAliases, customerAmount, shortLender } from "./lender";
 import {
   COLORS,
   colorOf,
@@ -881,7 +881,7 @@ async function kanbanView(only = 0) {
             const p = parseNote(n.body);
             const name = (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
             const kind = cu ? kindWithColor(cu, n.color) : "";
-            const tag = kind === "중개" ? `<span class="kb-tag" title="중개 · ${esc(cu!.lender)}">${esc(cu!.lender.replace(/(.)(저축은행|캐피탈)$/, "$1") || "중개")}</span>` : "";
+            const tag = kind === "중개" ? `<span class="kb-tag" title="중개 · ${esc(cu!.lender)}">${esc(shortLender(cu!.lender) || "중개")}</span>` : "";
             // 칸 이름과 같은 상태 글은 겹치는 정보라 뺌
             const same = cu?.sub_status.replace(/\s/g, "") === b.title.replace(/\s/g, "");
             const sub = cu?.sub_status && !same ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
