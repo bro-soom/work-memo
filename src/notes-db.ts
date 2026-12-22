@@ -358,6 +358,14 @@ export async function refreshQuotes(): Promise<void> {
   for (const r of rows) await saveQuotes(r.cid, parseNote(r.body));
 }
 
+/** 이름을 "용도증빙"·"용증"으로 잘못 읽었던 고객을 메모에서 다시 읽음 (읽는 방법이 바뀐 뒤 처음 켤 때 한 번) */
+export async function refreshProofNames(): Promise<void> {
+  const rows = await db().select<{ id: number }[]>(
+    "SELECT MAX(n.id) AS id FROM notes n JOIN customers c ON c.id = n.customer_id WHERE c.name IN ('용도증빙', '용증') GROUP BY c.id",
+  );
+  for (const r of rows) await syncNote(r.id);
+}
+
 /** 메모를 읽어 고객 목록·대시보드에 반영. 고객 이름을 못 읽으면 아무것도 바꾸지 않음 */
 export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ parsed: Parsed; customer: Customer | null }> {
   const note = await getNote(noteId);
@@ -457,6 +465,7 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
 export function recognizedText(p: Parsed, c: Customer | null): string {
   if (!p.name || (!p.isCustomer && !c)) return "일반 메모 · 첫 줄에 이름 (소유자) 생년월일을 쓰면 고객으로 정리됩니다";
   const parts = [p.name];
+  if (p.proof) parts.push(p.proof === "대상" ? "용도증빙" : `용도증빙 ${p.proof}`);
   if (p.role) parts.push(p.role);
   if (p.rrn) parts.push(p.rrn.slice(0, 6));
   if (p.phone) parts.push("☎ " + p.phone.slice(-4));

@@ -21,6 +21,8 @@ export interface ParsedHistory {
 
 export interface Parsed {
   tag: string;
+  /** 용도증빙(용증): 첫 줄 앞 표시 □ = 처리중, ▣ = 완료, 표시 없으면 대상 */
+  proof: "" | "대상" | "처리중" | "완료";
   name: string;
   role: string;
   rrn: string;
@@ -89,6 +91,7 @@ const TODO_MARKS = "□☐";
 function empty(): Parsed {
   return {
     tag: "",
+    proof: "",
     name: "",
     role: "",
     rrn: "",
@@ -145,6 +148,20 @@ export function parseHeader(line: string, p: Parsed): void {
   if (tagM) {
     p.tag = tagM[1].trim();
     rest = tagM[2];
+  } else {
+    // "▣ 용도증빙 홍길동 (소유자) …": ] 없이 이름 앞에 쓴 용증·용도증빙도 태그로 (안 그러면 "용도증빙"을 이름으로 읽음)
+    const m = rest.match(new RegExp(`^((?:[${DONE_MARKS}${TODO_MARKS}]\\s*)?(?:용도\\s*증빙|용증)(?:\\s*(?:완료|처리\\s*중))?)(?![가-힣])[\\s,.:>·-]*(.*)$`));
+    if (m) {
+      p.tag = m[1].trim();
+      rest = m[2];
+    }
+  }
+  if (/용도\s*증빙|용증/.test(p.tag)) {
+    const done = DONE_MARKS.includes(p.tag[0]) || /완료/.test(p.tag);
+    const doing = TODO_MARKS.includes(p.tag[0]) || /처리\s*중/.test(p.tag);
+    p.proof = done ? "완료" : doing ? "처리중" : "대상";
+    // "▣ 용도증빙 확인 필요"처럼 이름이 아닌 할 일 줄
+    if (/^(완료|확인|필요|처리|처리중|서류|안내|대상|자료|제출|예정)(?![가-힣])/.test(rest)) return;
   }
   const nameM = rest.match(/^[^가-힣]*([가-힣]{2,4})(?![가-힣])/);
   if (nameM) p.name = nameM[1];

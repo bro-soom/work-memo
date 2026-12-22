@@ -41,7 +41,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
 import { COLOR_KIND, aliasKey, normLender, dealAmount, deleteAlias, getDirectLenders, listAliases, loadAliases, renameLender, saveAlias, setDirect } from "./lender";
-import { refreshLenders, refreshQuotes } from "./notes-db";
+import { refreshLenders, refreshProofNames, refreshQuotes } from "./notes-db";
 import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -2500,6 +2500,7 @@ window.addEventListener("beforeunload", () => {
       try {
         await refreshLenders();
         await refreshQuotes();
+        await refreshProofNames();
         await setSetting("quote_v", "1");
       } catch {
         /* 실패하면 다음에 켤 때 다시 */
