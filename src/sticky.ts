@@ -812,6 +812,38 @@ function clickThrough() {
   later();
 }
 
+/** 금융사 이름표 글자를 알약 한가운데로. 글꼴마다 글자가 위·아래로 치우친 정도가 달라, 실제 글자 높이와 글줄 위치를 재서 맞춤 */
+function centerTags(root: HTMLElement) {
+  const ctx = document.createElement("canvas").getContext("2d");
+  const tags = [...root.querySelectorAll<HTMLElement>(".kb-tag > span")];
+  if (!ctx || !tags.length) return;
+  const cs = getComputedStyle(tags[0]);
+  ctx.font = `${cs.fontWeight} ${parseFloat(cs.fontSize) * 10}px ${cs.fontFamily}`; // 작은 글자는 잰 값이 정수로 뭉개져 10배로 재서 나눔
+  /** 글자 가운데가 글줄(밑선)보다 얼마나 위에 있는지 */
+  const middle = (sample: string) => {
+    const m = ctx.measureText(sample);
+    return (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 20;
+  };
+  const dpr = window.devicePixelRatio || 1;
+  const snap = (v: number) => Math.round(v * dpr) / dpr; // 화면 점에 맞춰 그려지는 자리
+  // 높이가 0인 표시를 잠깐 넣어 밑선 자리를 잼
+  const probes = tags.map((t) => {
+    const p = document.createElement("i");
+    p.style.cssText = "display:inline-block;width:0;height:0";
+    t.append(p);
+    return p;
+  });
+  const moves = tags.map((t, i) => {
+    const box = t.parentElement!.getBoundingClientRect();
+    const want = (snap(box.top) + snap(box.bottom)) / 2 + middle(t.textContent ?? "");
+    return snap(want) - probes[i].getBoundingClientRect().bottom;
+  });
+  tags.forEach((t, i) => {
+    t.textContent = t.textContent; // 표시 빼기
+    t.style.transform = `translateY(${moves[i]}px)`; // top은 1px 단위로만 그려져 transform으로 옮김
+  });
+}
+
 /** 내용 보기 팝업 너비 */
 const PEEK_W = 340;
 /** 같은 줄을 이 시간(ms) 안에 다시 누르면 두 번 누르기로 봄 (12-22 숨형: 0.45초는 너무 빨라서 힘듦) */
@@ -883,7 +915,7 @@ async function kanbanView(only = 0) {
             const kind = cu ? kindWithColor(cu, n.color) : "";
             // 내 담당이 아닌 금융사면 이름표. 자건(빨강)도 다른 금융사로 진행했으면 표시
             const who = kind || "자건";
-            const tag = cu && kind !== "직접" && (kind || cu.lender) ? `<span class="kb-tag" title="${who}${cu.lender ? ` · ${esc(cu.lender)}` : ""}">${esc(shortLender(cu.lender) || who)}</span>` : "";
+            const tag = cu && kind !== "직접" && (kind || cu.lender) ? `<span class="kb-tag" title="${who}${cu.lender ? ` · ${esc(cu.lender)}` : ""}"><span>${esc(shortLender(cu.lender) || who)}</span></span>` : "";
             // 칸 이름과 같은 상태 글은 겹치는 정보라 뺌
             const same = cu?.sub_status.replace(/\s/g, "") === b.title.replace(/\s/g, "");
             const sub = cu?.sub_status && !same ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
@@ -915,6 +947,7 @@ async function kanbanView(only = 0) {
       if (st) c.querySelector(".kb-list")!.scrollTop = st;
     });
     colsEl.scrollLeft = sx;
+    centerTags(colsEl);
   }
   await render();
   clickThrough();

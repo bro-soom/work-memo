@@ -419,6 +419,11 @@ body.sticky.kanban > #app > .bar {
   height: 14px;
   line-height: 14px;
 }
+.kb-tag > span {
+  display: block; /* centerTags가 글꼴에 맞춰 위아래로 옮김 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .kb-r {
   flex: none;
   line-height: 14px;
