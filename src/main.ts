@@ -1847,7 +1847,7 @@ async function renderSettings() {
       </div>
       <div class="card">
         <h2>고객 서류 폴더 위치</h2>
-        <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>차주, 담보제공자 (소개자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: 홍길동, 김영희 (전다연) C-0012)를 붙입니다.</p>
+        <p class="muted">"서류 폴더 열기"를 처음 누르면 이 위치 아래에 <code>차주, 담보제공자 (접수자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: 홍길동, 김영희 (전다연) C-0012)를 붙입니다.</p>
         <div class="row"><input id="base" value="${esc(dir)}" /><button class="mini" data-pick="base">폴더 고르기</button><button id="save-base" class="btn-primary">저장</button></div>
       </div>
       <div class="card">

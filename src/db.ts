@@ -166,12 +166,12 @@ export async function deleteCustomer(id: number): Promise<number[]> {
   return trashCustomer(id);
 }
 
-/** 고객 폴더 이름 (숨형 기존 규칙): "차주, 담보제공자 (소개자)" 예) 홍길동, 김영희 (전다연)
- *  담보제공자·소개자가 없으면 그 부분은 뺍니다. */
+/** 고객 폴더 이름 (숨형 기존 규칙): "차주, 담보제공자 (접수자)" 예) 홍길동, 김영희 (전다연)
+ *  담보제공자·접수자가 없으면 그 부분은 뺍니다. */
 export function folderBaseName(c: Customer): string {
   const name = c.name.trim() || "이름없음";
   const prov = (c.provider || "").trim();
-  const intro = (c.wrapper || c.referrer || "").trim();
+  const intro = (c.partner || "").trim();
   return name + (prov && prov !== name ? `, ${prov}` : "") + (intro ? ` (${intro})` : "");
 }
 
