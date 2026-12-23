@@ -461,7 +461,8 @@ export async function resetManual(customerId: number, key: string): Promise<void
 /** 메모를 읽어 고객 목록·대시보드에 반영. 고객 이름을 못 읽으면 아무것도 바꾸지 않음 */
 export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ parsed: Parsed; customer: Customer | null }> {
   const note = await getNote(noteId);
-  const parsed = parseNote(note?.body ?? "");
+  // 번호가 0보다 작은 메모 = 메모장에서 가져온 옛 메모 (notepad.ts) → 그 메모를 적은 때 기준으로 날짜를 읽음
+  const parsed = parseNote(note?.body ?? "", note && note.id < 0 ? new Date(note.created_at.replace(" ", "T")) : undefined);
   if (!note || !parsed.name || (!parsed.isCustomer && !note.customer_id)) {
     return { parsed, customer: note?.customer_id ? await getCustomer(note.customer_id) : null };
   }
