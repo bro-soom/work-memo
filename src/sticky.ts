@@ -738,7 +738,6 @@ async function boardView(id: number) {
       const v = (titleEl.textContent ?? "").trim() || board.title;
       if (v !== board.title) {
         await updateBoard(id, { title: v });
-        for (const n of await notesOfBoard(id)) await syncNote(n.id);
         notifyChanged("board", id);
       }
       titleEl.textContent = v;
@@ -1095,7 +1094,6 @@ async function kanbanView(only = 0) {
         el.textContent = v;
         if (v !== old) {
           await updateBoard(bid, { title: v });
-          for (const n of await notesOfBoard(bid)) await syncNote(n.id);
           notifyChanged("board", bid);
         }
       },

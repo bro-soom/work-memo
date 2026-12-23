@@ -80,16 +80,16 @@ export interface ColorMismatch {
   autoKind: DealKind;
   lender: string;
 }
-export async function colorMismatch(c: Customer, color: string | undefined, aliases?: AliasMap): Promise<ColorMismatch | null> {
+export async function colorMismatch(c: Customer, color: string | undefined, aliases?: AliasMap, acks?: Record<string, string>): Promise<ColorMismatch | null> {
   const ck = color ? COLOR_KIND[color] : undefined;
   if (!ck) return null;
   const auto = dealKind(c.lender, dealDate(c), aliases);
   if (!auto || auto === ck) return null;
-  const acks = await colorAcks();
-  if (acks[c.id] === `${color}|${c.lender}`) return null;
+  if ((acks ?? (await colorAcks()))[c.id] === `${color}|${c.lender}`) return null;
   return { color: color!, colorKind: ck, autoKind: auto, lender: c.lender };
 }
-async function colorAcks(): Promise<Record<string, string>> {
+/** "색 그대로 두기"를 누른 기록. 여러 고객을 한꺼번에 볼 때는 한 번만 읽어 colorMismatch에 넘김 */
+export async function colorAcks(): Promise<Record<string, string>> {
   try {
     return JSON.parse((await getSetting("color_ack")) || "{}");
   } catch {
@@ -258,6 +258,13 @@ export async function updateBoard(id: number, patch: Partial<Board>): Promise<vo
     ...keys.map((k) => (patch as Record<string, unknown>)[k]),
     id,
   ]);
+  // 칸 이름 = 고객의 "내 메모 상태". 이름을 바꾸면 그 칸 고객들도 한 번에 (가장 새 메모가 이 칸에 있는 고객)
+  if (patch.title !== undefined)
+    await db().execute(
+      `UPDATE customers SET sub_status = $1 WHERE id IN
+         (SELECT n.customer_id FROM notes n WHERE n.board_id = $2 AND n.id = (SELECT MAX(id) FROM notes WHERE customer_id = n.customer_id))`,
+      [patch.title, id],
+    );
   if (keys.some((k) => k === "title" || k === "on_dash" || k === "sort")) await syncStatuses();
 }
 
