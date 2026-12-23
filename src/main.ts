@@ -21,7 +21,7 @@ import {
   getDb,
 } from "./db";
 import type { Rule } from "./db";
-import { reportStatus, myStatus, convert, isReportTarget, groupByPartner, headName, kakaoText, summaryText } from "./report";
+import { reportStatus, boardReport, isReportTarget, groupByPartner, headName, kakaoText, summaryText } from "./report";
 import {
   statuses,
   statusOptions,
@@ -355,9 +355,11 @@ async function renderDash() {
           (daysSince(b.last_contact) ?? 0) - (daysSince(a.last_contact) ?? 0),
       ),
   }));
-  const ruleText = rules.length
-    ? rules.map((r) => `<b>${esc(r.abbr)}</b> → ${esc(r.report)}`).join(", ")
-    : "아직 없음";
+  const ruleText =
+    statuses()
+      .filter((s) => boardReport(s, rules) !== s)
+      .map((s) => `<b>${esc(s)}</b> → ${esc(boardReport(s, rules))}`)
+      .join(", ") || "칸 이름 그대로";
 
   // 기표·자서 일정: 고객 메모에서 읽음 (오늘부터 7일 뒤까지)
   const byId = new Map(all.map((c) => [c.id, c]));
@@ -801,7 +803,7 @@ async function renderDash() {
               ${cs
                 .map(
                   (c) => `<div class="rg-row"><a href="#" data-open="${c.id}">${esc(c.name)}</a>
-                <span class="memo-edit" contenteditable="plaintext-only" spellcheck="false" data-memo="${c.id}" title="눌러서 고치기">${esc(myStatus(c))}</span>${
+                <span class="memo-edit" contenteditable="plaintext-only" spellcheck="false" data-memo="${c.id}" title="눌러서 이 고객의 보고 문구만 고치기 (지우면 칸 이름의 문구로)">${esc(reportStatus(c, rules))}</span>${
                     c.changed_at === now ? `<span class="dot-new" title="오늘 바뀜">●</span>` : ""
                   }</div>`,
                 )
@@ -828,7 +830,7 @@ async function renderDash() {
                 : ""
             }
           </div>
-          <div class="rep-foot"><span class="muted tiny">자동 변환: ${ruleText} · <a href="#" id="to-settings">규칙 설정</a></span>
+          <div class="rep-foot"><span class="muted tiny">보고 문구: ${ruleText} · <a href="#" id="to-settings">문구 설정</a></span>
             <span class="grow"></span><span id="copy-msg" class="saved"></span></div>
         </div>`
             : ""
@@ -1061,7 +1063,7 @@ async function renderDash() {
     go({ kind: "settings" });
   });
 
-  // 내 메모 상태를 고치면(Enter 또는 칸 밖을 누르면 저장) 보고 문구는 자동 변환으로 돌아감
+  // 이 고객의 보고 문구만 고침(Enter 또는 칸 밖을 누르면 저장). 지우거나 칸 이름의 문구와 같게 쓰면 자동으로 돌아감
   $$<HTMLElement>("[data-memo]", content).forEach((el) => {
     el.addEventListener("keydown", (e) => {
       if ((e as KeyboardEvent).key === "Enter") {
@@ -1072,8 +1074,10 @@ async function renderDash() {
     el.addEventListener("blur", async () => {
       const c = targets.find((x) => x.id === Number(el.dataset.memo))!;
       const v = (el.textContent ?? "").trim();
-      if (v === myStatus(c)) return;
-      const patch: Partial<Customer> = { sub_status: v === c.status ? "" : v, report_text: "", changed_at: now };
+      if (v === reportStatus(c, rules)) return;
+      const own = v === boardReport(c.status, rules) ? "" : v;
+      if (own === c.report_text.trim()) return renderDash();
+      const patch: Partial<Customer> = { report_text: own, changed_at: now };
       Object.assign(c, patch);
       await updateCustomer(c.id, patch);
       renderDash();
@@ -1769,9 +1773,8 @@ async function renderDetail(id: number) {
       (s) => `<option ${s === c.status ? "selected" : ""}>${esc(s)}</option>`,
     ).join("")}</select>
     <label class="lab">내 메모 상태 <input name="sub_status" class="in" style="width:130px" value="${esc(c.sub_status)}" /></label>
-    <span class="muted">→</span>
     <label class="lab">보고 문구 <input name="report_text" class="in" style="width:110px" placeholder="${esc(
-      convert(myStatus(c), rules),
+      boardReport(c.status, rules),
     )}" value="${esc(c.report_text)}" /></label>
     <span id="saved" class="saved">저장됨</span>
     <div class="grow"></div>
@@ -1855,12 +1858,14 @@ async function renderDetail(id: number) {
         void moveTo(notes[0].id, to.id);
         return;
       }
+      if (key === "status") patch.report_text = ""; // 상태가 바뀌면 전에 직접 고친 보고 문구는 지움
       queue(patch);
-      if (key === "status") el.setAttribute("style", statusColor(String(val)));
-      if (key === "sub_status" || key === "status") {
-        const tmp = { ...c, ...pending } as Customer;
-        $<HTMLInputElement>('[name="report_text"]').placeholder = convert(myStatus(tmp), rules);
-        if (key === "status") $("#final").textContent = (notes[0] && boardOf(notes[0])?.title) || tmp.status;
+      if (key === "status") {
+        el.setAttribute("style", statusColor(String(val)));
+        const rep = $<HTMLInputElement>('[name="report_text"]');
+        rep.value = "";
+        rep.placeholder = boardReport(String(val), rules);
+        $("#final").textContent = (notes[0] && boardOf(notes[0])?.title) || String(val);
       }
     });
   });
@@ -1975,7 +1980,9 @@ async function renderDetail(id: number) {
     st.setAttribute("style", statusColor(c.status));
     const sub = $<HTMLInputElement>('[name="sub_status"]');
     if (document.activeElement !== sub) sub.value = c.sub_status;
-    $<HTMLInputElement>('[name="report_text"]').placeholder = convert(myStatus(c), rules);
+    const rep = $<HTMLInputElement>('[name="report_text"]');
+    if (document.activeElement !== rep) rep.value = c.report_text;
+    rep.placeholder = boardReport(c.status, rules);
   };
 
   /** 메모를 다른 목록(보드 칸)으로 옮김 → 고객 진행 상태도 그 칸으로 */
@@ -2254,17 +2261,10 @@ async function renderSettings() {
         </table>
         </div>
         <div class="card">
-          <h2>줄임말 → 거래처 보고 문구</h2>
-          <p class="muted">"내 메모 상태"에 왼쪽 말이 있으면, 아침 보고 카톡에서는 오른쪽 말로 바뀝니다.</p>
-          <table class="t rules"><thead><tr><th>내 메모 상태(줄임말)</th><th>거래처 보고 문구</th><th style="width:70px"></th></tr></thead>
-          <tbody id="rules-body"></tbody>
-          <tfoot><tr>
-            <td><input id="new-abbr" placeholder="예: 직견" /></td>
-            <td><input id="new-report" placeholder="예: 서류준비중" /></td>
-            <td><button id="add-rule" class="btn-primary small">추가</button></td>
-          </tr></tfoot>
-        </table>
-          <p class="muted st-line" title="'스티커 메모' 화면 표에서 '보이기'에 체크한 칸이 순서대로 진행 상태가 됩니다">진행 상태(진행 보드의 칸 순서): <b id="st-now"></b></p>
+          <h2>보드 칸 이름 → 보고 문구</h2>
+          <p class="muted">아침 보고 카톡에 칸 이름 대신 쓸 말입니다. 비워 두면 칸 이름 그대로 나갑니다.</p>
+          <table class="t rules"><thead><tr><th style="width:45%">보드 칸 이름</th><th>보고 문구</th></tr></thead>
+          <tbody id="rules-body"></tbody></table>
         </div>
         <div class="card">
           <h2>프로그램</h2>
@@ -2341,34 +2341,23 @@ async function renderSettings() {
       </div>
     </section>`;
 
-  const drawRules = async () => {
-    const rules: Rule[] = await listRules();
-    const body = $("#rules-body");
-    body.innerHTML = rules.length
-      ? rules
-          .map(
-            (r) => `<tr><td>${esc(r.abbr)}</td><td><input data-rule="${esc(r.abbr)}" value="${esc(r.report)}" /></td>
-            <td><button class="mini" data-del-rule="${esc(r.abbr)}">삭제</button></td></tr>`,
-          )
-          .join("")
-      : `<tr><td colspan="3" class="muted">규칙이 없습니다</td></tr>`;
-    $$<HTMLInputElement>("[data-rule]", body).forEach((inp) =>
-      inp.addEventListener("change", async () => {
-        if (!inp.value.trim()) return toast("보고 문구를 입력해 주세요", true);
-        await saveRule(inp.dataset.rule!, inp.value.trim());
-        toast("저장했습니다");
-      }),
-    );
-    $$<HTMLButtonElement>("[data-del-rule]", body).forEach((b) =>
-      b.addEventListener("click", async () => {
-        await deleteRule(b.dataset.delRule!);
-        drawRules();
-      }),
-    );
-  };
-  await drawRules();
-
-  $("#st-now").textContent = statuses().join(" → ");
+  // 보드 칸 이름 → 보고 문구 (맨 끝 칸 = 기표 완료는 보고하지 않아 뺌)
+  const rules: Rule[] = await listRules();
+  const rulesBody = $("#rules-body");
+  rulesBody.innerHTML = statuses()
+    .slice(0, -1)
+    .map(
+      (s) => `<tr><td>${esc(s)}</td><td><input data-rule="${esc(s)}" value="${esc(rules.find((r) => r.abbr === s)?.report ?? "")}" placeholder="${esc(s)}" aria-label="${esc(s)} 보고 문구" /></td></tr>`,
+    )
+    .join("");
+  $$<HTMLInputElement>("[data-rule]", rulesBody).forEach((inp) =>
+    inp.addEventListener("change", async () => {
+      const v = inp.value.trim();
+      if (v) await saveRule(inp.dataset.rule!, v);
+      else await deleteRule(inp.dataset.rule!);
+      toast("저장했습니다");
+    }),
+  );
 
   // 금융사 이름 통일표
   const drawAliases = async () => {
@@ -2631,18 +2620,6 @@ async function renderSettings() {
   };
   fontSel.addEventListener("change", saveFont);
   sizeSel.addEventListener("change", saveFont);
-  const addRule = async () => {
-    const a = $<HTMLInputElement>("#new-abbr");
-    const r = $<HTMLInputElement>("#new-report");
-    if (!a.value.trim() || !r.value.trim()) return toast("두 칸을 모두 입력해 주세요", true);
-    await saveRule(a.value.trim(), r.value.trim());
-    a.value = "";
-    r.value = "";
-    await drawRules();
-    a.focus();
-  };
-  $("#add-rule").addEventListener("click", addRule);
-  $("#new-report").addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && addRule());
   // 자동 백업
   const bkInp = $<HTMLInputElement>("#bk-dir");
   bkInp.value = await backupDir();

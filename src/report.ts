@@ -9,14 +9,14 @@ export function myStatus(c: Customer): string {
   return c.sub_status.trim() || c.status;
 }
 
-/** 줄임말 규칙을 글 안에서 모두 바꿔 줌 (예: "직견" → "서류준비중") */
-export function convert(text: string, rules: Rule[]): string {
-  return rules.reduce((t, r) => (r.abbr ? t.split(r.abbr).join(r.report) : t), text);
+/** 진행 보드 칸 이름 → 설정에서 정한 보고 문구 (안 정했으면 칸 이름 그대로, 12-23 숨형) */
+export function boardReport(status: string, rules: Rule[]): string {
+  return rules.find((r) => r.abbr === status)?.report.trim() || status;
 }
 
-/** 거래처 보고 문구(간단히): 직접 고친 문구가 있으면 그것, 없으면 자동 변환 */
+/** 거래처 보고 문구: 고객별로 직접 고친 문구가 있으면 그것, 없으면 칸 이름의 보고 문구. "내 메모 상태"(직견 등 세부 상태)는 보고하지 않음 */
 export function reportStatus(c: Customer, rules: Rule[]): string {
-  return c.report_text.trim() || convert(myStatus(c), rules);
+  return c.report_text.trim() || boardReport(c.status, rules);
 }
 
 /** 아침 보고 대상: 직접 진행건(kind)이고 진행 상태가 "서류준비중"부터 기표 완료 앞까지인 고객 (기표 완료는 일이 끝난 것이라 보고 안 함, 12-22 숨형).

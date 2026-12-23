@@ -811,7 +811,6 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .al-del { padding: 1px 7px; font-size: 11px; color: var(--muted); }
 .al-del:hover, .pd-ask .mini.danger { color: var(--red); }
 .settings .alias-t .row { margin: 0; flex-wrap: nowrap; }
-.settings .st-line { margin: 8px 0 0; }
 .settings .font-preview { margin-top: 6px; padding: 6px 10px; }
 .more { margin: 2px 0 6px; font-size: 12px; color: var(--muted); }
 .more summary { cursor: pointer; width: max-content; color: var(--blue); }
