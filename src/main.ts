@@ -73,6 +73,7 @@ import {
   customerColors,
   kindWithColor,
   colorMismatch,
+  colorAcks,
   ackColor,
   mismatchText,
   colorForKind,
@@ -274,6 +275,43 @@ async function go(v: View) {
   else await renderSettings();
 }
 
+/** 누르고 있거나 끄는 중 (이때 다시 그리면 잡은 줄이 없어짐) */
+let holding = false;
+document.addEventListener("pointerdown", (e) => (holding = e.button === 0), true);
+for (const k of ["pointerup", "dragend"]) document.addEventListener(k, () => (holding = false), true);
+document.addEventListener("pointermove", (e) => {
+  if (!(e.buttons & 1)) holding = false;
+}, true);
+
+/** 지금 화면을 다시 그리면 하던 일이 끊기는지: 끄는 중, 칸에 글을 쓰는 중, 자동 정리 미리보기를 보는 중 */
+function midWork(): boolean {
+  if (holding || document.querySelector("#m-sort-box:not([hidden])")) return true;
+  const el = document.activeElement;
+  if (!el || !$("#content").contains(el)) return false;
+  if (el.matches("[contenteditable='true']")) return true;
+  if (!(el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.type !== "checkbox")) || el.readOnly) return false;
+  return document.hasFocus() || el.value !== el.defaultValue;
+}
+
+/** 다른 창에서 메모가 바뀌었을 때: 보던 자리(스크롤)와 펼쳐 둔 설명을 그대로 두고 내용만 새로 그림 */
+async function refreshView() {
+  const kind = state.view.kind;
+  const draw = kind === "dash" ? renderDash : kind === "list" ? renderList : kind === "memos" ? renderMemos : null;
+  if (!draw) return;
+  const box = $("#content");
+  const parts = () => [box, ...$$<HTMLElement>(".memo-scroll, .stage-body, .box-scroll, .settle-scroll", box)];
+  const was = parts().map((el) => [el.scrollTop, el.scrollLeft]);
+  const opened = $$<HTMLDetailsElement>("details", box).map((d) => d.open);
+  const help = document.querySelector<HTMLElement>("#m-help-text")?.hidden === false;
+  await draw();
+  if (state.view.kind !== kind) return;
+  $$<HTMLDetailsElement>("details", box).forEach((d, i) => (d.open = opened[i] ?? d.open));
+  if (help) $("#m-help").click();
+  parts().forEach((el, i) => {
+    if (was[i]) [el.scrollTop, el.scrollLeft] = was[i];
+  });
+}
+
 /* ================= 영업 대시보드 ================= */
 
 async function renderDash() {
@@ -467,8 +505,9 @@ async function renderDash() {
   const kindOf = (c: Customer) => kindOfC(c, aliases);
   // 메모 색과 메모 글(진행 금융사)이 어긋나는 고객 → 위에 '색 확인' 카드로 물어봄
   const mismatches: { c: Customer; m: ColorMismatch }[] = [];
+  const acks = await colorAcks();
   for (const c of all) {
-    const m = await colorMismatch(c, noteColors.get(c.id), aliases);
+    const m = await colorMismatch(c, noteColors.get(c.id), aliases, acks);
     if (m) mismatches.push({ c, m });
   }
   // 중개 보고: 진행 중(대시보드 진행 칸에 있는) 중개 건을 접수자별로 (12-23 숨형)
@@ -3218,14 +3257,15 @@ window.addEventListener("beforeunload", () => {
       const typing = document.activeElement && $("#content").contains(document.activeElement) && document.activeElement.matches("textarea,input,select,[contenteditable]");
       if (n && state.view.kind === "dash" && !typing) renderDash();
     }, 10000);
-    // 메모가 바뀌면 지금 보고 있는 화면을 새로 그림 (고객 화면에서 입력 중일 때는 그대로)
+    // 메모가 바뀌면 지금 보고 있는 화면을 새로 그림 (고객 화면은 그대로, 하던 일이 있으면 끝난 뒤에)
     let rt: number | undefined;
+    const refreshSoon = () => {
+      clearTimeout(rt);
+      rt = window.setTimeout(() => (midWork() ? refreshSoon() : void refreshView()), 300);
+    };
     await listen<{ kind: string; id: number }>(CHANGED, (e) => {
       detailNoteChanged?.(e.payload.kind, e.payload.id);
-      clearTimeout(rt);
-      rt = window.setTimeout(() => {
-        if (state.view.kind !== "detail" && state.view.kind !== "settings") go(state.view);
-      }, 300);
+      refreshSoon();
     });
     await listen<{ id: number }>("wm-open-customer", async (e) => {
       const w = getCurrentWindow();
