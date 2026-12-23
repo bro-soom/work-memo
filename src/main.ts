@@ -21,7 +21,8 @@ import {
   getDb,
 } from "./db";
 import type { Rule } from "./db";
-import { reportStatus, myStatus, convert, isReportTarget, groupByPartner, headName, kakaoText, summaryText } from "./report";
+import type { DealKind } from "./lender";
+import { reportStatus, boardReport, autoReport, planDate, isReportTarget, groupByPartner, headName, kakaoText, brokerText, summaryText } from "./report";
 import {
   statuses,
   statusOptions,
@@ -200,8 +201,6 @@ function shell(): void {
 
 /** 아침 보고에서 카톡 문구를 펼쳐 둔 접수자 */
 const reportOpenCard = new Set<string>();
-/** 중개 보고: 마지막으로 넣은 소개자 이름 */
-let brokerWho = "";
 /** 생일 문구: 고객별로 지금 고른 문구 번호 */
 const birthdayPick = new Map<number, number>();
 /** 사후관리 문구 고르기 (키: "고객id:6개월" 또는 "hol") */
@@ -330,13 +329,13 @@ async function renderDash() {
   // 아침 보고
   // 정렬: 대출 절차 역순(기표 예정 → 접수·신용조회). 같은 단계는 이름순
   const rank = (c: Customer) => stageOf(c);
-  const targets = all
-    .filter((c) => isReportTarget(c, kindOfC(c, aliases)))
-    .sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, "ko"));
-  // 접수자 카드도 가장 앞선 단계의 고객이 있는 순서로
-  const groups = groupByPartner(targets).sort(
-    (a, b) => Math.max(...b[1].map(rank)) - Math.max(...a[1].map(rank)) || a[0].localeCompare(b[0], "ko"),
-  );
+  // 접수자별로 묶음. 고객도 접수자 카드도 가장 앞선 단계가 먼저
+  const groupReports = (list: Customer[]) =>
+    groupByPartner([...list].sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, "ko"))).sort(
+      (a, b) => Math.max(...b[1].map(rank)) - Math.max(...a[1].map(rank)) || a[0].localeCompare(b[0], "ko"),
+    );
+  const targets = all.filter((c) => isReportTarget(c, kindOfC(c, aliases)));
+  const groups = groupReports(targets);
   const changedN = targets.filter((c) => c.changed_at === now).length;
 
   const birthdays = all.filter((c) => {
@@ -355,15 +354,47 @@ async function renderDash() {
           (daysSince(b.last_contact) ?? 0) - (daysSince(a.last_contact) ?? 0),
       ),
   }));
-  const ruleText = rules.length
-    ? rules.map((r) => `<b>${esc(r.abbr)}</b> → ${esc(r.report)}`).join(", ")
-    : "아직 없음";
+  const ruleText =
+    statuses()
+      .filter((s) => boardReport(s, rules) !== s)
+      .map((s) => `<b>${esc(s)}</b> → ${esc(boardReport(s, rules))}`)
+      .join(", ") || "칸 이름 그대로";
+
+  // 아침 보고·중개 보고 카드: 접수자마다 한 장. 왼쪽→오른쪽으로 차례로 놓고, 각 줄은 위에서 아래로 빈틈없이
+  const repText = (kind: DealKind, cs: Customer[]) => (kind === "직접" ? kakaoText(cs, rules, planDates) : brokerText(cs, rules, planDates));
+  const repGrid = (kind: DealKind, gs: [string, Customer[]][]) => {
+    const card = ([w, cs]: [string, Customer[]]) => {
+      const key = `${kind}|${w}`;
+      const open = reportOpenCard.has(key);
+      return `<div class="rg ${open ? "open" : ""}">
+              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b><span class="muted thin">${cs.length}</span>
+                <button class="b xs" data-rtoggle="${esc(key)}" title="보낼 카톡 문구 보기" aria-expanded="${open}"><span class="chev sm${open ? " on" : ""}" aria-hidden="true"></span></button>
+                <button class="b xs p" data-rcopy="${esc(key)}">카톡 복사</button></div>
+              ${cs
+                .map(
+                  (c) => `<div class="rg-row"><a href="#" data-open="${c.id}">${esc(c.name)}</a>
+                <span class="memo-edit" contenteditable="plaintext-only" spellcheck="false" data-memo="${c.id}" title="눌러서 이 고객의 보고 문구만 고치기 (지우면 자동 문구로)">${esc(reportStatus(c, rules, planDates))}</span>${
+                    kind === "중개" && c.lender ? `<span class="muted tiny">${esc(headName(c.lender))}</span>` : ""
+                  }${c.changed_at === now ? `<span class="dot-new" title="오늘 바뀜">●</span>` : ""}</div>`,
+                )
+                .join("")}
+              ${open ? `<div class="kk">${esc(repText(kind, cs))}</div>` : ""}</div>`;
+    };
+    if (!gs.length) return `<div class="rep-grid"><div class="empty small" style="padding:8px">보고할 고객이 없습니다</div></div>`;
+    return `<div class="rep-grid">${[0, 1, 2, 3, 4].map((col) => `<div class="rep-col">${gs.filter((_, i) => i % 5 === col).map(card).join("")}</div>`).join("")}</div>`;
+  };
 
   // 기표·자서 일정: 고객 메모에서 읽음 (오늘부터 7일 뒤까지)
   const byId = new Map(all.map((c) => [c.id, c]));
   const noteRows = await getDb().select<{ customer_id: number; body: string; updated_at: string }[]>(
-    "SELECT customer_id, body, updated_at FROM notes WHERE customer_id IS NOT NULL",
+    "SELECT customer_id, body, updated_at FROM notes WHERE customer_id IS NOT NULL ORDER BY board_id IS NULL, id DESC",
   );
+  // 보고에 붙일 자서·기표 예정일: 진행 보드에 있는 메모(없으면 가장 새 메모)에서, 보드에 보이는 날짜와 같은 규칙
+  const planDates = new Map<number, string>();
+  for (const n of noteRows) {
+    const c = byId.get(n.customer_id);
+    if (c && !planDates.has(c.id)) planDates.set(c.id, planDate(c.status, n, c.funded_at));
+  }
   const weekEnd = addDays(now, 7);
   const evSeen = new Set<string>();
   const events: (SchedEvent & { c: Customer })[] = [];
@@ -437,16 +468,8 @@ async function renderDash() {
     const m = await colorMismatch(c, noteColors.get(c.id), aliases);
     if (m) mismatches.push({ c, m });
   }
-  // 중개 보고: 진행 중(대시보드 진행 칸에 있는) 중개 건을 소개자 이름으로 골라 "고객 - 상태 (금융사)"로
-  const brokerAll = staged.filter((x) => x.st < LAST).map((x) => x.c).filter((c) => kindOf(c) === "중개");
-  const whoOf = (c: Customer) => (c.wrapper || c.referrer).trim() || "(소개자 없음)";
-  const brokerWhos = [...new Set(brokerAll.map(whoOf))].sort((a, b) => a.localeCompare(b, "ko"));
-  const brokerList = brokerWho.trim()
-    ? brokerAll
-        .filter((c) => whoOf(c).includes(brokerWho.trim()))
-        .sort((a, b) => stageOf(b) - stageOf(a) || a.name.localeCompare(b.name, "ko"))
-    : [];
-  const brokerText = brokerList.map((c) => `${c.name} - ${reportStatus(c, rules)} (${c.lender})`).join("\n");
+  // 중개 보고: 진행 중(대시보드 진행 칸에 있는) 중개 건을 접수자별로 (12-23 숨형)
+  const brokerGroups = groupReports(staged.filter((x) => x.st < LAST).map((x) => x.c).filter((c) => kindOf(c) === "중개"));
   const won = (n: number) => n.toLocaleString("ko-KR");
   // 만원 → "1억 4,000만" / "2억" / "9,800만" (딱 떨어지는 억은 "만"을 붙이지 않음)
   const eok = (n: number) => (n >= 10000 ? `${Math.floor(n / 10000)}억${n % 10000 ? ` ${won(n % 10000)}만` : ""}` : `${won(n)}만`);
@@ -785,50 +808,11 @@ async function renderDash() {
           <span class="grow"></span><button class="b xs" id="copy-all" ${groups.length ? "" : "disabled"}>전체 요약 복사</button></div>
         ${
           repOpen
-            ? `<div class="rep-grid">${
-                groups.length
-                  ? [0, 1, 2, 3, 4]
-                      .map(
-                        (col) =>
-                          `<div class="rep-col">${groups
-                            .filter((_, gi) => gi % 5 === col) // 왼쪽→오른쪽으로 차례로 놓고, 각 줄은 위에서 아래로 빈틈없이
-                            .map(([w, cs]) => {
-                        const open = reportOpenCard.has(w);
-                        return `<div class="rg ${open ? "open" : ""}">
-              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b><span class="muted thin">${cs.length}</span>
-                <button class="b xs" data-rtoggle="${esc(w)}" title="보낼 카톡 문구 보기" aria-expanded="${open}"><span class="chev sm${open ? " on" : ""}" aria-hidden="true"></span></button>
-                <button class="b xs p" data-rcopy="${esc(w)}">카톡 복사</button></div>
-              ${cs
-                .map(
-                  (c) => `<div class="rg-row"><a href="#" data-open="${c.id}">${esc(c.name)}</a>
-                <span class="memo-edit" contenteditable="plaintext-only" spellcheck="false" data-memo="${c.id}" title="눌러서 고치기">${esc(myStatus(c))}</span>${
-                    c.changed_at === now ? `<span class="dot-new" title="오늘 바뀜">●</span>` : ""
-                  }</div>`,
-                )
-                .join("")}
-              ${open ? `<div class="kk">${esc(kakaoText(cs, rules))}</div>` : ""}</div>`;
-                            })
-                            .join("")}</div>`,
-                      )
-                      .join("")
-                  : `<div class="empty small" style="padding:8px">보고할 고객이 없습니다</div>`
-              }</div>
-          <div class="broker">
-            <div class="broker-h"><b>중개 보고</b><span class="chip j-chip">중개</span>
-              <input id="broker-who" class="in" list="broker-whos" placeholder="소개자 이름 (예: 김래퍼)" value="${esc(brokerWho)}" autocomplete="off" />
-              <datalist id="broker-whos">${brokerWhos.map((w) => `<option value="${esc(w)}"></option>`).join("")}</datalist>
-              ${brokerWhos.map((w) => `<button class="b xs${w === brokerWho ? " on" : ""}" data-bwho="${esc(w)}">${esc(w)} <span class="muted">${brokerAll.filter((c) => whoOf(c) === w).length}</span></button>`).join("")}
-              ${brokerWhos.length ? "" : `<span class="muted tiny">진행 중인 중개 건이 없습니다</span>`}
-              <span class="grow"></span><button class="b xs p" id="broker-copy" ${brokerList.length ? "" : "disabled"}>카톡 복사</button></div>
-            ${
-              brokerWho.trim()
-                ? brokerList.length
-                  ? `<div class="kk">${esc(brokerText)}</div>`
-                  : `<div class="muted tiny" style="padding:4px 2px">"${esc(brokerWho)}" 소개자의 진행 중인 중개 건이 없습니다</div>`
-                : ""
-            }
-          </div>
-          <div class="rep-foot"><span class="muted tiny">자동 변환: ${ruleText} · <a href="#" id="to-settings">규칙 설정</a></span>
+            ? `${repGrid("직접", groups)}
+          <div class="broker"><div class="broker-h"><b>중개 보고 · 접수자별</b><span class="chip j-chip">중개</span>
+            <span class="muted thin">접수자 ${brokerGroups.length}명 · 고객 ${brokerGroups.reduce((n, [, cs]) => n + cs.length, 0)}명</span></div>
+          ${repGrid("중개", brokerGroups)}</div>
+          <div class="rep-foot"><span class="muted tiny">보고 문구: ${ruleText} · <a href="#" id="to-settings">문구 설정</a></span>
             <span class="grow"></span><span id="copy-msg" class="saved"></span></div>
         </div>`
             : ""
@@ -943,38 +927,15 @@ async function renderDash() {
       renderDash();
     }),
   );
-  // 중개 보고: 소개자 이름 넣기 / 이름 단추 / 복사 (접수 이력에도 기록)
-  const bw = $<HTMLInputElement>("#broker-who", content);
-  bw?.addEventListener("keydown", (e) => {
-    if ((e as KeyboardEvent).key === "Enter") {
-      brokerWho = bw.value;
-      renderDash();
-    }
-  });
-  bw?.addEventListener("change", () => {
-    brokerWho = bw.value;
-    renderDash();
-  });
-  $$<HTMLButtonElement>("[data-bwho]", content).forEach((b) =>
-    b.addEventListener("click", () => {
-      brokerWho = brokerWho === b.dataset.bwho ? "" : b.dataset.bwho!;
-      renderDash();
-    }),
-  );
-  $<HTMLButtonElement>("#broker-copy", content)?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    await copyText(brokerText);
-    for (const c of brokerList) await addHistoryOnce(c.id, now, `중개 보고 (${whoOf(c)}): ${reportStatus(c, rules)} (${c.lender})`);
-    btn.textContent = "복사됨";
-    setTimeout(() => (btn.textContent = "카톡 복사"), 1500);
-  });
   // 카톡 복사: 그 접수자에게 보낼 문구를 바로 복사 (접수 이력에도 기록)
   $$<HTMLButtonElement>("[data-rcopy]", content).forEach((b) =>
     b.addEventListener("click", async () => {
-      const g = groups.find(([w]) => w === b.dataset.rcopy);
+      const [kind, ...rest] = b.dataset.rcopy!.split("|") as [DealKind, ...string[]];
+      const g = (kind === "직접" ? groups : brokerGroups).find(([w]) => w === rest.join("|"));
       if (!g) return;
-      await copyText(kakaoText(g[1], rules));
-      for (const c of g[1]) await addHistoryOnce(c.id, now, `아침 보고 (${g[0]}): ${reportStatus(c, rules)}`);
+      await copyText(repText(kind, g[1]));
+      for (const c of g[1])
+        await addHistoryOnce(c.id, now, kind === "직접" ? `아침 보고 (${g[0]}): ${reportStatus(c, rules, planDates)}` : `중개 보고 (${g[0]}): ${reportStatus(c, rules, planDates)}${c.lender ? ` (${headName(c.lender)})` : ""}`);
       b.textContent = "복사됨";
       setTimeout(() => (b.textContent = "카톡 복사"), 1500);
     }),
@@ -1061,7 +1022,7 @@ async function renderDash() {
     go({ kind: "settings" });
   });
 
-  // 내 메모 상태를 고치면(Enter 또는 칸 밖을 누르면 저장) 보고 문구는 자동 변환으로 돌아감
+  // 이 고객의 보고 문구만 고침(Enter 또는 칸 밖을 누르면 저장). 지우거나 칸 이름의 문구와 같게 쓰면 자동으로 돌아감
   $$<HTMLElement>("[data-memo]", content).forEach((el) => {
     el.addEventListener("keydown", (e) => {
       if ((e as KeyboardEvent).key === "Enter") {
@@ -1070,17 +1031,19 @@ async function renderDash() {
       }
     });
     el.addEventListener("blur", async () => {
-      const c = targets.find((x) => x.id === Number(el.dataset.memo))!;
+      const c = all.find((x) => x.id === Number(el.dataset.memo))!;
       const v = (el.textContent ?? "").trim();
-      if (v === myStatus(c)) return;
-      const patch: Partial<Customer> = { sub_status: v === c.status ? "" : v, report_text: "", changed_at: now };
+      if (v === reportStatus(c, rules, planDates)) return;
+      const own = v === autoReport(c.status, rules, planDates.get(c.id)) ? "" : v;
+      if (own === c.report_text.trim()) return renderDash();
+      const patch: Partial<Customer> = { report_text: own, changed_at: now };
       Object.assign(c, patch);
       await updateCustomer(c.id, patch);
       renderDash();
     });
   });
   $<HTMLButtonElement>("#copy-all")?.addEventListener("click", async () => {
-    await copyText(summaryText(groups));
+    await copyText(summaryText(groups, rules, planDates));
     $("#copy-msg").textContent = "복사됨";
   });
 }
@@ -1744,6 +1707,8 @@ async function renderDetail(id: number) {
   const boardOptions = (n: (typeof notes)[number]) =>
     `<option value="">목록 없음</option>` +
     allBoards.map((b) => `<option value="${b.id}" ${b.id === n.board_id ? "selected" : ""}>${esc(b.title)}</option>`).join("");
+  /** 자동 보고 문구 (예정일 포함) */
+  const repAuto = (status: string) => autoReport(status, rules, notes[0] ? planDate(status, notes[0], c.funded_at) : "");
   const dealTags = () => dealTag(kindWithColor(c, notes[0]?.color)) + ownTag(c, notes[0]?.color);
 
   const stickyHtml = (n: (typeof notes)[number], i: number) => {
@@ -1769,10 +1734,7 @@ async function renderDetail(id: number) {
       (s) => `<option ${s === c.status ? "selected" : ""}>${esc(s)}</option>`,
     ).join("")}</select>
     <label class="lab">내 메모 상태 <input name="sub_status" class="in" style="width:130px" value="${esc(c.sub_status)}" /></label>
-    <span class="muted">→</span>
-    <label class="lab">보고 문구 <input name="report_text" class="in" style="width:110px" placeholder="${esc(
-      convert(myStatus(c), rules),
-    )}" value="${esc(c.report_text)}" /></label>
+    <label class="lab">보고 문구 <input name="report_text" class="in" style="width:140px" placeholder="${esc(repAuto(c.status))}" value="${esc(c.report_text)}" /></label>
     <span id="saved" class="saved">저장됨</span>
     <div class="grow"></div>
     <button class="b p" id="open-note">메모 열기</button>
@@ -1855,12 +1817,14 @@ async function renderDetail(id: number) {
         void moveTo(notes[0].id, to.id);
         return;
       }
+      if (key === "status") patch.report_text = ""; // 상태가 바뀌면 전에 직접 고친 보고 문구는 지움
       queue(patch);
-      if (key === "status") el.setAttribute("style", statusColor(String(val)));
-      if (key === "sub_status" || key === "status") {
-        const tmp = { ...c, ...pending } as Customer;
-        $<HTMLInputElement>('[name="report_text"]').placeholder = convert(myStatus(tmp), rules);
-        if (key === "status") $("#final").textContent = (notes[0] && boardOf(notes[0])?.title) || tmp.status;
+      if (key === "status") {
+        el.setAttribute("style", statusColor(String(val)));
+        const rep = $<HTMLInputElement>('[name="report_text"]');
+        rep.value = "";
+        rep.placeholder = repAuto(String(val));
+        $("#final").textContent = (notes[0] && boardOf(notes[0])?.title) || String(val);
       }
     });
   });
@@ -1975,7 +1939,9 @@ async function renderDetail(id: number) {
     st.setAttribute("style", statusColor(c.status));
     const sub = $<HTMLInputElement>('[name="sub_status"]');
     if (document.activeElement !== sub) sub.value = c.sub_status;
-    $<HTMLInputElement>('[name="report_text"]').placeholder = convert(myStatus(c), rules);
+    const rep = $<HTMLInputElement>('[name="report_text"]');
+    if (document.activeElement !== rep) rep.value = c.report_text;
+    rep.placeholder = repAuto(c.status);
   };
 
   /** 메모를 다른 목록(보드 칸)으로 옮김 → 고객 진행 상태도 그 칸으로 */
@@ -2254,17 +2220,10 @@ async function renderSettings() {
         </table>
         </div>
         <div class="card">
-          <h2>줄임말 → 거래처 보고 문구</h2>
-          <p class="muted">"내 메모 상태"에 왼쪽 말이 있으면, 아침 보고 카톡에서는 오른쪽 말로 바뀝니다.</p>
-          <table class="t rules"><thead><tr><th>내 메모 상태(줄임말)</th><th>거래처 보고 문구</th><th style="width:70px"></th></tr></thead>
-          <tbody id="rules-body"></tbody>
-          <tfoot><tr>
-            <td><input id="new-abbr" placeholder="예: 직견" /></td>
-            <td><input id="new-report" placeholder="예: 서류준비중" /></td>
-            <td><button id="add-rule" class="btn-primary small">추가</button></td>
-          </tr></tfoot>
-        </table>
-          <p class="muted st-line" title="'스티커 메모' 화면 표에서 '보이기'에 체크한 칸이 순서대로 진행 상태가 됩니다">진행 상태(진행 보드의 칸 순서): <b id="st-now"></b></p>
+          <h2>보드 칸 이름 → 보고 문구</h2>
+          <p class="muted">아침 보고 카톡에 칸 이름 대신 쓸 말입니다. 비워 두면 칸 이름 그대로 나갑니다.</p>
+          <table class="t rules"><thead><tr><th style="width:45%">보드 칸 이름</th><th>보고 문구</th></tr></thead>
+          <tbody id="rules-body"></tbody></table>
         </div>
         <div class="card">
           <h2>프로그램</h2>
@@ -2341,34 +2300,23 @@ async function renderSettings() {
       </div>
     </section>`;
 
-  const drawRules = async () => {
-    const rules: Rule[] = await listRules();
-    const body = $("#rules-body");
-    body.innerHTML = rules.length
-      ? rules
-          .map(
-            (r) => `<tr><td>${esc(r.abbr)}</td><td><input data-rule="${esc(r.abbr)}" value="${esc(r.report)}" /></td>
-            <td><button class="mini" data-del-rule="${esc(r.abbr)}">삭제</button></td></tr>`,
-          )
-          .join("")
-      : `<tr><td colspan="3" class="muted">규칙이 없습니다</td></tr>`;
-    $$<HTMLInputElement>("[data-rule]", body).forEach((inp) =>
-      inp.addEventListener("change", async () => {
-        if (!inp.value.trim()) return toast("보고 문구를 입력해 주세요", true);
-        await saveRule(inp.dataset.rule!, inp.value.trim());
-        toast("저장했습니다");
-      }),
-    );
-    $$<HTMLButtonElement>("[data-del-rule]", body).forEach((b) =>
-      b.addEventListener("click", async () => {
-        await deleteRule(b.dataset.delRule!);
-        drawRules();
-      }),
-    );
-  };
-  await drawRules();
-
-  $("#st-now").textContent = statuses().join(" → ");
+  // 보드 칸 이름 → 보고 문구 (맨 끝 칸 = 기표 완료는 보고하지 않아 뺌)
+  const rules: Rule[] = await listRules();
+  const rulesBody = $("#rules-body");
+  rulesBody.innerHTML = statuses()
+    .slice(0, -1)
+    .map(
+      (s) => `<tr><td>${esc(s)}</td><td><input data-rule="${esc(s)}" value="${esc(rules.find((r) => r.abbr === s)?.report ?? "")}" placeholder="${esc(s)}" aria-label="${esc(s)} 보고 문구" /></td></tr>`,
+    )
+    .join("");
+  $$<HTMLInputElement>("[data-rule]", rulesBody).forEach((inp) =>
+    inp.addEventListener("change", async () => {
+      const v = inp.value.trim();
+      if (v) await saveRule(inp.dataset.rule!, v);
+      else await deleteRule(inp.dataset.rule!);
+      toast("저장했습니다");
+    }),
+  );
 
   // 금융사 이름 통일표
   const drawAliases = async () => {
@@ -2631,18 +2579,6 @@ async function renderSettings() {
   };
   fontSel.addEventListener("change", saveFont);
   sizeSel.addEventListener("change", saveFont);
-  const addRule = async () => {
-    const a = $<HTMLInputElement>("#new-abbr");
-    const r = $<HTMLInputElement>("#new-report");
-    if (!a.value.trim() || !r.value.trim()) return toast("두 칸을 모두 입력해 주세요", true);
-    await saveRule(a.value.trim(), r.value.trim());
-    a.value = "";
-    r.value = "";
-    await drawRules();
-    a.focus();
-  };
-  $("#add-rule").addEventListener("click", addRule);
-  $("#new-report").addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && addRule());
   // 자동 백업
   const bkInp = $<HTMLInputElement>("#bk-dir");
   bkInp.value = await backupDir();
