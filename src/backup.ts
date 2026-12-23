@@ -28,6 +28,11 @@ export function listBackups(dir: string): Promise<BackupFile[]> {
   return invoke<BackupFile[]>("backup_list", { dir });
 }
 
+/** 백업 파일 하나를 완전히 지움 (휴지통으로 가지 않음) */
+export function deleteBackup(dir: string, name: string): Promise<void> {
+  return invoke<void>("backup_delete", { dir, name });
+}
+
 const pad = (n: number) => String(n).padStart(2, "0");
 function localStamp(d = new Date()): { stamp: string; text: string; day: string } {
   const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
