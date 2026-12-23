@@ -1085,6 +1085,7 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
         c.provider && c.provider !== c.name ? ` <span class="muted">(${esc(c.provider)})</span>` : ""
       }`,
   },
+  phone: { label: "연락처", cell: (c) => esc(c.phone) },
   partner: { label: "접수자", cell: (c) => esc(partnerText(c)) },
   status: { label: "진행 상태", cell: (c) => chip(c.status) },
   sub: { label: "내 메모 상태", cell: (c) => esc(c.sub_status) },
@@ -1115,6 +1116,7 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
 /** 정렬에 쓰는 값. 비어 있으면("" 또는 0) 어느 방향이든 맨 아래로 */
 const SORT_VAL: Record<string, (c: Customer, kind: string) => string | number> = {
   name: (c) => c.name,
+  phone: (c) => c.phone,
   partner: (c) => (partnerText(c) === "-" ? "" : partnerText(c)),
   // 글자순이 아니라 진행 순서대로. 진행 칸에 없는 상태(부결·보류 등)는 그 뒤에 이름끼리 모음
   status: (c) => (c.status ? `${statuses().indexOf(c.status) + 1 || 999} ${c.status}` : ""),
@@ -1145,7 +1147,63 @@ async function listColOrder(): Promise<string[]> {
     /* 저장값이 깨졌으면 기본 순서 */
   }
   const order = saved.filter((k) => keys.includes(k));
-  return [...order, ...keys.filter((k) => !order.includes(k))];
+  const all = [...order, ...keys.filter((k) => !order.includes(k))];
+  // 전에 칸 순서를 저장해 둔 PC에서도 새로 생긴 연락처는 맨 끝이 아니라 이름 옆에
+  if (!order.includes("phone")) {
+    all.splice(all.indexOf("phone"), 1);
+    all.splice(all.indexOf("name") + 1, 0, "phone");
+  }
+  return all;
+}
+
+/** 숨긴 칸. 이름은 누구 줄인지 알아야 하므로 숨길 수 없음 */
+async function listHidden(): Promise<Set<string>> {
+  try {
+    const v = JSON.parse((await getSetting("list_hidden")) || "[]");
+    return new Set<string>(Array.isArray(v) ? v.filter((k) => k !== "name") : []);
+  } catch {
+    return new Set(); // 저장값이 깨졌으면 모두 띄움
+  }
+}
+
+/** 머리글 우클릭 메뉴: 체크된 칸만 표에 띄움. 여러 칸을 이어서 고를 수 있게 바깥을 누르거나 ESC로 닫음 */
+function colMenu(x: number, y: number, order: string[], hidden: Set<string>): void {
+  document.querySelector(".col-menu")?.remove();
+  const m = document.createElement("div");
+  m.className = "col-menu";
+  m.innerHTML = `<div class="hd">띄울 칸</div>${order
+    .map(
+      (k) =>
+        `<label><input type="checkbox" value="${k}"${hidden.has(k) ? "" : " checked"}${k === "name" ? " disabled" : ""}>${LIST_COLS[k].label}</label>`,
+    )
+    .join("")}`;
+  document.body.appendChild(m);
+  m.style.left = Math.max(2, Math.min(x, window.innerWidth - m.offsetWidth - 2)) + "px";
+  m.style.top = Math.max(2, Math.min(y, window.innerHeight - m.offsetHeight - 2)) + "px";
+  m.addEventListener("contextmenu", (e) => e.preventDefault());
+  m.addEventListener("change", async (e) => {
+    const box = e.target as HTMLInputElement;
+    if (box.checked) hidden.delete(box.value);
+    else {
+      hidden.add(box.value);
+      if (state.sort?.k === box.value) state.sort = null; // 안 보이는 칸으로 정렬된 채 남지 않게
+    }
+    await setSetting("list_hidden", JSON.stringify([...hidden]));
+    if (state.view.kind === "list") await renderList();
+  });
+  const close = (e: Event) => {
+    if (e instanceof KeyboardEvent ? e.key !== "Escape" : m.contains(e.target as Node)) return;
+    m.remove();
+    ["pointerdown", "keydown", "wheel"].forEach((t) => window.removeEventListener(t, close, true));
+    if (!(e instanceof PointerEvent) || e.button !== 0) return;
+    // 메뉴를 닫으려고 누른 것이므로 그 자리의 고객 열기·정렬은 하지 않음
+    e.stopPropagation();
+    const eat = (ev: Event) => ev.stopPropagation();
+    window.addEventListener("click", eat, { capture: true, once: true });
+    window.addEventListener("pointerup", () => setTimeout(() => window.removeEventListener("click", eat, true)), { once: true });
+  };
+  ["pointerdown", "keydown", "wheel"].forEach((t) => window.addEventListener(t, close, true));
+  m.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus({ preventScroll: true });
 }
 
 /** 고객 목록 칸 너비(px). 한 번도 안 바꿨으면 비어 있고, 그때는 내용에 맞춰 자동 */
@@ -1190,7 +1248,9 @@ async function renderList() {
       return desc ? -r : r;
     });
   }
-  const order = await listColOrder();
+  const fullOrder = await listColOrder(); // 숨긴 칸까지 모두
+  const hidden = await listHidden();
+  const order = fullOrder.filter((k) => !hidden.has(k));
   const widths = await listColWidths();
   const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
   // 고객이 수천 명이어도 바로 뜨게 앞쪽 줄만 먼저 그리고, 아래로 내리면 이어서 그림 (다시 그릴 땐 보던 데까지)
@@ -1217,7 +1277,7 @@ async function renderList() {
       <thead><tr>${order
         .map(
           (k, i) =>
-            `<th data-col="${k}" tabindex="0" title="누르면 정렬 (▲ ▼ 원래대로) · 끌면 칸 옮기기"${
+            `<th data-col="${k}" tabindex="0" title="누르면 정렬 (▲ ▼ 원래대로) · 끌면 칸 옮기기 · 우클릭하면 칸 띄우기/숨기기"${
               state.sort?.k === k ? ` aria-sort="${state.sort.desc ? "descending" : "ascending"}"` : ""
             }${i === order.length - 1 ? ' class="last"' : ""}>${LIST_COLS[k].label}<i class="so" aria-hidden="true">${
               state.sort?.k === k ? (state.sort.desc ? "▼" : "▲") : "↕"
@@ -1312,6 +1372,11 @@ async function renderList() {
   });
   // 머리글: 누르면 정렬, 끌면 칸 옮기기.
   // 윈도우 관리 창에서는 브라우저 기본 끌기(draggable)가 막힐 수 있어 마우스 움직임을 직접 따라감
+  $("table.list thead").addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    const me = e as MouseEvent;
+    colMenu(me.clientX, me.clientY, fullOrder, hidden);
+  });
   const ths = $$<HTMLTableCellElement>("th[data-col]");
   const sortBy = async (k: string) => {
     const first = DESC_FIRST.includes(k);
@@ -1356,9 +1421,9 @@ async function renderList() {
         if (ev.type === "pointercancel") return;
         if (!moving) return void (await sortBy(k));
         if (!to) return;
-        const next = order.filter((x) => x !== k);
+        const next = fullOrder.filter((x) => x !== k); // 숨긴 칸의 자리도 지킴
         next.splice(next.indexOf(to.k) + (to.after ? 1 : 0), 0, k);
-        if (next.join() === order.join()) return;
+        if (next.join() === fullOrder.join()) return;
         await setSetting("list_cols", JSON.stringify(next));
         await renderList();
       };
