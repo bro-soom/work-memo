@@ -96,5 +96,16 @@ export function magnet(root: HTMLElement) {
     return spot;
   };
 
-  return { pull, clear };
+  /** 놓은 자리에 바로 옮겨 놓음 (저장을 기다리지 않음). 다른 창에서 온 줄·새 글은 다시 그릴 때까지 붙은 줄을 그대로 둠 */
+  const land = () => {
+    const from = lifted === null ? null : root.querySelector<HTMLElement>("li.lifted");
+    if (from && slot?.isConnected) {
+      slot.replaceWith(from);
+      from.classList.remove("lifted");
+    }
+    slot = null;
+    lifted = null;
+  };
+
+  return { pull, clear, land };
 }

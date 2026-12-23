@@ -900,7 +900,14 @@ async function kanbanView(only = 0) {
   });
   void preparePeekWindow().catch(() => {});
 
+  // 끌거나 이름을 쓰는 중에 보드를 다시 그리면 잡고 있던 줄이 없어져 옮기기가 취소됨 (12-23 숨형: 여러 명을 빠르게 옮기면 되돌아감)
+  // → 그동안과 옮긴 것을 저장하는 동안에는 그리지 않고, 끝난 뒤 한 번에 그림
+  let pressed = false; // 줄·칸 머리를 누르고 있거나 끄는 중
+  let saving = 0; // 아직 저장 중인 옮기기 수
+  const busy = () => pressed || saving > 0 || !!colsEl.querySelector('.kb-new, [contenteditable="true"]');
+  let drawing = 0;
   async function render() {
+    const my = ++drawing;
     const all = await listBoards();
     // 떼어 낸 칸은 보드에서 빼고 자기 창에만
     const boards = only ? all.filter((b) => b.id === only) : all.filter((b) => !b.detached);
@@ -911,6 +918,8 @@ async function kanbanView(only = 0) {
     const quotes = new Map<number, Awaited<ReturnType<typeof allQuotes>>>();
     for (const q of await allQuotes()) quotes.set(q.customer_id, [...(quotes.get(q.customer_id) ?? []), q]);
     const lists = await Promise.all(boards.map((b) => notesOfBoard(b.id)));
+    if (my !== drawing) return; // 더 나중에 시작한 그리기가 있으면 옛 내용으로 덮지 않음
+    if (busy()) return rerender();
     const total = lists.reduce((n, l) => n + l.length, 0);
     titleEl.textContent = `진행 보드 · ${total}명`;
     const keepScroll = new Map([...colsEl.querySelectorAll<HTMLElement>(".kb-col")].map((c) => [c.dataset.bid, c.querySelector(".kb-list")!.scrollTop]));
@@ -960,13 +969,41 @@ async function kanbanView(only = 0) {
     colsEl.scrollLeft = sx;
     centerTags(colsEl);
   }
+  let rt: number | undefined;
+  function rerender() {
+    clearTimeout(rt);
+    rt = window.setTimeout(() => (busy() ? rerender() : void render()), 80);
+  }
   await render();
   clickThrough();
-  let rt: number | undefined;
-  const rerender = () => {
-    clearTimeout(rt);
-    rt = window.setTimeout(render, 80);
-  };
+  // 옮기기 저장은 놓은 순서대로 하나씩. 다 끝나면 다른 창에 한 번만 알림
+  let saves: Promise<boolean> = Promise.resolve(true);
+  /** 돌려주는 값: 저장됐는지 */
+  function saveInOrder(fn: () => Promise<unknown>): Promise<boolean> {
+    saving++;
+    saves = saves
+      .then(fn)
+      .then(() => true)
+      .catch((err) => {
+        toast(`옮기지 못했습니다: ${String(err)}`);
+        return false;
+      })
+      .finally(() => {
+        if (--saving) return;
+        notifyChanged("all");
+        rerender();
+      });
+    return saves;
+  }
+  colsEl.addEventListener("pointerdown", (e) => {
+    const t = e.target as HTMLElement;
+    pressed = e.button === 0 && !t.closest(".kb-grip, button") && !!t.closest("li[data-id], .kb-head");
+  });
+  document.addEventListener("pointerup", () => (pressed = false), true);
+  // 창 밖에서 손을 떼어 알림을 못 받은 경우
+  document.addEventListener("pointermove", (e) => {
+    if (!(e.buttons & 1)) pressed = false;
+  }, true);
 
   /** 내용 보기 팝업을 띄울 화면 좌표: 줄의 오른쪽 끝에 맞춰 왼쪽으로 펼침 (12-22 숨형). 화면 왼쪽을 넘으면 화면 끝에 맞춤 */
   async function rowScreen(li: HTMLElement) {
@@ -1037,11 +1074,11 @@ async function kanbanView(only = 0) {
 
   async function newNoteIn(bid: number) {
     const nid = await createNote({ board_id: bid });
-    notifyChanged("all");
     await render();
     const li = colsEl.querySelector<HTMLElement>(`li[data-id="${nid}"]`);
     if (li) await openAtRow(li);
     else await openNoteWindow(nid);
+    notifyChanged("all");
   }
 
   function renameCol(el: HTMLElement) {
@@ -1214,13 +1251,12 @@ async function kanbanView(only = 0) {
     if (!spot) return;
     if (!p.done) return spot.col.classList.add("over-col");
     const title = spot.col.querySelector(".kb-t")?.textContent ?? "";
-    await moveNote(p.id, spot.boardId, spot.beforeId).finally(mag.clear);
-    notifyChanged("all");
+    mag.land();
+    if (!(await saveInOrder(() => moveNote(p.id, spot.boardId, spot.beforeId)))) return;
     await emitTo(`note-${p.id}`, "wm-sticky-dropped", { id: p.id, title }).catch(() => {});
   });
   let dragKind: "note" | "col" | "" = "";
   let dragNote: number | null = null;
-  let landing = false; // 놓은 뒤 저장하고 다시 그릴 때까지 붙은 줄을 그대로 보여 줌
   // ⠿(보드 옮기기)를 잡고 끌 때는 칸 순서 바꾸기가 시작되지 않게
   let gripDown = false;
   colsEl.addEventListener("mousedown", (e) => (gripDown = !!(e.target as HTMLElement).closest(".kb-grip")), true);
@@ -1247,9 +1283,14 @@ async function kanbanView(only = 0) {
   colsEl.addEventListener("dragend", () => {
     colsEl.querySelectorAll(".dragging").forEach((x) => x.classList.remove("dragging"));
     clearOver();
-    if (!landing) mag.clear();
+    mag.clear();
+    pressed = false;
     dragKind = "";
     dragNote = null;
+  });
+  // 붙은 줄이 끼어들어 마우스 밑의 것이 바뀐 순간에 놓아도 받음 (안 받으면 빈 칸 제목 바로 아래에 놓을 때 되돌아감)
+  colsEl.addEventListener("dragenter", (e) => {
+    if (dragKind !== "col" && mag.pull(e.clientX, e.clientY, dragNote)) e.preventDefault();
   });
   colsEl.addEventListener("dragover", (e) => {
     if (dragKind !== "col") {
@@ -1264,7 +1305,7 @@ async function kanbanView(only = 0) {
   });
   // 보드 밖으로 나가면 떼어 냄
   colsEl.addEventListener("dragleave", (e) => {
-    if (!landing && !colsEl.contains(e.relatedTarget as Node | null)) mag.clear();
+    if (!colsEl.contains(e.relatedTarget as Node | null)) mag.clear();
   });
   colsEl.addEventListener("drop", async (e) => {
     const text = e.dataTransfer?.getData("text/plain") ?? "";
@@ -1290,23 +1331,16 @@ async function kanbanView(only = 0) {
     const spot = mag.pull(e.clientX, e.clientY, nid);
     if (!spot) return;
     e.preventDefault();
-    landing = true;
-    try {
-      if (nid !== null) await moveNote(nid, spot.boardId, spot.beforeId);
-      else if (text.trim()) {
+    mag.land();
+    colsEl.querySelectorAll<HTMLElement>(".kb-col[data-bid]").forEach((c) => (c.querySelector(".kb-n")!.textContent = String(c.querySelectorAll("li[data-id]").length)));
+    if (nid !== null) void saveInOrder(() => moveNote(nid, spot.boardId, spot.beforeId));
+    else if (text.trim())
+      void saveInOrder(async () => {
         const made = await createNote({ board_id: spot.boardId, body: text.trim() });
         if (spot.beforeId) await moveNote(made, spot.boardId, spot.beforeId);
-        await syncNote(made);
-      }
-      await render();
-      notifyChanged("all");
-    } finally {
-      landing = false;
-      // 다시 그리면서 끌던 줄이 없어져 dragend가 오지 않을 수 있음
-      dragKind = "";
-      dragNote = null;
-      mag.clear();
-    }
+        else await syncNote(made);
+      });
+    else rerender(); // 글이 아닌 것을 놓음 → 붙은 줄만 치움
   });
 
   // 칸 추가: 맨 끝에 이름 쓰는 칸
@@ -1344,6 +1378,7 @@ async function kanbanView(only = 0) {
 
   document.querySelector("#kb-min")!.addEventListener("click", () => win.minimize());
   document.querySelector("#close")!.addEventListener("click", async () => {
+    await saves; // 옮긴 것을 다 저장한 뒤 닫음
     // 떼어 낸 칸 창은 닫기만 (다음에 진행 보드를 열 때 같은 자리에 다시 열림)
     if (!only) await setSetting("kanban_open", "0");
     await win.destroy();
