@@ -497,10 +497,7 @@ async function noteView(id: number) {
     }
   });
 
-  document.querySelector("#more")!.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    menu(r.left, r.bottom, [
+  const moreItems = (): Parameters<typeof menu>[2] => [
       {
         label: "고객 정보 화면에서 보기",
         run: async () => {
@@ -523,6 +520,28 @@ async function noteView(id: number) {
           await win.destroy();
         },
       },
+    ];
+  document.querySelector("#more")!.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menu(r.left, r.bottom, moreItems());
+  });
+
+  // 제목줄 우클릭: 브라우저 기본 메뉴 대신 메모 기능 메뉴
+  const press = (sel: string) => () => document.querySelector<HTMLButtonElement>(sel)!.click();
+  document.querySelector(".bar")!.addEventListener("contextmenu", (e) => {
+    const me = e as MouseEvent;
+    me.preventDefault();
+    me.stopPropagation();
+    menu(me.clientX, me.clientY, [
+      { label: "새 메모", run: press("#new") },
+      { label: "고객 서류 폴더 열기", run: press("#folder") },
+      { label: "메모 색 바꾸기", run: press("#color") },
+      { label: `${onTop ? "● " : ""}항상 위에 두기`, run: press("#pin") },
+      "-",
+      ...moreItems(),
+      "-",
+      { label: "메모 닫기", run: press("#close") },
     ]);
   });
 
