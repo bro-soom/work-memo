@@ -53,8 +53,7 @@ import {
   customerBoards,
   updateBoard,
   createBoard,
-  notesOfBoard,
-  notesWithoutBoard,
+  memosByStatus,
   openNotes,
   createNote,
   deleteNote,
@@ -88,6 +87,8 @@ import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, m
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
 import { importSmemo, importedCount as smemoImported, pyoDate, scanSmemo, smemoDir, undoSmemo } from "./smemo";
 import type { Plan as SmemoPlan } from "./smemo";
+import { importText, scanText, textImported, undoText } from "./notepad";
+import type { TextPlan } from "./notepad";
 import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras, LK_DEFAULT, localKeys, saveLocalKeys, localComboOf, RESERVED_KEYS } from "./extras";
 import type { LocalKeys } from "./extras";
 import { loadUiFont, saveUiFont, uiFontSettings, UI_SCALES } from "./uifont";
@@ -102,6 +103,8 @@ const state = {
   deal: "전체" as "전체" | "직접" | "중개" | "자건",
   /** 고객 목록 정렬: 머리글을 눌러 고름. null = 기본 순서 */
   sort: null as { k: string; desc: boolean } | null,
+  /** 스티커 메모 화면에서 고른 진행 상태 (보드 칸 id 또는 none·etc, 빈 값 = 맨 앞) */
+  memoSel: "",
 };
 
 /** [직접]/[중개] 꼬리표 */
@@ -1227,6 +1230,13 @@ async function renderList() {
   const order = await listColOrder();
   const widths = await listColWidths();
   const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
+  // 고객이 수천 명이어도 바로 뜨게 앞쪽 줄만 먼저 그리고, 아래로 내리면 이어서 그림 (다시 그릴 땐 보던 데까지)
+  let shown = Math.min(rows.length, Math.max(200, $$("[data-row]").length));
+  const rowsHtml = (from: number, to: number) =>
+    rows
+      .slice(from, to)
+      .map((c) => `<tr data-row="${c.id}">${order.map((k) => `<td class="c-${k}">${LIST_COLS[k].cell(c)}</td>`).join("")}</tr>`)
+      .join("");
   setTop("고객 목록", `${all.length}명 중 ${rows.length}명${state.query ? ` · "${state.query}"` : ""}`);
   $("#content").innerHTML = `
     <div class="filterbar">${["전체", ...statuses()]
@@ -1253,7 +1263,7 @@ async function renderList() {
         .join("")}</tr></thead>
       <tbody>${
         rows.length
-          ? rows.map((c) => `<tr data-row="${c.id}">${order.map((k) => `<td class="c-${k}">${LIST_COLS[k].cell(c)}</td>`).join("")}</tr>`).join("")
+          ? rowsHtml(0, shown)
           : `<tr><td colspan="${order.length}" class="empty">찾는 고객이 없습니다</td></tr>`
       }</tbody>
     </table>`;
@@ -1271,9 +1281,24 @@ async function renderList() {
     }),
   );
   // 줄 어디를 눌러도 고객 화면으로
-  $$<HTMLTableRowElement>("[data-row]").forEach((tr) =>
-    tr.addEventListener("click", () => go({ kind: "detail", id: Number(tr.dataset.row) })),
-  );
+  const body = $<HTMLElement>("table.list tbody");
+  body.addEventListener("click", (e) => {
+    const tr = (e.target as HTMLElement).closest<HTMLElement>("[data-row]");
+    if (tr) go({ kind: "detail", id: Number(tr.dataset.row) });
+  });
+  if (shown < rows.length) {
+    const more = new IntersectionObserver(
+      (hits) => {
+        if (!hits.some((h) => h.isIntersecting)) return;
+        more.disconnect();
+        body.insertAdjacentHTML("beforeend", rowsHtml(shown, shown + 300));
+        shown += 300;
+        if (shown < rows.length) more.observe(body.lastElementChild!);
+      },
+      { rootMargin: "1500px" },
+    );
+    more.observe(body.lastElementChild!);
+  }
   // 머리글 오른쪽 경계: 끌면 너비 조절, 두 번 누르면 내용에 맞춤
   $$<HTMLElement>("th[data-col] .rz").forEach((rz) => {
     const th = rz.closest<HTMLTableCellElement>("th")!;
@@ -1441,65 +1466,57 @@ async function renderMemos() {
     (a, b) => (b.on_dash !== 0 ? 1 : 0) - (a.on_dash !== 0 ? 1 : 0),
   );
   const dashIds = boards.filter((b) => b.on_dash !== 0).map((b) => b.id);
-  const counts = await Promise.all(boards.map((b) => notesOfBoard(b.id)));
-  const loose = await notesWithoutBoard();
-  setTop("스티커 메모", `목록 ${boards.length}개 · 목록 없는 메모 ${loose.length}개`);
+  const groups = await memosByStatus(boards);
+  const rowsOf = (k: string) => groups.get(k) ?? [];
+  // 왼쪽 표의 줄: 진행 상태(순서대로) → 상태와 관계없는 칸 → 상태 없는 고객 → 고객이 아닌 메모
+  const names = new Map<string, string>([...boards.map((b): [string, string] => [String(b.id), b.title]), ["none", "상태 없음"], ["etc", "일반 메모"]]);
+  if (!names.has(state.memoSel)) state.memoSel = [...names.keys()][0];
+  setTop("스티커 메모", `진행 상태 ${dashIds.length}개`);
   $("#content").innerHTML = `
-    <section class="page">
+    <section class="page memos">
       <div class="card">
         <div class="memo-actions">
           <button class="btn-primary" id="m-new">+ 새 고객 메모</button>
-          <input id="m-board-name" placeholder="새 목록 이름 (예: 신용조회 중)" />
-          <button class="btn" id="m-new-board">+ 새 목록</button>
-          <div class="grow"></div>
           <button class="btn" id="m-kanban">진행 보드 열기</button>
           <button class="btn" id="m-front">열린 메모 모두 앞으로</button>
+          <div class="grow"></div>
+          <button class="memo-help" id="m-help" aria-expanded="false" aria-controls="m-help-text">메모 쓰는 법</button>
         </div>
-        <p class="muted small" style="margin:10px 0 0">
-          메모 첫 줄에 <b>태그] 이름 (소유자) 생년월일 단독소유 (거래처)</b> 순서로 쓰면 고객 목록·대시보드에 자동으로 정리됩니다.
-          □ 줄을 두 번 누르면 ▣ 로 바뀝니다. 목록은 '진행 보드' 한 창에 칸으로 보입니다. 고객 줄을 한 번 누르면 내용, 두 번 누르면 그 자리에 스티커가 펼쳐집니다. 줄·칸은 끌어서 순서를 바꿉니다.
-        </p>
+        <ul class="memo-tips" id="m-help-text" hidden>
+          <li><b>첫 줄</b> 태그] 이름 (소유자) 생년월일 단독소유 (접수자) 순서로 쓰면 고객 목록·대시보드에 자동으로 정리됩니다.</li>
+          <li><b>체크</b> □ 줄을 두 번 누르면 ▣ 로 바뀝니다.</li>
+          <li><b>진행 보드</b> 고객 줄을 한 번 누르면 내용, 두 번 누르면 그 자리에 스티커가 펼쳐집니다. 줄·칸은 끌어서 순서를 바꿉니다.</li>
+        </ul>
       </div>
-      <div class="card flush">
-        <p class="muted small" style="margin:12px 14px 4px"><b>보이기에 체크한 칸이 곧 진행 상태입니다.</b> 칸 이름 = 상태 이름, 순서 1 = 새 고객 기본, 맨 끝 = 기표 완료(월 정산). 스티커를 칸에 넣으면 그 고객 상태가 칸 이름으로 바뀝니다. 줄을 끌어 순서를 바꾸고, 칸 이름은 진행 보드에서 바꿉니다. 체크 안 한 칸(참고사항 등)은 상태와 관계없는 칸입니다.</p>
-        <table class="t">
-          <thead><tr><th style="width:34%">목록</th><th style="width:40%">진행 상태 (대시보드에 보이기 · 순서)</th><th>고객 수</th></tr></thead>
-          <tbody>${
-            boards.length
-              ? boards
-                  .map(
-                    (b, i) => `<tr${b.on_dash !== 0 ? ` data-dashrow="${b.id}"` : ""}>
-              <td><span class="swatch-dot" style="background:${colorOf(b.color).bar}"></span>${esc(b.title)}</td>
-              <td><label class="sw"><input type="checkbox" data-bdash="${b.id}" ${b.on_dash !== 0 ? "checked" : ""} /> 보이기</label>${
-                b.on_dash !== 0
-                  ? ` <span class="dash-ord"><b>${dashIds.indexOf(b.id) + 1}</b><span class="grip" title="줄을 잡고 위아래로 끌어 순서 바꾸기">⠿</span>${dashIds.indexOf(b.id) === 0 ? `<span class="muted small"> 새 고객 기본</span>` : ""}${dashIds.indexOf(b.id) === dashIds.length - 1 ? `<span class="muted small"> 기표 완료 (월 정산)</span>` : ""}</span>`
-                  : ""
-              }</td>
-              <td>${counts[i].length}명</td>
-            </tr>`,
-                  )
-                  .join("")
-              : `<tr><td colspan="3" class="empty">목록이 없습니다. 위에서 새 목록을 만드세요.</td></tr>`
-          }</tbody>
-        </table>
-      </div>
-      <div class="card flush">
-        <div class="card-head" style="padding:12px 14px 0"><h2>목록 없는 메모</h2></div>
-        <table class="t">
-          <tbody>${
-            loose.length
-              ? loose
-                  .map(
-                    (n) => `<tr>
-              <td>${esc(firstLine(n.body)) || `<span class="muted">(빈 메모)</span>`}</td>
-              <td class="muted small" style="width:20%">${esc(n.updated_at.slice(0, 16))}</td>
-              <td style="width:16%"><button class="mini" data-open-note="${n.id}">띄우기</button></td>
-            </tr>`,
-                  )
-                  .join("")
-              : `<tr><td class="empty">없습니다</td></tr>`
-          }</tbody>
-        </table>
+      <div class="memo-split">
+        <div class="card flush">
+          <table class="t memo-t" id="m-status">
+            <thead><tr><th class="ord">순서</th><th>진행 상태</th><th class="show">보이기</th><th class="num">메모</th></tr></thead>
+            <tbody>${[...names]
+              .map(([k, name]) => {
+                const b = boards.find((x) => String(x.id) === k);
+                const i = b ? dashIds.indexOf(b.id) : -1;
+                const hint = i < 0 ? "" : i === 0 ? "새 고객 기본" : i === dashIds.length - 1 ? "월 정산" : "";
+                return `<tr data-msel="${k}"${i >= 0 ? ` data-dashrow="${k}"` : ""}>
+              <td class="ord">${i >= 0 ? `<b>${i + 1}</b><span class="grip" title="줄을 잡고 위아래로 끌어 순서 바꾸기">⠿</span>` : ""}</td>
+              <td><button class="memo-pick">${b ? `<span class="swatch-dot" style="background:${colorOf(b.color).bar}"></span>` : ""}${esc(name)}</button>${hint ? ` <span class="muted small">${hint}</span>` : ""}</td>
+              <td class="show">${b ? `<input type="checkbox" data-bdash="${b.id}" aria-label="${esc(name)} 보이기" ${i >= 0 ? "checked" : ""} />` : ""}</td>
+              <td class="num">${rowsOf(k).length}</td>
+            </tr>`;
+              })
+              .join("")}</tbody>
+          </table>
+          <div class="memo-add">
+            <button class="memo-help" id="m-add">+ 진행 상태 추가</button>
+            <form id="m-add-form" hidden>
+              <input id="m-board-name" placeholder="진행 상태 이름" aria-label="진행 상태 이름" />
+              <button class="btn">추가</button>
+              <button type="button" class="btn" id="m-add-cancel">취소</button>
+            </form>
+          </div>
+          <details class="more"><summary>자세히</summary><p><b>보이기에 체크한 칸이 곧 진행 상태입니다.</b> 칸 이름 = 상태 이름, 순서 1 = 새 고객 기본, 맨 끝 = 기표 완료(월 정산). 스티커를 칸에 넣으면 그 고객 상태가 칸 이름으로 바뀝니다. 줄을 끌어 순서를 바꾸고, 칸 이름은 진행 보드에서 바꿉니다. 체크 안 한 칸(참고사항 등)은 상태와 관계없는 칸입니다. <b>상태 없음</b>은 칸에 넣은 적 없는 고객, <b>일반 메모</b>는 고객이 아닌 메모입니다. 메모가 여러 개인 고객은 한 줄로 셉니다.</p></details>
+        </div>
+        <div class="card flush" id="m-list"></div>
       </div>
       <div class="card flush" id="trash">
         <div class="card-head" style="padding:12px 14px 0"><h2>휴지통</h2><span class="muted small">지운 메모·고객은 ${TRASH_DAYS}일 동안 보관된 뒤 자동으로 완전히 지워집니다</span></div>
@@ -1521,6 +1538,46 @@ async function renderMemos() {
         </table>
       </div>
     </section>`;
+  // 오른쪽: 고른 진행 상태의 메모
+  const drawMemos = () => {
+    const rows = rowsOf(state.memoSel);
+    $$<HTMLElement>("[data-msel]").forEach((tr) => {
+      const on = tr.dataset.msel === state.memoSel;
+      tr.classList.toggle("sel", on);
+      $(".memo-pick", tr).setAttribute("aria-pressed", String(on));
+    });
+    const box = $("#m-list");
+    box.innerHTML = `
+      <div class="memo-head"><h2>${esc(names.get(state.memoSel)!)}</h2><span class="muted small">${rows.length}개</span></div>
+      <div class="memo-scroll"><table class="t memo-t"><tbody>${
+        rows.length
+          ? rows
+              .map(
+                ({ note: n, count }) => `<tr>
+              <td class="line" title="${esc(firstLine(n.body))}">${esc(firstLine(n.body)) || `<span class="muted">(빈 메모)</span>`}</td>
+              <td class="act">${count > 1 ? `<button class="mini" data-cust="${n.customer_id}" title="고객 화면에서 메모 모두 보기">메모 ${count}개</button>` : ""}</td>
+              <td class="when muted small">${esc(n.updated_at.slice(0, 16))}</td>
+              <td class="act"><button class="mini" data-open-note="${n.id}">띄우기</button></td>
+            </tr>`,
+              )
+              .join("")
+          : `<tr><td class="empty">메모가 없습니다</td></tr>`
+      }</tbody></table></div>`;
+    $$<HTMLButtonElement>("[data-open-note]", box).forEach((b) =>
+      b.addEventListener("click", () => openNoteWindow(Number(b.dataset.openNote))),
+    );
+    $$<HTMLButtonElement>("[data-cust]", box).forEach((b) =>
+      b.addEventListener("click", () => go({ kind: "detail", id: Number(b.dataset.cust) })),
+    );
+  };
+  drawMemos();
+  $$<HTMLElement>("[data-msel]").forEach((tr) =>
+    tr.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement).closest("input")) return;
+      state.memoSel = tr.dataset.msel!;
+      drawMemos();
+    }),
+  );
   // 대시보드 진행 칸 순서: 줄을 끌어서 바꿈 (위 = 대시보드 왼쪽)
   dragRows($$<HTMLElement>("tr[data-dashrow]"), (tr) => tr.dataset.dashrow!, async (keys) => {
     const ids = keys.map(Number);
@@ -1567,7 +1624,7 @@ async function renderMemos() {
   const addBoard = async () => {
     const name = $<HTMLInputElement>("#m-board-name").value.trim();
     if (!name) {
-      toast("목록 이름을 먼저 쓰세요", true);
+      toast("진행 상태 이름을 먼저 쓰세요", true);
       $<HTMLInputElement>("#m-board-name").focus();
       return;
     }
@@ -1576,18 +1633,32 @@ async function renderMemos() {
     await openKanbanWindow();
     await renderMemos();
   };
-  $("#m-new-board").addEventListener("click", addBoard);
+  // 진행 상태 추가: 누르면 그 자리에 이름 칸이 열림
+  const showAdd = (on: boolean) => {
+    $("#m-add").hidden = on;
+    $("#m-add-form").hidden = !on;
+    if (on) $("#m-board-name").focus();
+    else $<HTMLInputElement>("#m-board-name").value = "";
+  };
+  $("#m-add").addEventListener("click", () => showAdd(true));
+  $("#m-add-cancel").addEventListener("click", () => showAdd(false));
+  $("#m-add-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    void addBoard();
+  });
   $("#m-board-name").addEventListener("keydown", (e) => {
-    if ((e as KeyboardEvent).key === "Enter") addBoard();
+    if ((e as KeyboardEvent).key === "Escape") showAdd(false);
+  });
+  $("#m-help").addEventListener("click", () => {
+    const tips = $("#m-help-text");
+    tips.hidden = !tips.hidden;
+    $("#m-help").setAttribute("aria-expanded", String(!tips.hidden));
   });
   $("#m-front").addEventListener("click", async () => {
     const n = await showAllStickies();
     toast(n ? `메모 ${n}개를 앞으로 가져왔습니다` : "열린 메모가 없습니다");
   });
   $("#m-kanban").addEventListener("click", () => openKanbanWindow());
-  $$<HTMLButtonElement>("[data-open-note]").forEach((b) =>
-    b.addEventListener("click", () => openNoteWindow(Number(b.dataset.openNote))),
-  );
 }
 
 /** 프로그램을 켤 때: 지난번에 띄워 둔 목록·메모를 같은 자리에 다시 띄움 */
@@ -2260,6 +2331,13 @@ async function renderSettings() {
         <div id="sm-msg" class="muted sm-msg"></div>
           <details class="more"><summary>자세히</summary><p>한 메모에 ㅡㅡㅡ 아래로 쌓인 지난 건(1차·2차…)은 건마다 메모를 따로 만들어 한 고객에 붙입니다. 색은 직접 건 노랑, 중개 건 보라로 칠합니다. 이번 달 진행 건(이력 날짜가 이번 달이거나 이번 달에 고친 메모, 부결·취소 제외)은 이력의 마지막 단계(접수·심사·승인·자서·기표)에 맞는 진행 보드 칸에 넣습니다. 다시 가져오면 Smemo에서 고친 메모만 고치고, 이 프로그램에서 고친 메모는 건드리지 않습니다.</p></details>
         </div>
+        <div class="card">
+          <h2>메모장 가져오기</h2>
+          <p class="muted">메모장 파일(.txt)에 적어 둔 고객을 한 명씩 나눠 고객 목록과 스티커 메모로 옮깁니다. 원본은 고치지 않고, 가져오기 전에 자동으로 백업합니다.</p>
+          <div class="row"><button id="np-pick" class="btn-primary small">파일 고르기</button><button id="np-go" class="btn-primary small" disabled>가져오기</button><button id="np-undo" class="mini">가져온 것 모두 지우기</button><input id="np-file" type="file" accept=".txt,.stf,text/plain" multiple hidden /></div>
+          <div id="np-msg" class="muted sm-msg"></div>
+          <details class="more"><summary>자세히</summary><p>■■■■■이나 @@@@@ 줄을 고객 사이 경계로 봅니다. 한 고객 안에서 ㅡㅡㅡ 아래로 쌓인 지난 건은 건마다 메모를 나눕니다. 이름과 전화번호(또는 식별번호 13자리)가 같은 고객이 이미 있으면 고객 정보는 그대로 두고 지난 메모로만 붙입니다. 옛 자료라 진행 보드에는 넣지 않습니다. 이력에 '기표'가 있으면 기표완료 고객이 됩니다. 날짜가 없는 글의 메모 날짜는 파일에서 바로 앞 고객의 날짜로 어림합니다(접수일은 비워 둠). 같은 파일을 다시 골라도 새로 적거나 고친 글만 가져옵니다.</p></details>
+        </div>
       </div>
     </section>`;
 
@@ -2814,6 +2892,91 @@ async function renderSettings() {
       delete btn.dataset.sure;
       btn.textContent = "가져온 것 모두 지우기";
       btn.disabled = false;
+      await showDone();
+    });
+  }
+  // 메모장 가져오기
+  {
+    const msg = $("#np-msg");
+    const file = $<HTMLInputElement>("#np-file");
+    const pick = $<HTMLButtonElement>("#np-pick");
+    const goBtn = $<HTMLButtonElement>("#np-go");
+    const undo = $<HTMLButtonElement>("#np-undo");
+    let plan: TextPlan | null = null;
+    const busy = (on: boolean) => {
+      pick.disabled = undo.disabled = on;
+      goBtn.disabled = on || !plan?.items.length;
+    };
+    const showDone = async () => {
+      const d = await textImported();
+      msg.textContent = d.items ? `지금까지 메모장에서 가져온 글 ${d.items}개 → 스티커 메모 ${d.notes}개 (마지막 ${d.last})` : "아직 가져온 적이 없습니다";
+    };
+    await showDone();
+    pick.addEventListener("click", () => file.click());
+    file.addEventListener("change", async () => {
+      const picked = [...(file.files ?? [])];
+      file.value = ""; // 같은 파일을 다시 골라도 읽게
+      if (!picked.length) return;
+      plan = null;
+      busy(true);
+      msg.textContent = "파일 읽는 중…";
+      try {
+        const files = await Promise.all(picked.map(async (f) => ({ name: f.name, mtime: f.lastModified, bytes: new Uint8Array(await f.arrayBuffer()) })));
+        plan = await scanText(files);
+        const p = plan;
+        const skip = [p.same ? `이미 있는 글 ${p.same}` : "", p.editedHere ? `프로그램에서 고친 메모 ${p.editedHere}` : ""].filter(Boolean);
+        msg.innerHTML =
+          `${esc(p.files.join(", "))}<br>나눈 글 <b>${p.total}</b>개 · 고객 <b>${p.customer}</b> · 고객으로 못 알아본 글 <b>${p.other.length}</b>` +
+          `<br>가져올 글 <b>${p.items.length}</b>개 (새로 ${p.fresh} · 파일에서 고친 것 ${p.changed}) → 스티커 메모 <b>${p.notes}</b>개` +
+          (p.known ? `<br>이미 프로그램에 있는 고객 <b>${p.known}</b>건은 고객 정보를 바꾸지 않고 지난 메모로만 붙입니다` : "") +
+          (p.noDate ? `<br>날짜를 못 찾은 글 <b>${p.noDate}</b>개` : "") +
+          (skip.length ? `<br>건너뜀: ${esc(skip.join(" · "))}` : "") +
+          (p.other.length
+            ? `<details class="more"><summary>고객으로 못 알아본 글 보기</summary><p>고객 연결 없이 메모로만 가져옵니다. 첫 줄:<br>${p.other.map((t) => esc(t.slice(0, 60))).join("<br>")}</p></details>`
+            : "");
+      } catch (err) {
+        plan = null;
+        msg.textContent = "읽지 못했습니다: " + String(err);
+      }
+      busy(false);
+    });
+    goBtn.addEventListener("click", async () => {
+      if (!plan) return;
+      const p = plan;
+      plan = null;
+      busy(true);
+      try {
+        msg.textContent = "가져오기 전에 백업 중…";
+        await runBackup();
+        const r = await importText(p, (d, t) => (msg.textContent = `가져오는 중… ${d} / ${t}`));
+        notifyChanged("all");
+        toast(`메모장 글 ${r.items}개를 가져왔습니다 (스티커 메모 ${r.notes}개 · 새 고객 ${r.customers}명)`);
+        await showDone();
+      } catch (err) {
+        msg.textContent = "가져오다 멈췄습니다: " + String(err) + " (파일을 다시 고르면 이어서 가져옵니다)";
+      }
+      busy(false);
+    });
+    undo.addEventListener("click", async () => {
+      if (!undo.dataset.sure) {
+        undo.dataset.sure = "1";
+        undo.textContent = "정말 지울까요? 한 번 더 누르세요";
+        return;
+      }
+      plan = null;
+      busy(true);
+      try {
+        await runBackup();
+        const r = await undoText();
+        for (const id of r.notes) notifyChanged("note-deleted", id);
+        notifyChanged("all");
+        toast(`메모장에서 가져온 스티커 메모 ${r.notes.length}개와 고객 ${r.customers}명을 지웠습니다`);
+      } catch (err) {
+        toast("지우지 못했습니다: " + String(err), true);
+      }
+      delete undo.dataset.sure;
+      undo.textContent = "가져온 것 모두 지우기";
+      busy(false);
       await showDone();
     });
   }

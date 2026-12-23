@@ -25,7 +25,7 @@ interface SmemoScan {
   files: SmemoFile[];
   listed: string[] | null;
 }
-interface Tracked {
+export interface Tracked {
   file: string;
   hash: string;
   note_ids: string;
@@ -33,6 +33,9 @@ interface Tracked {
 }
 
 const db = () => getDb();
+
+/** 메모장에서 가져온 글(notepad.ts)도 같은 표에 적으므로, Smemo 것만 고름 */
+const ONLY_SMEMO = "file NOT LIKE 'txt:%'";
 
 export async function smemoDir(): Promise<string> {
   return (await getSetting("smemo_dir")) || DEFAULT_SMEMO_DIR;
@@ -74,7 +77,7 @@ export function splitRounds(text: string): string[] {
 }
 
 /** 바뀜 확인용 짧은 지문 (FNV-1a) */
-function hashOf(s: string): string {
+export function hashOf(s: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
@@ -84,7 +87,7 @@ function hashOf(s: string): string {
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
-function localTime(d: Date): string {
+export function localTime(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 /** 메모를 처음 만든 때: 파일 이름이 날짜(yyyymmdd[hhmmss])로 시작하면 그 날짜, 아니면 고친 때 */
@@ -97,7 +100,7 @@ export function createdOf(name: string, mtime: number): string {
   return localTime(new Date(mtime || Date.now()));
 }
 
-function colorOfRound(body: string, aliases: AliasMap): string {
+export function colorOfRound(body: string, aliases: AliasMap): string {
   const p = parseNote(body);
   return dealKind(pickLender(p, aliases), p.received_at, aliases) === "중개" ? "purple" : "yellow";
 }
@@ -239,7 +242,7 @@ interface Item {
 export async function scanSmemo(dir: string): Promise<Plan> {
   const scan = await invoke<SmemoScan>("smemo_scan", { dir });
   const listed = scan.listed ? new Set(scan.listed.map((s) => s.replace(/\.stf$/i, ""))) : null;
-  const tracked = new Map((await db().select<Tracked[]>("SELECT * FROM smemo_files")).map((t) => [t.file, t]));
+  const tracked = new Map((await db().select<Tracked[]>(`SELECT * FROM smemo_files WHERE ${ONLY_SMEMO}`)).map((t) => [t.file, t]));
   const plan: Plan = {
     dir,
     total: scan.files.length,
@@ -306,7 +309,7 @@ export async function scanSmemo(dir: string): Promise<Plan> {
   return plan;
 }
 
-const idsOf = (t: Tracked): number[] => {
+export const idsOf = (t: Tracked): number[] => {
   try {
     const v = JSON.parse(t.note_ids);
     return Array.isArray(v) ? v.map(Number) : [];
@@ -316,7 +319,7 @@ const idsOf = (t: Tracked): number[] => {
 };
 
 /** 가져온 뒤 프로그램에서 고친 메모가 있는지 */
-async function editedHere(t: Tracked): Promise<boolean> {
+export async function editedHere(t: Tracked): Promise<boolean> {
   const ids = idsOf(t);
   for (const id of ids) {
     const n = await getNote(id);
@@ -405,14 +408,14 @@ export async function importSmemo(plan: Plan, onProgress?: (done: number, total:
 /* ---------- 되돌리기 ---------- */
 
 export async function importedCount(): Promise<{ files: number; notes: number; last: string }> {
-  const rows = await db().select<Tracked[]>("SELECT * FROM smemo_files");
+  const rows = await db().select<Tracked[]>(`SELECT * FROM smemo_files WHERE ${ONLY_SMEMO}`);
   return { files: rows.length, notes: rows.reduce((s, r) => s + idsOf(r).length, 0), last: (await getSetting("smemo_last")) || "" };
 }
 
 /** Smemo에서 가져온 스티커 메모와, 가져오면서 새로 생긴 고객(다른 메모가 없는 경우)을 모두 지움.
  *  돌려주는 값: 지운 메모 번호 (열린 창 닫기용) */
 export async function undoSmemo(): Promise<{ notes: number[]; customers: number }> {
-  const rows = await db().select<Tracked[]>("SELECT * FROM smemo_files");
+  const rows = await db().select<Tracked[]>(`SELECT * FROM smemo_files WHERE ${ONLY_SMEMO}`);
   const ids = rows.flatMap(idsOf);
   for (const id of ids) await db().execute("DELETE FROM notes WHERE id = $1", [id]);
   const cids = JSON.parse((await getSetting("smemo_customers")) || "[]") as number[];
@@ -425,7 +428,7 @@ export async function undoSmemo(): Promise<{ notes: number[]; customers: number 
     const r = await db().execute("DELETE FROM customers WHERE id = $1", [cid]);
     if (r.rowsAffected) customers++;
   }
-  await db().execute("DELETE FROM smemo_files");
+  await db().execute(`DELETE FROM smemo_files WHERE ${ONLY_SMEMO}`);
   await setSetting("smemo_customers", "[]");
   return { notes: ids, customers };
 }

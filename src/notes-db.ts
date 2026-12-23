@@ -270,8 +270,49 @@ export async function notesOfBoard(boardId: number): Promise<Note[]> {
   return db().select<Note[]>("SELECT * FROM notes WHERE board_id = $1 ORDER BY board_sort, id", [boardId]);
 }
 
-export async function notesWithoutBoard(): Promise<Note[]> {
-  return db().select<Note[]>("SELECT * FROM notes WHERE board_id IS NULL ORDER BY updated_at DESC");
+/** 스티커 메모 화면의 한 줄: 고객 한 명(메모가 여럿이면 대표 메모 하나), 고객이 아닌 메모는 메모마다 한 줄 */
+export interface MemoRow {
+  note: Note;
+  /** 이 고객의 메모 수 (고객이 아니면 1) */
+  count: number;
+}
+/** 메모를 진행 상태별로 묶음 (12-23 숨형: 목록이 아니라 진행 상태 기준).
+ *  열쇠 = 보드 칸 id, "none" = 상태를 정하지 않은 고객, "etc" = 고객이 아닌 메모.
+ *  고객은 보드 칸 → 없으면 고객의 진행 상태(기표 완료 등). 맨 앞 상태는 새 고객에게 자동으로 붙는 값이라
+ *  칸에 넣은 적 없는 고객은 "none"으로 둠 */
+export async function memosByStatus(boards: Board[]): Promise<Map<string, MemoRow[]>> {
+  const notes = await db().select<Note[]>("SELECT * FROM notes ORDER BY id DESC");
+  const custs = await db().select<{ id: number; status: string }[]>("SELECT id, status FROM customers");
+  const inBoard = await customerBoards();
+  const statusOf = new Map(custs.map((c) => [c.id, c.status]));
+  const boardIds = new Set(boards.map((b) => b.id));
+  const byStatus = new Map<string, number>();
+  for (const b of boards) if (b.title.trim() !== statuses()[0] && !byStatus.has(b.title.trim())) byStatus.set(b.title.trim(), b.id);
+
+  const out = new Map<string, MemoRow[]>([...boards.map((b) => String(b.id)), "none", "etc"].map((k) => [k, []]));
+  const byCust = new Map<number, Note[]>();
+  for (const n of notes) {
+    if (n.customer_id != null && statusOf.has(n.customer_id)) {
+      const l = byCust.get(n.customer_id);
+      if (l) l.push(n);
+      else byCust.set(n.customer_id, [n]);
+    } else out.get(n.board_id != null && boardIds.has(n.board_id) ? String(n.board_id) : "etc")!.push({ note: n, count: 1 });
+  }
+  for (const [cid, list] of byCust) {
+    const b = inBoard.get(cid);
+    const at = b != null && boardIds.has(b) ? b : byStatus.get(statusOf.get(cid)!);
+    // 대표 메모: 그 칸에 든 메모 → 없으면 가장 새 메모
+    out.get(at != null ? String(at) : "none")!.push({ note: list.find((n) => n.board_id === at) ?? list[0], count: list.length });
+  }
+  // 보드에 든 것은 보드 순서대로 먼저, 나머지는 최근에 고친 순
+  for (const rows of out.values())
+    rows.sort((x, y) => {
+      const bx = x.note.board_id != null;
+      const by = y.note.board_id != null;
+      if (bx !== by) return bx ? -1 : 1;
+      return bx ? x.note.board_sort - y.note.board_sort || x.note.id - y.note.id : y.note.updated_at.localeCompare(x.note.updated_at);
+    });
+  return out;
 }
 
 export async function openNotes(): Promise<Note[]> {
@@ -420,7 +461,8 @@ export async function resetManual(customerId: number, key: string): Promise<void
 /** 메모를 읽어 고객 목록·대시보드에 반영. 고객 이름을 못 읽으면 아무것도 바꾸지 않음 */
 export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ parsed: Parsed; customer: Customer | null }> {
   const note = await getNote(noteId);
-  const parsed = parseNote(note?.body ?? "");
+  // 번호가 0보다 작은 메모 = 메모장에서 가져온 옛 메모 (notepad.ts) → 그 메모를 적은 때 기준으로 날짜를 읽음
+  const parsed = parseNote(note?.body ?? "", note && note.id < 0 ? new Date(note.created_at.replace(" ", "T")) : undefined);
   if (!note || !parsed.name || (!parsed.isCustomer && !note.customer_id)) {
     return { parsed, customer: note?.customer_id ? await getCustomer(note.customer_id) : null };
   }

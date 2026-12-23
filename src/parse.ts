@@ -222,7 +222,8 @@ export function personLine(line: string): string {
   return roleM || (birth && /^\s*(\(|\d)/.test(rest)) ? m[1] : "";
 }
 
-export function parseNote(body: string): Parsed {
+/** base = 이 메모를 적은 때 (연도 없는 "12/16"의 연도를 정할 때 씀. 옛 메모가 아니면 지금) */
+export function parseNote(body: string, base = new Date()): Parsed {
   const p = empty();
   const lines = body.replace(/\r/g, "").split("\n");
   const firstIdx = lines.findIndex((l) => l.trim());
@@ -326,7 +327,7 @@ export function parseNote(body: string): Parsed {
     // 날짜로 시작하는 줄 = 접수 이력
     const dateM = line.match(/^(\d{2,4}[.\-/]\d{1,2}[.\-/]\d{1,2})\s*(.*)$/);
     const mdM = !dateM ? line.match(/^(\d{1,2})\/(\d{1,2})(?![\d/]|\s*층)\s*(.*)$/) : null;
-    const date: string = dateM ? normDate(dateM[1]) : mdM ? mdDate(+mdM[1], +mdM[2], lastYear) : "";
+    const date: string = dateM ? normDate(dateM[1]) : mdM ? mdDate(+mdM[1], +mdM[2], lastYear, base) : "";
     if (date && (dateM || (mdM && /\S/.test(mdM[3])))) {
       if (dateM) lastYear = +date.slice(0, 4);
       const rest = dateM ? dateM[2] : mdM![3];
