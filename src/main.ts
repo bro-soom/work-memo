@@ -2304,7 +2304,7 @@ async function renderSettings() {
           <p class="muted">하루 한 번 고객 자료 전체를 복사해 최근 ${KEEP}개를 남깁니다. PC 고장에 대비해 USB나 다른 드라이브를 권합니다.</p>
           <div class="row"><span class="lbl">백업 폴더</span><input id="bk-dir" /><button class="mini" data-pick="bk-dir">폴더 고르기</button><button id="save-bk-dir" class="btn-primary">저장</button></div>
           <div class="row"><span class="lbl"></span><button id="bk-now" class="btn-primary small">지금 백업</button><span id="bk-msg" class="muted"></span></div>
-          <h3>백업 되살리기 · 삭제</h3>
+          <h3>해당기록으로 돌아가기 · 삭제</h3>
           <p class="muted">고른 시점으로 모든 고객·메모 자료를 되돌리고 프로그램이 다시 켜집니다. 지금 자료도 먼저 백업해 두므로 다시 되돌릴 수 있습니다. 삭제한 백업은 되돌릴 수 없습니다.</p>
           <div id="bk-list" class="bk-list"></div>
         </div>
@@ -2652,13 +2652,13 @@ async function renderSettings() {
     $("#bk-msg").textContent = last ? `마지막 백업 ${last} · 보관 중 ${list.length}개` : "아직 백업한 적이 없습니다";
     await drawBkList();
   };
-  // 백업 되살리기
+  // 백업 목록: 해당기록으로 돌아가기 · 삭제
   const drawBkList = async () => {
     const dir = bkInp.value;
     const list = await listBackups(dir).catch(() => []);
     $("#bk-list").innerHTML = list.length
       ? `<table class="t"><tbody>${list
-          .map((f) => `<tr><td>${esc(backupLabel(f.name))}</td><td class="muted">${(f.size / 1024 / 1024).toFixed(1)}MB</td><td style="text-align:right"><button class="mini" data-bk-restore="${esc(f.path)}">되살리기</button> <button class="mini" data-bk-del="${esc(f.name)}">삭제</button></td></tr>`)
+          .map((f) => `<tr><td>${esc(backupLabel(f.name))}</td><td class="muted">${(f.size / 1024 / 1024).toFixed(1)}MB</td><td style="text-align:right"><button class="mini" data-bk-restore="${esc(f.path)}">해당기록으로 돌아가기</button> <button class="mini" data-bk-del="${esc(f.name)}">삭제</button></td></tr>`)
           .join("")}</tbody></table>`
       : `<div class="muted">아직 백업이 없습니다</div>`;
     $$<HTMLButtonElement>("[data-bk-del]").forEach((b) =>
@@ -2676,16 +2676,16 @@ async function renderSettings() {
     );
     $$<HTMLButtonElement>("[data-bk-restore]").forEach((b) =>
       b.addEventListener("click", async () => {
-        if (!armTwice(b, "한 번 더 누르면 되살립니다")) return;
+        if (!armTwice(b, "한 번 더 누르면 돌아갑니다")) return;
         b.disabled = true;
-        b.textContent = "되살리는 중…";
+        b.textContent = "돌아가는 중…";
         flushCurrent?.();
         try {
           await restoreFrom(b.dataset.bkRestore!);
         } catch (e) {
-          toast(`되살리지 못했습니다: ${e}`, true);
+          toast(`돌아가지 못했습니다: ${e}`, true);
           b.disabled = false;
-          b.textContent = "되살리기";
+          b.textContent = "해당기록으로 돌아가기";
         }
       }),
     );
