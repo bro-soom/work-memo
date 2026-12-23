@@ -1453,16 +1453,16 @@ async function renderMemos() {
       <div class="card">
         <div class="memo-actions">
           <button class="btn-primary" id="m-new">+ 새 고객 메모</button>
-          <input id="m-board-name" placeholder="새 진행 상태 이름" />
-          <button class="btn" id="m-new-board">+ 새 진행 상태</button>
-          <div class="grow"></div>
           <button class="btn" id="m-kanban">진행 보드 열기</button>
           <button class="btn" id="m-front">열린 메모 모두 앞으로</button>
+          <div class="grow"></div>
+          <button class="memo-help" id="m-help" aria-expanded="false" aria-controls="m-help-text">메모 쓰는 법</button>
         </div>
-        <details class="more"><summary>자세히</summary><p>
-          메모 첫 줄에 <b>태그] 이름 (소유자) 생년월일 단독소유 (거래처)</b> 순서로 쓰면 고객 목록·대시보드에 자동으로 정리됩니다.
-          □ 줄을 두 번 누르면 ▣ 로 바뀝니다. 진행 상태는 '진행 보드' 한 창에 칸으로 보입니다. 고객 줄을 한 번 누르면 내용, 두 번 누르면 그 자리에 스티커가 펼쳐집니다. 줄·칸은 끌어서 순서를 바꿉니다.
-        </p></details>
+        <ul class="memo-tips" id="m-help-text" hidden>
+          <li><b>첫 줄</b> 태그] 이름 (소유자) 생년월일 단독소유 (접수자) 순서로 쓰면 고객 목록·대시보드에 자동으로 정리됩니다.</li>
+          <li><b>체크</b> □ 줄을 두 번 누르면 ▣ 로 바뀝니다.</li>
+          <li><b>진행 보드</b> 고객 줄을 한 번 누르면 내용, 두 번 누르면 그 자리에 스티커가 펼쳐집니다. 줄·칸은 끌어서 순서를 바꿉니다.</li>
+        </ul>
       </div>
       <div class="memo-split">
         <div class="card flush">
@@ -1482,6 +1482,14 @@ async function renderMemos() {
               })
               .join("")}</tbody>
           </table>
+          <div class="memo-add">
+            <button class="memo-help" id="m-add">+ 진행 상태 추가</button>
+            <form id="m-add-form" hidden>
+              <input id="m-board-name" placeholder="진행 상태 이름" aria-label="진행 상태 이름" />
+              <button class="btn">추가</button>
+              <button type="button" class="btn" id="m-add-cancel">취소</button>
+            </form>
+          </div>
           <details class="more"><summary>자세히</summary><p><b>보이기에 체크한 칸이 곧 진행 상태입니다.</b> 칸 이름 = 상태 이름, 순서 1 = 새 고객 기본, 맨 끝 = 기표 완료(월 정산). 스티커를 칸에 넣으면 그 고객 상태가 칸 이름으로 바뀝니다. 줄을 끌어 순서를 바꾸고, 칸 이름은 진행 보드에서 바꿉니다. 체크 안 한 칸(참고사항 등)은 상태와 관계없는 칸입니다. <b>상태 없음</b>은 칸에 넣은 적 없는 고객, <b>일반 메모</b>는 고객이 아닌 메모입니다. 메모가 여러 개인 고객은 한 줄로 셉니다.</p></details>
         </div>
         <div class="card flush" id="m-list"></div>
@@ -1601,9 +1609,26 @@ async function renderMemos() {
     await openKanbanWindow();
     await renderMemos();
   };
-  $("#m-new-board").addEventListener("click", addBoard);
+  // 진행 상태 추가: 누르면 그 자리에 이름 칸이 열림
+  const showAdd = (on: boolean) => {
+    $("#m-add").hidden = on;
+    $("#m-add-form").hidden = !on;
+    if (on) $("#m-board-name").focus();
+    else $<HTMLInputElement>("#m-board-name").value = "";
+  };
+  $("#m-add").addEventListener("click", () => showAdd(true));
+  $("#m-add-cancel").addEventListener("click", () => showAdd(false));
+  $("#m-add-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    void addBoard();
+  });
   $("#m-board-name").addEventListener("keydown", (e) => {
-    if ((e as KeyboardEvent).key === "Enter") addBoard();
+    if ((e as KeyboardEvent).key === "Escape") showAdd(false);
+  });
+  $("#m-help").addEventListener("click", () => {
+    const tips = $("#m-help-text");
+    tips.hidden = !tips.hidden;
+    $("#m-help").setAttribute("aria-expanded", String(!tips.hidden));
   });
   $("#m-front").addEventListener("click", async () => {
     const n = await showAllStickies();

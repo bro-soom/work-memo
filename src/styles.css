@@ -374,7 +374,6 @@ kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4p
 
 /* 스티커 메모 관리 화면 */
 .memo-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.memo-actions input { padding: 7px 10px; border: 1px solid var(--input-line); border-radius: 6px; min-width: 220px; }
 .swatch-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
 .font-row { align-items: center; gap: 10px; flex-wrap: wrap; }
 /* 글꼴 고르기: 평소 한 줄, 누르면 아래로 펼침 */
@@ -831,8 +830,17 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 /* 스티커 메모 화면: 왼쪽 진행 상태, 오른쪽 그 상태의 메모 */
 .page.memos { gap: 12px; padding: 12px 16px 24px; }
 .memos .card:not(.flush) { padding: 10px 14px; }
-.memos .memo-actions + .more { margin: 6px 0 0; }
-.memos .memo-actions :is(button, input) { height: 30px; padding: 0 12px; font-size: 12.5px; }
+.memos .memo-actions :is(.btn, .btn-primary), .memo-add :is(input, .btn) { height: 30px; padding: 0 12px; font-size: 12.5px; }
+.memo-help { border: 0; background: none; padding: 4px 0; font: inherit; font-size: 12.5px; color: var(--blue); cursor: pointer; }
+.memo-help[aria-expanded]::after { content: " ▾"; }
+.memo-help[aria-expanded="true"]::after { content: " ▴"; }
+.memo-tips { margin: 10px 0 2px; padding: 10px 0 0; border-top: 1px solid var(--line-soft); list-style: none; font-size: 12.5px; line-height: 1.7; color: var(--ink2); }
+.memo-tips li { display: grid; grid-template-columns: 76px 1fr; }
+.memo-tips b { color: var(--ink); }
+.memo-add { padding: 6px 14px; border-top: 1px solid var(--line-soft); }
+.memo-add form { display: flex; gap: 6px; }
+.memo-add form[hidden] { display: none; }
+.memo-add input { flex: 1; min-width: 0; border: 1px solid var(--input-line); border-radius: 6px; }
 .memo-split { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 12px; align-items: start; }
 .memo-split .flush > .more { margin: 8px 14px 10px; }
 .memo-t th { padding: 5px 10px; white-space: nowrap; }
