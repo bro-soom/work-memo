@@ -520,8 +520,8 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
       patch.report_text = ""; // 칸이 바뀌면 전에 직접 고친 보고 문구는 지움
       patch.changed_at = today();
     }
-  } else if (old && note.customer_id !== cid && noteId > 0 && !statuses().includes(old.status)) {
-    // 보류·취소로 정리한 고객에게 새 메모가 생기면 다시 시작한 건 → 처음 상태로
+  } else if (old && note.customer_id !== cid && noteId > 0 && old.status !== statuses()[statuses().length - 1] && !(await customerBoards()).has(old.id)) {
+    // 보류·취소·자서예정으로 정리해 둔(보드 칸에는 없는) 고객에게 새 메모가 생기면 다시 시작한 건 → 처음 상태로
     patch.status = statuses()[0];
     patch.changed_at = today();
   }

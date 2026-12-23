@@ -336,7 +336,8 @@ async function renderDash() {
     groupByPartner([...list].sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, "ko"))).sort(
       (a, b) => Math.max(...b[1].map(rank)) - Math.max(...a[1].map(rank)) || a[0].localeCompare(b[0], "ko"),
     );
-  const targets = all.filter((c) => isReportTarget(c, kindOfC(c, aliases)));
+  // 메모가 있는데 보드 칸에 없는 고객은 옛 메모를 읽어 상태만 정리한 건(autostatus.ts)이라 보고하지 않음
+  const targets = all.filter((c) => isReportTarget(c, kindOfC(c, aliases)) && (custBoard.has(c.id) || !noteColors.has(c.id)));
   const groups = groupReports(targets);
   const changedN = targets.filter((c) => c.changed_at === now).length;
 
@@ -1608,10 +1609,11 @@ async function renderMemos() {
     const box = $("#m-sort-box");
     $("#m-sort").addEventListener("click", async () => {
       const p: SortPlan = await planSort();
-      const n = p.done.length + p.ended.length + p.idle.length;
+      const n = p.done.length + p.sign.length + p.ended.length + p.idle.length;
       box.hidden = false;
       box.innerHTML =
         `<ul>${p.done.length ? `<li><b>${esc(statuses()[statuses().length - 1])}</b> 기표한 건 ${p.done.length}명</li>` : ""}` +
+        (p.sign.length ? `<li><b>${esc(p.signName)}</b> 자서까지만 적은 건 ${p.sign.length}명</li>` : "") +
         (p.stopName
           ? `<li><b>${esc(p.stopName)}</b> 부결·취소·불가 ${p.ended.length}명, 석 달 넘게 멈춘 건 ${p.idle.length}명</li>`
           : `<li>끝난 건을 넣을 칸이 없습니다. 이름에 '보류'나 '취소'가 든 칸을 만들고 보이기를 끄면 그 칸으로 정리합니다.</li>`) +
