@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { planDate } from "./report";
 import { normalizeScheduleText, mdLabel } from "./schedule";
 import { openDb, loadStatuses, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers, allQuotes } from "./db";
-import { loadAliases, customerAmount, shortLender } from "./lender";
+import { colorForKind, loadAliases, customerAmount, shortLender } from "./lender";
 import {
   COLORS,
   colorOf,
@@ -30,7 +30,7 @@ import {
   colorMismatch,
   ackColor,
   mismatchText,
-  colorForKind,
+  colorLabel,
   noteOfCustomer,
 } from "./notes-db";
 import type { Note, Board } from "./notes-db";
@@ -100,7 +100,7 @@ function colorPicker(anchor: HTMLElement, current: string, onPick: (k: string) =
   pop.innerHTML = Object.entries(COLORS)
     .map(
       ([k, c]) =>
-        `<button class="swatch ${k === current ? "on" : ""}" data-k="${k}" title="${c.name}" style="background:${c.bar}"></button>`,
+        `<button class="swatch ${k === current ? "on" : ""}" data-k="${k}" title="${colorLabel(k)}" style="background:${c.bar}"></button>`,
     )
     .join("");
   const r = anchor.getBoundingClientRect();
@@ -136,8 +136,8 @@ function menu(x: number, y: number, items: (MenuItem | MenuItem[] | { color: str
       for (const [k, c] of Object.entries(COLORS)) {
         const b = document.createElement("button");
         b.className = `swatch${k === it.color ? " on" : ""}`;
-        b.title = c.name;
-        b.setAttribute("aria-label", c.name);
+        b.title = colorLabel(k);
+        b.setAttribute("aria-label", colorLabel(k));
         b.style.background = c.bar;
         b.addEventListener("click", () => {
           m.remove();

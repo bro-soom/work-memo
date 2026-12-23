@@ -4,7 +4,7 @@ import { getDb, getSetting, setSetting, loadStatuses, getCustomer, insertCustome
 import { parseNote, firstLine } from "./parse";
 import type { Parsed } from "./parse";
 import type { Customer } from "./types";
-import { COLOR_KIND, OWN_COLOR, dealDate, dealKind, loadAliases, normLender, pickLender } from "./lender";
+import { DEFAULT_COLOR_KINDS, colorForKind, colorKind, dealDate, dealKind, loadAliases, normLender, pickLender } from "./lender";
 import type { AliasMap, DealKind } from "./lender";
 import { CHECK_ITEMS, statuses, parseChecklist, today, shortDate, DEFAULT_STATUSES, statusCanon, manualKeys } from "./types";
 
@@ -54,8 +54,10 @@ export const COLORS: Record<string, { name: string; bar: string; body: string; r
 };
 export const colorOf = (k: string) => COLORS[k] ?? COLORS.yellow;
 
-/** 자건·반자건 (가장 새 메모가 빨강) */
-export const isOwn = (color: string | undefined) => color === OWN_COLOR;
+/** 자건·반자건 (가장 새 메모가 자건으로 정한 색. 처음에는 빨강) */
+export const isOwn = (color: string | undefined) => colorKind(color) === "자건";
+/** 색 이름 + 정해 둔 구분: "보라 (중개)" */
+export const colorLabel = (k: string) => colorOf(k).name + (colorKind(k) ? ` (${colorKind(k)})` : "");
 
 /** 고객마다 가장 새 메모(id가 가장 큰 것)의 색 */
 export async function customerColors(): Promise<Map<number, string>> {
@@ -65,15 +67,16 @@ export async function customerColors(): Promise<Map<number, string>> {
   return new Map(r.map((x) => [x.customer_id, x.color]));
 }
 
-/** 구분: 메모 색(노랑·보라)이 있으면 그것, 아니면 진행 금융사로 자동 (접수한 날 내 담당이던 금융사=직접, 나머지=중개).
- *  빨강(자건·반자건)은 중개가 아님 → 직접 담당 건이면 직접, 아니면 구분 없이 '자건' 표시만 (12-22 숨형) */
+/** 구분: 메모 색에 정한 구분이 있으면 그것, 아니면 진행 금융사로 자동 (접수한 날 내 담당이던 금융사=직접, 나머지=중개).
+ *  자건 색은 중개가 아님 → 직접 담당 건이면 직접, 아니면 구분 없이 '자건' 표시만 (12-22 숨형) */
 export function kindWithColor(c: Customer, color: string | undefined, aliases?: AliasMap): DealKind {
   if (isOwn(color)) return dealKind(c.lender, dealDate(c), aliases) === "직접" ? "직접" : "";
-  return (color && COLOR_KIND[color]) || dealKind(c.lender, dealDate(c), aliases);
+  const k = colorKind(color);
+  return k === "직접" || k === "중개" ? k : dealKind(c.lender, dealDate(c), aliases);
 }
 
-/** 색과 메모 글(진행 금융사)이 어긋나는지. 노랑인데 직접 담당이 아니거나 보라인데 직접 담당이면 어긋남.
- *  빨강(자건·반자건)과 다른 색은 비교 안 함. "그대로 두기"를 누른 같은 조합은 다시 묻지 않음 */
+/** 색과 메모 글(진행 금융사)이 어긋나는지. 직접 색인데 직접 담당이 아니거나 중개 색인데 직접 담당이면 어긋남.
+ *  자건 색과 구분을 정하지 않은 색, 바꿀 색이 없는 경우는 비교 안 함. "그대로 두기"를 누른 같은 조합은 다시 묻지 않음 */
 export interface ColorMismatch {
   color: string;
   colorKind: DealKind;
@@ -81,13 +84,15 @@ export interface ColorMismatch {
   lender: string;
 }
 export async function colorMismatch(c: Customer, color: string | undefined, aliases?: AliasMap, acks?: Record<string, string>): Promise<ColorMismatch | null> {
-  const ck = color ? COLOR_KIND[color] : undefined;
-  if (!ck) return null;
+  const ck = colorKind(color);
+  if (ck !== "직접" && ck !== "중개") return null;
   const auto = dealKind(c.lender, dealDate(c), aliases);
-  if (!auto || auto === ck) return null;
-  if ((acks ?? (await colorAcks()))[c.id] === `${color}|${c.lender}`) return null;
+  if (!auto || auto === ck || !colorForKind(auto)) return null;
+  if ((acks ?? (await colorAcks()))[c.id] === ackKey(color!, c.lender)) return null;
   return { color: color!, colorKind: ck, autoKind: auto, lender: c.lender };
 }
+/** 색의 구분을 처음과 다르게 정했으면 구분까지 적어, 구분을 바꾼 뒤에는 다시 물어봄 */
+const ackKey = (color: string, lender: string) => `${color}|${lender}` + (colorKind(color) === (DEFAULT_COLOR_KINDS[color] ?? "") ? "" : `|${colorKind(color)}`);
 /** "색 그대로 두기"를 누른 기록. 여러 고객을 한꺼번에 볼 때는 한 번만 읽어 colorMismatch에 넘김 */
 export async function colorAcks(): Promise<Record<string, string>> {
   try {
@@ -99,7 +104,7 @@ export async function colorAcks(): Promise<Record<string, string>> {
 /** "색 그대로 두기": 이 색·금융사 조합은 다시 묻지 않음 */
 export async function ackColor(customerId: number, color: string, lender: string): Promise<void> {
   const acks = await colorAcks();
-  acks[customerId] = `${color}|${lender}`;
+  acks[customerId] = ackKey(color, lender);
   await setSetting("color_ack", JSON.stringify(acks));
 }
 /** 어긋남 안내 문구 */
@@ -107,8 +112,6 @@ export function mismatchText(m: ColorMismatch): string {
   const cn = colorOf(m.color).name;
   return `메모 색은 ${cn}(${m.colorKind})인데, 메모에 적힌 진행 금융사는 ${m.lender}(${m.autoKind})입니다.`;
 }
-/** 글에 맞는 색 (직접→노랑, 중개→보라) */
-export const colorForKind = (k: DealKind) => (k === "직접" ? "yellow" : k === "중개" ? "purple" : "");
 
 const db = () => getDb();
 

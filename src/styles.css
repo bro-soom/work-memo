@@ -871,3 +871,10 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .memo-scroll .when { width: 130px; white-space: nowrap; }
 .memo-scroll .act { width: 78px; text-align: right; }
 @media (max-width: 1000px) { .memo-split { grid-template-columns: minmax(0, 1fr); } }
+
+/* 설정: 메모 색 → 구분 (두 줄로 나란히) */
+.ck-grid { display: grid; grid-template-columns: repeat(auto-fill, 172px); gap: 4px 28px; margin: 4px 0 6px; }
+.ck-grid label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.ck-dot { flex: none; width: 16px; height: 16px; border-radius: 50%; }
+.ck-n { margin-left: auto; font-size: 11.5px; }
+.ck-grid select { width: 70px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }

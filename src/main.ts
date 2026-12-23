@@ -44,7 +44,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, deleteBackup, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
 import { deletePeriod, aliasKey, normLender,
-  shortLender, autoShort, customShort, setShort, deleteLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
+  COLOR_KINDS, colorForKind, colorKind, setColorKind, resetColorKinds, shortLender, autoShort, customShort, setShort, deleteLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
 import { guideText } from "./guide";
@@ -76,7 +76,7 @@ import {
   colorAcks,
   ackColor,
   mismatchText,
-  colorForKind,
+  colorLabel,
   isOwn,
   dashSorted,
   syncStatuses,
@@ -1787,7 +1787,7 @@ function pickColor(anchor: HTMLElement, current: string, onPick: (k: string) => 
   const pop = document.createElement("div");
   pop.className = "s-pop";
   pop.innerHTML = Object.entries(COLORS)
-    .map(([k, c]) => `<button class="swatch ${k === current ? "on" : ""}" data-k="${k}" title="${c.name}" style="background:${c.bar}"></button>`)
+    .map(([k, c]) => `<button class="swatch ${k === current ? "on" : ""}" data-k="${k}" title="${colorLabel(k)}" style="background:${c.bar}"></button>`)
     .join("");
   const r = anchor.getBoundingClientRect();
   pop.style.top = r.bottom + 2 + "px";
@@ -2365,6 +2365,13 @@ async function renderSettings() {
         </table>
         </div>
         <div class="card">
+          <h2>메모 색 → 구분</h2>
+          <p class="muted">메모를 칠한 색이 무엇을 뜻하는지 정합니다. <b>자동</b>은 메모에 적힌 진행 금융사로 직접·중개를 나눕니다.</p>
+          <div id="color-kinds" class="ck-grid"></div>
+          <div class="row"><button id="ck-reset" class="mini">처음대로 (노랑 직접 · 보라 중개 · 빨강 자건)</button></div>
+          <details class="more"><summary>자세히</summary><p>바꾸면 이미 칠해 둔 메모도 새 구분으로 바로 다시 나뉘고, 월 정산의 지난달 직접·중개·자건 금액도 달라집니다. 메모 색 자체는 바뀌지 않으므로 되돌리면 원래대로 나옵니다. 숫자는 그 색이 가장 새 메모인 고객 수입니다.</p></details>
+        </div>
+        <div class="card">
           <h2>보드 칸 이름 → 보고 문구</h2>
           <p class="muted">아침 보고 카톡에 칸 이름 대신 쓸 말입니다. 비워 두면 칸 이름 그대로 나갑니다.</p>
           <table class="t rules"><thead><tr><th style="width:45%">보드 칸 이름</th><th>보고 문구</th></tr></thead>
@@ -2433,7 +2440,7 @@ async function renderSettings() {
           <div class="row"><span class="lbl">Smemo 폴더</span><input id="sm-dir" /><button class="mini" data-pick="sm-dir">폴더 고르기</button></div>
         <div class="row"><button id="sm-scan" class="btn-primary small">미리보기</button><button id="sm-go" class="btn-primary small" disabled>가져오기</button><button id="sm-undo" class="mini">가져온 것 모두 지우기</button></div>
         <div id="sm-msg" class="muted sm-msg"></div>
-          <details class="more"><summary>자세히</summary><p>한 메모에 ㅡㅡㅡ 아래로 쌓인 지난 건(1차·2차…)은 건마다 메모를 따로 만들어 한 고객에 붙입니다. 색은 직접 건 노랑, 중개 건 보라로 칠합니다. 이번 달 진행 건(이력 날짜가 이번 달이거나 이번 달에 고친 메모, 부결·취소 제외)은 이력의 마지막 단계(접수·심사·승인·자서·기표)에 맞는 진행 보드 칸에 넣습니다. 다시 가져오면 Smemo에서 고친 메모만 고치고, 이 프로그램에서 고친 메모는 건드리지 않습니다.</p></details>
+          <details class="more"><summary>자세히</summary><p>한 메모에 ㅡㅡㅡ 아래로 쌓인 지난 건(1차·2차…)은 건마다 메모를 따로 만들어 한 고객에 붙입니다. 색은 직접·중개로 정해 둔 색으로 칠합니다. 이번 달 진행 건(이력 날짜가 이번 달이거나 이번 달에 고친 메모, 부결·취소 제외)은 이력의 마지막 단계(접수·심사·승인·자서·기표)에 맞는 진행 보드 칸에 넣습니다. 다시 가져오면 Smemo에서 고친 메모만 고치고, 이 프로그램에서 고친 메모는 건드리지 않습니다.</p></details>
         </div>
         <div class="card">
           <h2>메모장 가져오기</h2>
@@ -2444,6 +2451,34 @@ async function renderSettings() {
         </div>
       </div>
     </section>`;
+
+  // 메모 색 → 구분
+  const drawColorKinds = async () => {
+    await loadAliases();
+    const used = [...(await customerColors()).values()];
+    $("#color-kinds").innerHTML = Object.entries(COLORS)
+      .map(([k, c]) => {
+        const now = colorKind(k);
+        return `<label><span class="ck-dot" style="background:${c.bar}"></span><span class="ck-name">${c.name}</span><span class="muted ck-n">${used.filter((x) => x === k).length}명</span><select data-ck="${k}" aria-label="${c.name} 구분">${["", ...COLOR_KINDS]
+          .map((v) => `<option value="${v}"${v === now ? " selected" : ""}>${v || "자동"}</option>`)
+          .join("")}</select></label>`;
+      })
+      .join("");
+    $$<HTMLSelectElement>("[data-ck]").forEach((s) =>
+      s.addEventListener("change", async () => {
+        await setColorKind(s.dataset.ck!, s.value as Parameters<typeof setColorKind>[1]);
+        notifyChanged("all");
+        toast(`${COLORS[s.dataset.ck!].name} = ${s.value || "자동"}`);
+      }),
+    );
+  };
+  await drawColorKinds();
+  $("#ck-reset").addEventListener("click", async () => {
+    await resetColorKinds();
+    notifyChanged("all");
+    await drawColorKinds();
+    toast("처음대로 되돌렸습니다");
+  });
 
   // 보드 칸 이름 → 보고 문구 (맨 끝 칸 = 기표 완료는 보고하지 않아 뺌)
   const rules: Rule[] = await listRules();
