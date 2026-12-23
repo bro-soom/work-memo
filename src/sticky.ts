@@ -37,6 +37,7 @@ import type { Note, Board } from "./notes-db";
 import { parseNote } from "./parse";
 import { guideText } from "./guide";
 import { copyText } from "./clip";
+import { magnet } from "./magnet";
 import { openNoteWindow, preparePeekWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
 
 const win = getCurrentWindow();
@@ -1198,30 +1199,28 @@ async function kanbanView(only = 0) {
 
   // 끌어서 옮기기: 고객 줄(칸 안 순서·다른 칸으로), 칸 머리(칸 순서), 카톡 글(새 메모)
   const clearOver = () => colsEl.querySelectorAll(".over, .over-col").forEach((x) => x.classList.remove("over", "over-col"));
-  // 스티커 메모 창을 보드 위로 끌어 와서 놓으면 그 칸(목록)으로 넣음. 끄는 동안 칸 테두리로 표시
+  const mag = magnet(colsEl);
+  // 스티커 메모 창을 보드 위로 끌어 와서 놓으면 그 칸의 붙은 자리로 넣음. 끄는 동안 칸 테두리로 표시
   await listen("wm-sticky-drag", async (e) => {
     const p = e.payload as { id: number; x: number; y: number; done: boolean };
-    clearOver();
     if (!(await win.isVisible().catch(() => false)) || (await win.isMinimized().catch(() => false))) return;
     const f = await win.scaleFactor();
     const ip = await win.innerPosition();
     const cx = (p.x - ip.x) / f;
     const cy = (p.y - ip.y) / f;
-    if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) return;
-    // 칸 위가 아니어도 칸 바로 아래 빈 곳이면 그 칸으로 (칸 길이가 고객 수만큼이라서)
-    const col = [...colsEl.querySelectorAll<HTMLElement>(".kb-col[data-bid]")].find((c) => {
-      const r = c.getBoundingClientRect();
-      return cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom + 160;
-    });
-    if (!col) return;
-    if (!p.done) return col.classList.add("over-col");
-    const bid = Number(col.dataset.bid);
-    const title = col.querySelector(".kb-t")?.textContent ?? "";
-    await moveNote(p.id, bid);
+    clearOver();
+    if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) return mag.clear();
+    const spot = mag.pull(cx, cy, p.id);
+    if (!spot) return;
+    if (!p.done) return spot.col.classList.add("over-col");
+    const title = spot.col.querySelector(".kb-t")?.textContent ?? "";
+    await moveNote(p.id, spot.boardId, spot.beforeId).finally(mag.clear);
     notifyChanged("all");
     await emitTo(`note-${p.id}`, "wm-sticky-dropped", { id: p.id, title }).catch(() => {});
   });
   let dragKind: "note" | "col" | "" = "";
+  let dragNote: number | null = null;
+  let landing = false; // 놓은 뒤 저장하고 다시 그릴 때까지 붙은 줄을 그대로 보여 줌
   // ⠿(보드 옮기기)를 잡고 끌 때는 칸 순서 바꾸기가 시작되지 않게
   let gripDown = false;
   colsEl.addEventListener("mousedown", (e) => (gripDown = !!(e.target as HTMLElement).closest(".kb-grip")), true);
@@ -1242,31 +1241,40 @@ async function kanbanView(only = 0) {
     if (!li) return;
     e.dataTransfer.setData("text/plain", `wm-note:${li.dataset.id}`);
     e.dataTransfer.effectAllowed = "move";
-    li.classList.add("dragging");
+    dragNote = Number(li.dataset.id);
     dragKind = "note";
   });
   colsEl.addEventListener("dragend", () => {
     colsEl.querySelectorAll(".dragging").forEach((x) => x.classList.remove("dragging"));
     clearOver();
+    if (!landing) mag.clear();
     dragKind = "";
+    dragNote = null;
   });
   colsEl.addEventListener("dragover", (e) => {
+    if (dragKind !== "col") {
+      if (mag.pull(e.clientX, e.clientY, dragNote)) e.preventDefault();
+      return;
+    }
     const col = (e.target as HTMLElement).closest<HTMLElement>(".kb-col");
     if (!col) return;
     e.preventDefault();
     clearOver();
-    if (dragKind === "col") col.classList.add("over-col");
-    else ((e.target as HTMLElement).closest("li") ?? col.querySelector(".drop-end"))?.classList.add("over");
+    col.classList.add("over-col");
+  });
+  // 보드 밖으로 나가면 떼어 냄
+  colsEl.addEventListener("dragleave", (e) => {
+    if (!landing && !colsEl.contains(e.relatedTarget as Node | null)) mag.clear();
   });
   colsEl.addEventListener("drop", async (e) => {
-    const col = (e.target as HTMLElement).closest<HTMLElement>(".kb-col");
-    if (!col) return;
-    e.preventDefault();
-    clearOver();
-    const bid = Number(col.dataset.bid);
     const text = e.dataTransfer?.getData("text/plain") ?? "";
     const mb = text.match(/^wm-board:(\d+)$/);
     if (mb) {
+      const col = (e.target as HTMLElement).closest<HTMLElement>(".kb-col");
+      if (!col) return;
+      e.preventDefault();
+      clearOver();
+      const bid = Number(col.dataset.bid);
       const from = Number(mb[1]);
       if (from === bid) return;
       const ids = (await listBoards()).map((b) => b.id).filter((x) => x !== from);
@@ -1277,19 +1285,27 @@ async function kanbanView(only = 0) {
       notifyChanged("all");
       return;
     }
-    const before = (e.target as HTMLElement).closest<HTMLLIElement>("li[data-id]");
-    const beforeId = before ? Number(before.dataset.id) : null;
     const m = text.match(/^wm-note:(-?\d+)$/);
-    if (m) {
-      const nid = Number(m[1]);
-      if (nid === beforeId) return;
-      await moveNote(nid, bid, beforeId);
+    const nid = m ? Number(m[1]) : null;
+    const spot = mag.pull(e.clientX, e.clientY, nid);
+    if (!spot) return;
+    e.preventDefault();
+    landing = true;
+    try {
+      if (nid !== null) await moveNote(nid, spot.boardId, spot.beforeId);
+      else if (text.trim()) {
+        const made = await createNote({ board_id: spot.boardId, body: text.trim() });
+        if (spot.beforeId) await moveNote(made, spot.boardId, spot.beforeId);
+        await syncNote(made);
+      }
+      await render();
       notifyChanged("all");
-    } else if (text.trim()) {
-      const nid = await createNote({ board_id: bid, body: text.trim() });
-      if (beforeId) await moveNote(nid, bid, beforeId);
-      await syncNote(nid);
-      notifyChanged("all");
+    } finally {
+      landing = false;
+      // 다시 그리면서 끌던 줄이 없어져 dragend가 오지 않을 수 있음
+      dragKind = "";
+      dragNote = null;
+      mag.clear();
     }
   });
 
