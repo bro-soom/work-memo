@@ -261,9 +261,10 @@ export async function deleteHistory(id: number): Promise<void> {
   await db.execute("DELETE FROM history WHERE id = $1", [id]);
 }
 
-/* ---------- 줄임말 → 거래처 보고 문구 변환 규칙 ---------- */
+/* ---------- 진행 보드 칸 이름 → 거래처 보고 문구 ---------- */
 
 export interface Rule {
+  /** 칸 이름 (= 진행 상태) */
   abbr: string;
   report: string;
 }

@@ -189,6 +189,11 @@ export async function syncStatuses(): Promise<void> {
       const same = names.find((n) => norm(n) === norm(d));
       canon[d] = same ?? map.get(cur) ?? cur; // 없는 이름이어도 남겨 둠 (그 칸을 다시 보이면 이어짐)
     }
+    // 보고 문구: 칸 이름을 바꾸면 새 이름으로 따라감
+    for (const [from, to] of map) {
+      await db().execute("INSERT OR IGNORE INTO status_rules (abbr, report) SELECT $1, report FROM status_rules WHERE abbr = $2", [to, from]);
+      await db().execute("DELETE FROM status_rules WHERE abbr = $1", [from]);
+    }
     // 고객 상태
     const custs = await db().select<{ id: number; status: string }[]>("SELECT id, status FROM customers");
     const inBoard = await customerBoards();
@@ -508,6 +513,7 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
     patch.sub_status = board.title;
     if (board.status && board.status !== old?.status) {
       patch.status = board.status;
+      patch.report_text = ""; // 칸이 바뀌면 전에 직접 고친 보고 문구는 지움
       patch.changed_at = today();
     }
   }
