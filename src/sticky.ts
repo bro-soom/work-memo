@@ -4,8 +4,8 @@ import { getCurrentWindow, LogicalSize, LogicalPosition, PhysicalPosition } from
 import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { normalizeScheduleText, parseSchedule, baseOf, mdLabel } from "./schedule";
-import { stepDate } from "./smemo";
+import { planDate } from "./report";
+import { normalizeScheduleText, mdLabel } from "./schedule";
 import { openDb, loadStatuses, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers, allQuotes } from "./db";
 import { loadAliases, customerAmount, shortLender } from "./lender";
 import {
@@ -868,15 +868,6 @@ const PEEK_W = 340;
 /** 같은 줄을 이 시간(ms) 안에 다시 누르면 두 번 누르기로 봄 (12-22 숨형: 0.45초는 너무 빨라서 힘듦) */
 const DOUBLE_MS = 1000;
 
-/** 줄 오른쪽에 보일 예정일: 자서·기표 예정 칸만. 직접 적은 기표일 → 메모의 일정 줄 → 접수 이력 순. 날짜가 여러 개면 가장 늦은 날 */
-function rowDate(boardTitle: string, n: Note, funded: string): string {
-  const kind = /자서/.test(boardTitle) ? "자서" : /기표/.test(boardTitle) && !/완료/.test(boardTitle) ? "기표" : "";
-  if (!kind) return "";
-  if (kind === "기표" && funded) return funded;
-  const line = parseSchedule(n.body, baseOf(n.updated_at)).filter((e) => e.kind === kind).map((e) => e.date).sort().pop();
-  return line || parseNote(n.body).history.map((h) => stepDate(h, kind)).filter(Boolean).sort().pop() || "";
-}
-
 /** 진행 보드. only가 있으면 보드에서 떼어 낸 그 칸 하나만 보여 주는 창 (라벨 col-칸번호) */
 async function kanbanView(only = 0) {
   document.body.classList.add("kanban");
@@ -939,7 +930,7 @@ async function kanbanView(only = 0) {
             const same = cu?.sub_status.replace(/\s/g, "") === b.title.replace(/\s/g, "");
             const sub = cu?.sub_status && !same ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
             // 이름 오른쪽 빈 자리: 자서·기표 예정 칸은 날짜, 나머지는 진행금액 (12-22 숨형 2안)
-            const date = rowDate(b.title, n, cu?.funded_at ?? "");
+            const date = planDate(b.title, n, cu?.funded_at ?? "");
             const amt = cu ? customerAmount(cu, quotes.get(cu.id) ?? [], aliases) : 0;
             const amtText = amt.toLocaleString("ko-KR");
             const right = date

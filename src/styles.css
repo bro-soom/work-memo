@@ -480,16 +480,18 @@ button, input, select, textarea { letter-spacing: inherit; }
 .bday textarea { border-color: var(--line); background: #fffcef; height: 28px; line-height: 20px; }
 
 /* 아침 보고 카드 */
-.rep-grid { padding: 12px 14px 2px; gap: 10px; }
-.rep-col { gap: 10px; }
+.rep-grid { padding: 6px 10px 0; gap: 6px; }
+.rep-col { gap: 6px; margin-bottom: 6px; }
 .rg { border-color: var(--line); border-radius: 8px; }
 .rg.open { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue) inset; }
-.rg-h { height: 34px; padding: 0 6px 0 10px; font-size: 12.5px; }
-.rg-row { height: 26px; padding: 0 10px; }
+.rg-h { height: 25px; padding: 0 4px 0 8px; font-size: 12px; }
+.rg-h .b.xs { height: 19px; }
+.rg-row { height: 19px; padding: 0 8px; gap: 6px; }
+.rg-row .memo-edit { padding: 0 3px; }
 .rg-row a { font-weight: 600; }
 .memo-edit { color: var(--ink2); }
-.kk { border-radius: 6px; margin: 6px 8px 8px; }
-.rep-foot { padding: 8px 14px; }
+.kk { border-radius: 6px; margin: 3px 6px 6px; line-height: 1.35; }
+.rep-foot { padding: 4px 12px; }
 
 /* 고객 목록 */
 .filterbar { height: 40px; padding: 0 16px; gap: 6px; border-bottom: 1px solid var(--line); }
@@ -663,12 +665,9 @@ td .deal { margin-left: 0; }
 .lname:hover { color: var(--blue); }
 .lname-in { width: 160px; }
 /* 아침 보고 안 중개 보고 */
-.broker { border-top: 1px dashed var(--line-soft, #e5e5e5); margin-top: 6px; padding: 6px 4px 2px; }
-.broker-h { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.broker-h .in { width: 170px; height: 26px; }
-.broker-h .b.on { background: #fff1e0; border-color: #e0a050; }
+.broker { border-top: 1px dashed var(--line-soft, #e5e5e5); padding: 4px 0 0; }
+.broker-h { display: flex; align-items: center; gap: 6px; padding: 0 12px; font-size: 12.5px; }
 .chip.j-chip { background: #fff1e0; color: #a85a00; }
-.broker .kk { margin-top: 6px; white-space: pre-wrap; }
 
 
 /* 설정: 백업 되살리기 · 어디서든 단축키 */
