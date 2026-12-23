@@ -90,6 +90,8 @@ import { importSmemo, importedCount as smemoImported, pyoDate, scanSmemo, smemoD
 import type { Plan as SmemoPlan } from "./smemo";
 import { importText, scanText, textImported, undoText } from "./notepad";
 import type { TextPlan } from "./notepad";
+import { applySort, lastSortCount, planSort, sortImported, undoSort } from "./autostatus";
+import type { SortPlan } from "./autostatus";
 import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras, LK_DEFAULT, localKeys, saveLocalKeys, localComboOf, RESERVED_KEYS } from "./extras";
 import type { LocalKeys } from "./extras";
 import { loadUiFont, saveUiFont, uiFontSettings, UI_SCALES } from "./uifont";
@@ -1566,6 +1568,7 @@ async function renderMemos() {
         </table>
       </div>
     </section>`;
+  const sortedN = await lastSortCount();
   // 오른쪽: 고른 진행 상태의 메모
   const drawMemos = () => {
     const rows = rowsOf(state.memoSel);
@@ -1576,7 +1579,8 @@ async function renderMemos() {
     });
     const box = $("#m-list");
     box.innerHTML = `
-      <div class="memo-head"><h2>${esc(names.get(state.memoSel)!)}</h2><span class="muted small">${rows.length}개</span></div>
+      <div class="memo-head"><h2>${esc(names.get(state.memoSel)!)}</h2><span class="muted small">${rows.length}개</span>${state.memoSel === "none" ? `<span class="grow"></span>${sortedN ? `<button class="mini" id="m-unsort" title="바로 전 자동 정리를 되돌립니다">정리 되돌리기</button>` : ""}<button class="mini" id="m-sort"${rows.length ? "" : " disabled"}>자동 정리</button>` : ""}</div>
+      <div class="memo-sort" id="m-sort-box" hidden></div>
       <div class="memo-scroll"><table class="t memo-t"><tbody>${
         rows.length
           ? rows
@@ -1597,6 +1601,41 @@ async function renderMemos() {
     $$<HTMLButtonElement>("[data-cust]", box).forEach((b) =>
       b.addEventListener("click", () => go({ kind: "detail", id: Number(b.dataset.cust) })),
     );
+    if (state.memoSel === "none") bindSort();
+  };
+  // 상태 없음 고객을 메모 글로 나눔: 먼저 몇 명이 어디로 가는지 보여 주고, 누르면 정리
+  const bindSort = () => {
+    const box = $("#m-sort-box");
+    $("#m-sort").addEventListener("click", async () => {
+      const p: SortPlan = await planSort();
+      const n = p.done.length + p.ended.length + p.idle.length;
+      box.hidden = false;
+      box.innerHTML =
+        `<ul>${p.done.length ? `<li><b>${esc(statuses()[statuses().length - 1])}</b> 기표한 건 ${p.done.length}명</li>` : ""}` +
+        (p.stopName
+          ? `<li><b>${esc(p.stopName)}</b> 부결·취소·불가 ${p.ended.length}명, 석 달 넘게 멈춘 건 ${p.idle.length}명</li>`
+          : `<li>끝난 건을 넣을 칸이 없습니다. 이름에 '보류'나 '취소'가 든 칸을 만들고 보이기를 끄면 그 칸으로 정리합니다.</li>`) +
+        `<li><b>상태 없음</b> 최근 석 달 안에 움직인 건 ${p.left}명은 그대로 둡니다</li></ul>` +
+        `<button class="btn-primary small" id="m-sort-go"${n ? "" : " disabled"}>${n}명 정리하기</button><button class="mini" id="m-sort-no">닫기</button>`;
+      $("#m-sort-no").addEventListener("click", () => (box.hidden = true));
+      const run = $<HTMLButtonElement>("#m-sort-go");
+      run.addEventListener("click", async () => {
+        run.disabled = true;
+        try {
+          await runBackup();
+          toast(`${await applySort(p)}명을 정리했습니다`);
+        } catch (err) {
+          toast("정리하지 못했습니다: " + String(err), true);
+        }
+        notifyChanged("all");
+        await renderMemos();
+      });
+    });
+    document.getElementById("m-unsort")?.addEventListener("click", async () => {
+      toast(`${await undoSort()}명을 상태 없음으로 되돌렸습니다`);
+      notifyChanged("all");
+      await renderMemos();
+    });
   };
   drawMemos();
   $$<HTMLElement>("[data-msel]").forEach((tr) =>
@@ -2879,8 +2918,9 @@ async function renderSettings() {
         await runBackup();
         const r = await importSmemo(plan, (d, t) => (msg.textContent = `가져오는 중… ${d} / ${t}`));
         plan = null;
+        const sorted = await sortImported();
         notifyChanged("all");
-        toast(`Smemo 메모 ${r.files}개를 가져왔습니다 (새 스티커 메모 ${r.notes}개 · 새 고객 ${r.customers}명)`);
+        toast(`Smemo 메모 ${r.files}개를 가져왔습니다 (새 스티커 메모 ${r.notes}개 · 새 고객 ${r.customers}명${sorted})`);
         await showDone();
       } catch (err) {
         msg.textContent = "가져오다 멈췄습니다: " + String(err) + " (다시 누르면 이어서 가져옵니다)";
@@ -2964,8 +3004,9 @@ async function renderSettings() {
         msg.textContent = "가져오기 전에 백업 중…";
         await runBackup();
         const r = await importText(p, (d, t) => (msg.textContent = `가져오는 중… ${d} / ${t}`));
+        const sorted = await sortImported();
         notifyChanged("all");
-        toast(`메모장 글 ${r.items}개를 가져왔습니다 (스티커 메모 ${r.notes}개 · 새 고객 ${r.customers}명)`);
+        toast(`메모장 글 ${r.items}개를 가져왔습니다 (스티커 메모 ${r.notes}개 · 새 고객 ${r.customers}명${sorted})`);
         await showDone();
       } catch (err) {
         msg.textContent = "가져오다 멈췄습니다: " + String(err) + " (파일을 다시 고르면 이어서 가져옵니다)";

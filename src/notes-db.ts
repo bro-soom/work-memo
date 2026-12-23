@@ -250,6 +250,10 @@ const BOARD_COLS = ["title", "status", "color", "x", "y", "w", "h", "is_open", "
 export async function updateBoard(id: number, patch: Partial<Board>): Promise<void> {
   const keys = Object.keys(patch).filter((k) => BOARD_COLS.includes(k));
   if (!keys.length) return;
+  // 상태로 안 쓰는 칸("보류 및 취소" 등)의 이름을 바꾸면 그 이름으로 정리해 둔 고객도 따라감 (상태 칸은 syncStatuses가 맞춤)
+  const was = patch.title !== undefined ? await getBoard(id) : null;
+  if (was && was.on_dash === 0 && was.title.trim() && patch.title!.trim() && !statuses().includes(was.title.trim()))
+    await db().execute("UPDATE customers SET status = $1 WHERE status = $2", [patch.title!.trim(), was.title.trim()]);
   await db().execute(`UPDATE boards SET ${keys.map((k, i) => `${k} = $${i + 1}`).join(", ")} WHERE id = $${keys.length + 1}`, [
     ...keys.map((k) => (patch as Record<string, unknown>)[k]),
     id,
@@ -516,6 +520,10 @@ export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ pa
       patch.report_text = ""; // 칸이 바뀌면 전에 직접 고친 보고 문구는 지움
       patch.changed_at = today();
     }
+  } else if (old && note.customer_id !== cid && noteId > 0 && !statuses().includes(old.status)) {
+    // 보류·취소로 정리한 고객에게 새 메모가 생기면 다시 시작한 건 → 처음 상태로
+    patch.status = statuses()[0];
+    patch.changed_at = today();
   }
 
   if (cid) await updateCustomer(cid, patch);
