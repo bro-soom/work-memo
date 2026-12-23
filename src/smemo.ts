@@ -121,7 +121,7 @@ export function stepsOf(h: { date: string; text: string }): Step[] {
   h.text.split(/>+/).forEach((seg, i) => {
     seg = seg.trim();
     if (!seg) return;
-    const m = i ? seg.match(/^(?:(\d{1,2})\/)?(\d{1,2})(?!\d)\s*일?\s*(?:\(\s*[월화수목금토일]\s*\))?\s*(.*)$/) : null;
+    const m = i ? seg.match(/^(?:(\d{1,2})[/.])?(\d{1,2})(?!\d|\.\d|\s*%)\s*일?\s*(?:\(\s*[월화수목금토일]\s*\))?\s*(.*)$/) : null;
     if (m) {
       let month = m[1] ? +m[1] : mo;
       let year = y;
