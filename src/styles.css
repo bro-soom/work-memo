@@ -374,7 +374,6 @@ kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4p
 
 /* 스티커 메모 관리 화면 */
 .memo-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.memo-actions input { padding: 7px 10px; border: 1px solid var(--input-line); border-radius: 6px; min-width: 220px; }
 .swatch-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
 .font-row { align-items: center; gap: 10px; flex-wrap: wrap; }
 /* 글꼴 고르기: 평소 한 줄, 누르면 아래로 펼침 */
@@ -691,9 +690,6 @@ table.st-t td input{height:24px;width:220px !important;padding:0 6px;display:inl
 .st-t td{white-space:nowrap}
 .st-t .mini{height:22px;padding:0 6px}
 .st-t td .muted{margin-left:6px}
-.dash-ord{margin-left:10px;white-space:nowrap}
-.dash-ord b{display:inline-block;width:16px;text-align:right;margin-right:4px}
-.dash-ord .mini{height:22px;padding:0 6px}
 
 /* 표 줄 끌어서 순서 바꾸기 */
 .drag-row { cursor: grab; }
@@ -830,3 +826,39 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .guide { flex: none; height: 18px; padding: 0 7px; border: 1px solid rgba(0, 0, 0, 0.25); border-radius: 4px; background: rgba(255, 255, 255, 0.75); color: #222; font: inherit; font-size: 11px; line-height: 1; cursor: pointer; white-space: nowrap; }
 .guide:hover { background: #fff; border-color: #2448b8; color: #2448b8; }
 .guide[hidden] { display: none; }
+
+/* 스티커 메모 화면: 왼쪽 진행 상태, 오른쪽 그 상태의 메모 */
+.page.memos { gap: 12px; padding: 12px 16px 24px; }
+.memos .card:not(.flush) { padding: 10px 14px; }
+.memos .memo-actions :is(.btn, .btn-primary), .memo-add :is(input, .btn) { height: 30px; padding: 0 12px; font-size: 12.5px; }
+.memo-help { border: 0; background: none; padding: 4px 0; font: inherit; font-size: 12.5px; color: var(--blue); cursor: pointer; }
+.memo-help[aria-expanded]::after { content: " ▾"; }
+.memo-help[aria-expanded="true"]::after { content: " ▴"; }
+.memo-tips { margin: 10px 0 2px; padding: 10px 0 0; border-top: 1px solid var(--line-soft); list-style: none; font-size: 12.5px; line-height: 1.7; color: var(--ink2); }
+.memo-tips li { display: grid; grid-template-columns: 76px 1fr; }
+.memo-tips b { color: var(--ink); }
+.memo-add { padding: 6px 14px; border-top: 1px solid var(--line-soft); }
+.memo-add form { display: flex; gap: 6px; }
+.memo-add form[hidden] { display: none; }
+.memo-add input { flex: 1; min-width: 0; border: 1px solid var(--input-line); border-radius: 6px; }
+.memo-split { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 12px; align-items: start; }
+.memo-split .flush > .more { margin: 8px 14px 10px; }
+.memo-t th { padding: 5px 10px; white-space: nowrap; }
+.memos .t tbody td { padding: 2px 10px; height: 28px; }
+.memos .t tbody td.empty { padding: 20px; }
+.memo-t .ord { width: 62px; white-space: nowrap; }
+.memo-t .show { width: 56px; text-align: center; }
+.memo-t .num { width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+.memo-t [data-msel] { cursor: pointer; }
+.memo-t [data-msel]:hover td { background: #f1f5ff; }
+.memo-t [data-msel].sel td { background: var(--blue-soft); }
+.memo-t .sel .memo-pick { font-weight: 700; color: var(--blue); }
+.memo-pick { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.memo-head { display: flex; align-items: baseline; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.memo-head h2 { margin: 0; }
+.memo-scroll { max-height: max(320px, calc(100vh - 190px)); overflow-y: auto; }
+.memo-scroll .t { table-layout: fixed; width: 100%; }
+.memo-scroll .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memo-scroll .when { width: 130px; white-space: nowrap; }
+.memo-scroll .act { width: 78px; text-align: right; }
+@media (max-width: 1000px) { .memo-split { grid-template-columns: minmax(0, 1fr); } }
