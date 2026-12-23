@@ -71,6 +71,16 @@ pub fn backup_list(dir: String) -> Vec<BackupFile> {
     backups_in(Path::new(dir.trim()))
 }
 
+/// 고른 복사본 하나 지우기. 백업 폴더 바로 아래의 백업 파일(work-memo_….db)만 지울 수 있음
+#[tauri::command]
+pub fn backup_delete(dir: String, name: String) -> Result<(), String> {
+    let f = backups_in(Path::new(dir.trim()))
+        .into_iter()
+        .find(|f| f.name == name)
+        .ok_or("백업 파일을 찾을 수 없습니다")?;
+    std::fs::remove_file(&f.path).map_err(|e| e.to_string())
+}
+
 /// 최신 keep개만 남기고 오래된 복사본 정리. 크기 0인(실패한) 파일도 정리. 돌려주는 값: 지운 개수
 #[tauri::command]
 pub fn backup_prune(dir: String, keep: usize) -> usize {

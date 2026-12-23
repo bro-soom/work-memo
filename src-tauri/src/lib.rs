@@ -516,6 +516,7 @@ pub fn run() {
             backup::backup_target,
             backup::backup_list,
             backup::backup_prune,
+            backup::backup_delete,
             extras::autostart_get,
             extras::autostart_set,
             extras::set_hotkeys,
