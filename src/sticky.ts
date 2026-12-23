@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { planDate } from "./report";
 import { normalizeScheduleText, mdLabel } from "./schedule";
 import { openDb, loadStatuses, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers, allQuotes } from "./db";
-import { loadAliases, customerAmount, shortLender } from "./lender";
+import { colorForKind, loadAliases, customerAmount, shortLender } from "./lender";
 import {
   COLORS,
   colorOf,
@@ -30,7 +30,7 @@ import {
   colorMismatch,
   ackColor,
   mismatchText,
-  colorForKind,
+  colorLabel,
   noteOfCustomer,
 } from "./notes-db";
 import type { Note, Board } from "./notes-db";
@@ -100,7 +100,7 @@ function colorPicker(anchor: HTMLElement, current: string, onPick: (k: string) =
   pop.innerHTML = Object.entries(COLORS)
     .map(
       ([k, c]) =>
-        `<button class="swatch ${k === current ? "on" : ""}" data-k="${k}" title="${c.name}" style="background:${c.bar}"></button>`,
+        `<button class="swatch ${k === current ? "on" : ""}" data-k="${k}" title="${colorLabel(k)}" style="background:${c.bar}"></button>`,
     )
     .join("");
   const r = anchor.getBoundingClientRect();
@@ -117,8 +117,9 @@ function colorPicker(anchor: HTMLElement, current: string, onPick: (k: string) =
   setTimeout(() => document.addEventListener("click", () => pop.remove(), { once: true }), 0);
 }
 
-/** 간단한 메뉴 (오른쪽 클릭 등) */
-function menu(x: number, y: number, items: ({ label: string; run: () => void; danger?: boolean } | "-")[]) {
+type MenuItem = { label: string; run: () => void; danger?: boolean };
+/** 간단한 메뉴 (오른쪽 클릭 등). 묶음([..])은 한 줄에 나란히, color는 색 고르기 한 줄 */
+function menu(x: number, y: number, items: (MenuItem | MenuItem[] | { color: string; pick: (k: string) => void } | "-")[]) {
   document.querySelector(".s-menu")?.remove();
   const m = document.createElement("div");
   m.className = "s-menu";
@@ -129,14 +130,40 @@ function menu(x: number, y: number, items: ({ label: string; run: () => void; da
       m.appendChild(hr);
       return;
     }
-    const b = document.createElement("button");
-    b.textContent = it.label;
-    if (it.danger) b.className = "danger";
-    b.addEventListener("click", () => {
-      m.remove();
-      it.run();
-    });
-    m.appendChild(b);
+    if ("color" in it) {
+      const row = document.createElement("div");
+      row.className = "s-colors";
+      for (const [k, c] of Object.entries(COLORS)) {
+        const b = document.createElement("button");
+        b.className = `swatch${k === it.color ? " on" : ""}`;
+        b.title = colorLabel(k);
+        b.setAttribute("aria-label", colorLabel(k));
+        b.style.background = c.bar;
+        b.addEventListener("click", () => {
+          m.remove();
+          it.pick(k);
+        });
+        row.appendChild(b);
+      }
+      m.appendChild(row);
+      return;
+    }
+    const button = (o: MenuItem) => {
+      const b = document.createElement("button");
+      b.textContent = o.label;
+      if (o.danger) b.className = "danger";
+      b.addEventListener("click", () => {
+        m.remove();
+        o.run();
+      });
+      return b;
+    };
+    if (Array.isArray(it)) {
+      const row = document.createElement("div");
+      row.className = "s-row";
+      row.append(...it.map(button));
+      m.appendChild(row);
+    } else m.appendChild(button(it));
   });
   document.body.appendChild(m);
   const w = m.offsetWidth;
@@ -1215,7 +1242,17 @@ async function kanbanView(only = 0) {
     const nid = Number(li.dataset.id);
     const bid = Number(li.closest<HTMLElement>(".kb-col")!.dataset.bid);
     const boards = (await listBoards()).filter((b) => b.id !== bid);
+    const color = (await getNote(nid))?.color ?? "";
+    // 색 고르기 줄이 늘어난 만큼 '빼기'와 '삭제'를 한 줄로 묶어 팝업이 커지지 않게 (12-23 숨형)
     menu(e.clientX, e.clientY, [
+      {
+        color,
+        pick: async (k) => {
+          li.style.setProperty("--note", colorOf(k).bar);
+          await updateNote(nid, { color: k });
+          notifyChanged("note", nid);
+        },
+      },
       { label: "스티커로 펼치기", run: () => openAtRow(li) },
       "-",
       ...boards.map((b) => ({
@@ -1226,25 +1263,26 @@ async function kanbanView(only = 0) {
         },
       })),
       ...(boards.length ? (["-"] as const) : []),
-      {
-        label: "보드에서 빼기",
-        run: async () => {
-          await moveNote(nid, null);
-          notifyChanged("all");
+      [
+        {
+          label: "보드에서 빼기",
+          run: async () => {
+            await moveNote(nid, null);
+            notifyChanged("all");
+          },
         },
-      },
-      "-",
-      {
-        label: "메모 삭제",
-        danger: true,
-        run: async () => {
-          const name = li.querySelector(".kb-name")?.textContent?.trim() ?? "";
-          if (!(await confirmBar(`"${name}" 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)`, "삭제"))) return;
-          await deleteNote(nid);
-          notifyChanged("note-deleted", nid);
-          notifyChanged("all");
+        {
+          label: "메모 삭제",
+          danger: true,
+          run: async () => {
+            const name = li.querySelector(".kb-name")?.textContent?.trim() ?? "";
+            if (!(await confirmBar(`"${name}" 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)`, "삭제"))) return;
+            await deleteNote(nid);
+            notifyChanged("note-deleted", nid);
+            notifyChanged("all");
+          },
         },
-      },
+      ],
     ]);
   });
 

@@ -4,15 +4,15 @@
    홍길동 님 N779 K776 4등급
    후순위 88% 22,700 / 가용 7,700 / 8.86%
    예상됩니다. 안내드릴까요? */
-import { isDirect } from "./lender";
+import { colorKind, isDirect } from "./lender";
 import type { AliasMap } from "./lender";
 import { normLender } from "./lender";
 import { parseNote } from "./parse";
 import { headName } from "./report";
 
-/** 메모에서 안내 문구 만들기. 직접 담당 금융사의 한도 줄이 없거나 중개(보라) 메모면 "" */
+/** 메모에서 안내 문구 만들기. 직접 담당 금융사의 한도 줄이 없거나 중개 색 메모면 "" */
 export function guideText(body: string, color: string, created: string, aliases: AliasMap): string {
-  if (color === "purple") return "";
+  if (colorKind(color) === "중개") return "";
   const p = parseNote(body);
   if (!p.name) return "";
   const date = (p.received_at || created).slice(0, 10);

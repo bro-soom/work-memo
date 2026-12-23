@@ -118,6 +118,7 @@ export const aliasKey = (s: string) => s.toLowerCase().replace(/\s+/g, "");
 export async function loadAliases(): Promise<AliasMap> {
   await loadDirect();
   await loadShorts();
+  await loadColorKinds();
   const rows = await getDb().select<{ alias: string; name: string }[]>("SELECT alias, name FROM lender_aliases");
   return new Map(rows.map((r) => [r.alias, r.name]));
 }
@@ -253,10 +254,48 @@ export const dealDate = (c: Pick<Customer, "received_at" | "created_at">) => (c.
 /** 직접 / 중개 / (금융사 없음) */
 export type DealKind = "직접" | "중개" | "";
 
-/** 스티커 메모 색 → 구분 (숨형이 정한 색이 메모 글보다 우선). 노랑=직접 진행건, 보라=중개.
- *  빨강=자건·반자건: 중개로 보지 않음. 직접 담당 건이면 직접과 자건을 같이, 아니면 자건만 표시 (notes-db kindWithColor) */
-export const COLOR_KIND: Record<string, Exclude<DealKind, "">> = { yellow: "직접", purple: "중개" };
-export const OWN_COLOR = "red";
+/** 스티커 메모 색 → 구분 (숨형이 정한 색이 메모 글보다 우선). 설정 "메모 색 → 구분"에서 숨형이 고름 (12-23).
+ *  자건(반자건 포함): 중개로 보지 않음. 직접 담당 건이면 직접과 자건을 같이, 아니면 자건만 표시 (notes-db kindWithColor).
+ *  정하지 않은 색은 자동 (진행 금융사로 직접/중개를 나눔). 설정 color_kinds에 저장 */
+export type ColorKind = "직접" | "중개" | "자건";
+export const COLOR_KINDS: ColorKind[] = ["직접", "중개", "자건"];
+export const DEFAULT_COLOR_KINDS: Record<string, ColorKind> = { yellow: "직접", purple: "중개", red: "자건" };
+let colorKinds: Record<string, ColorKind> = { ...DEFAULT_COLOR_KINDS };
+
+async function loadColorKinds(): Promise<void> {
+  try {
+    const v = JSON.parse((await getSetting("color_kinds")) || "null");
+    colorKinds =
+      v && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v as Record<string, ColorKind>).filter(([, k]) => COLOR_KINDS.includes(k)))
+        : { ...DEFAULT_COLOR_KINDS };
+  } catch {
+    /* 저장값이 깨졌으면 지금 값 그대로 */
+  }
+}
+
+/** 이 색의 구분. 정하지 않은 색은 "" (loadAliases를 한 번 부른 뒤 정확) */
+export const colorKind = (color: string | undefined): ColorKind | "" => (color && colorKinds[color]) || "";
+
+/** 색의 구분을 정함. ""이면 자동 */
+export async function setColorKind(color: string, kind: ColorKind | ""): Promise<void> {
+  await loadColorKinds();
+  if (kind) colorKinds[color] = kind;
+  else delete colorKinds[color];
+  await setSetting("color_kinds", JSON.stringify(colorKinds));
+}
+
+export async function resetColorKinds(): Promise<void> {
+  colorKinds = { ...DEFAULT_COLOR_KINDS };
+  await setSetting("color_kinds", JSON.stringify(colorKinds));
+}
+
+/** 그 구분을 뜻하는 색. 처음 정한 색(노랑·보라)이 그대로면 그 색, 아니면 그 구분으로 정한 첫 색, 없으면 "" */
+export function colorForKind(k: DealKind): string {
+  if (!k) return "";
+  const first = Object.keys(DEFAULT_COLOR_KINDS).find((c) => DEFAULT_COLOR_KINDS[c] === k && colorKinds[c] === k);
+  return first ?? Object.keys(colorKinds).find((c) => colorKinds[c] === k) ?? "";
+}
 
 export function dealKind(lender: string, date: string, map?: AliasMap): DealKind {
   if (!lender.trim()) return "";
