@@ -686,7 +686,7 @@ async function boardView(id: number) {
     const text = e.dataTransfer?.getData("text/plain") ?? "";
     const before = (e.target as HTMLElement).closest<HTMLLIElement>("li[data-id]");
     const beforeId = before ? Number(before.dataset.id) : null;
-    const m = text.match(/^wm-note:(\d+)$/);
+    const m = text.match(/^wm-note:(-?\d+)$/);
     if (m) {
       const nid = Number(m[1]);
       if (nid === beforeId) return;
@@ -1269,7 +1269,7 @@ async function kanbanView(only = 0) {
     }
     const before = (e.target as HTMLElement).closest<HTMLLIElement>("li[data-id]");
     const beforeId = before ? Number(before.dataset.id) : null;
-    const m = text.match(/^wm-note:(\d+)$/);
+    const m = text.match(/^wm-note:(-?\d+)$/);
     if (m) {
       const nid = Number(m[1]);
       if (nid === beforeId) return;

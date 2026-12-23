@@ -270,8 +270,9 @@ export async function notesOfBoard(boardId: number): Promise<Note[]> {
   return db().select<Note[]>("SELECT * FROM notes WHERE board_id = $1 ORDER BY board_sort, id", [boardId]);
 }
 
+/** 목록 없는 메모. 메모장에서 가져온 옛 고객 메모(번호가 0보다 작음)는 수가 많고 고객 화면에서 보이므로 뺌 */
 export async function notesWithoutBoard(): Promise<Note[]> {
-  return db().select<Note[]>("SELECT * FROM notes WHERE board_id IS NULL ORDER BY updated_at DESC");
+  return db().select<Note[]>("SELECT * FROM notes WHERE board_id IS NULL AND (id > 0 OR customer_id IS NULL) ORDER BY updated_at DESC");
 }
 
 export async function openNotes(): Promise<Note[]> {
@@ -420,7 +421,8 @@ export async function resetManual(customerId: number, key: string): Promise<void
 /** 메모를 읽어 고객 목록·대시보드에 반영. 고객 이름을 못 읽으면 아무것도 바꾸지 않음 */
 export async function syncNote(noteId: number, aliases?: AliasMap): Promise<{ parsed: Parsed; customer: Customer | null }> {
   const note = await getNote(noteId);
-  const parsed = parseNote(note?.body ?? "");
+  // 번호가 0보다 작은 메모 = 메모장에서 가져온 옛 메모 (notepad.ts) → 그 메모를 적은 때 기준으로 날짜를 읽음
+  const parsed = parseNote(note?.body ?? "", note && note.id < 0 ? new Date(note.created_at.replace(" ", "T")) : undefined);
   if (!note || !parsed.name || (!parsed.isCustomer && !note.customer_id)) {
     return { parsed, customer: note?.customer_id ? await getCustomer(note.customer_id) : null };
   }
