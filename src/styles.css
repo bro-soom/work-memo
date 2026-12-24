@@ -65,7 +65,12 @@ code { background: var(--blue-soft); padding: 1px 5px; border-radius: 4px; }
 .top { height: 40px; flex: none; display: flex; gap: 8px; align-items: center; padding: 0 12px; background: #fff; border-bottom: 1px solid var(--line); overflow: hidden; }
 .top-slot { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .top.detail-mode .top-slot { flex: 1; }
-.top.detail-mode #search, .top.detail-mode .top-gap, .top.detail-mode .top-extra { display: none; }
+/* 검색창은 고객 화면에서도 늘 보이게(12-24 숨형): 좁게 줄여 오른쪽 끝에 */
+.top.detail-mode .top-gap, .top.detail-mode .top-extra { display: none; }
+.top.detail-mode #search { flex: 0 1 220px; min-width: 150px; }
+.top.detail-mode .top-slot { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.top.detail-mode .top-slot .lab .in { min-width: 60px; flex-shrink: 1; }
+.top .saved { white-space: nowrap; }
 .top-extra { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .stat-in { font-size: 12px; }
 .stat-in b { font-size: 14px; }
