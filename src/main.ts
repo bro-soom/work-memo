@@ -2506,6 +2506,41 @@ async function renderDetail(id: number) {
 
 /* ================= 설정 ================= */
 
+/** 설정 카드 접고 펴기: 제목을 누르면 접힘/펼침. 펼친 카드 제목은 settings set_open 에 기억(처음엔 모두 접힘) */
+async function foldSettingCards() {
+  let open: string[] = [];
+  try {
+    open = JSON.parse((await getSetting("set_open")) || "[]");
+  } catch {
+    /* 깨졌으면 모두 접힘 */
+  }
+  $$<HTMLElement>(".settings .card").forEach((card) => {
+    const h = card.querySelector<HTMLElement>(":scope > h2");
+    if (!h) return;
+    const key = (h.firstChild?.textContent || h.textContent || "").trim();
+    const body = document.createElement("div");
+    body.className = "card-body";
+    while (h.nextSibling) body.appendChild(h.nextSibling);
+    card.appendChild(body);
+    card.classList.add("sfold");
+    h.classList.add("fold-h");
+    h.tabIndex = 0;
+    const set = (on: boolean) => {
+      card.classList.toggle("open", on);
+      h.setAttribute("aria-expanded", String(on));
+    };
+    set(open.includes(key));
+    const toggle = async () => {
+      const on = !card.classList.contains("open");
+      set(on);
+      open = on ? [...open.filter((k) => k !== key), key] : open.filter((k) => k !== key);
+      await setSetting("set_open", JSON.stringify(open));
+    };
+    h.addEventListener("click", toggle);
+    h.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), void toggle()));
+  });
+}
+
 async function renderSettings() {
   const content = $("#content");
   const fDirs = await folderDirs();
@@ -2516,8 +2551,7 @@ async function renderSettings() {
       <div class="set-col">
         <div class="card">
           <h2>금융사 이름 통일 · 직접 담당</h2>
-          <p class="muted">여러 가지로 적는 금융사 이름을 하나로 묶습니다. <b>체크 = 직접(내 담당)</b>, 나머지는 중개입니다. 금융사 이름을 누르면 바꿀 수 있습니다. <b>표시 약자</b>는 프로그램 화면과 카톡 문구에 줄여 쓰는 이름입니다.</p>
-          <details class="more"><summary>자세히</summary><p>직접 체크를 바꾸면 그날이 기록되고, 담당하던 기간에 접수한 건은 계속 직접으로 남습니다. 날짜가 다르면 고칠 수 있고, 잘못 남은 기간은 ×로 지웁니다. 진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p></details>
+          <details class="more"><summary>자세히</summary><p>여러 가지로 적는 금융사 이름을 하나로 묶습니다. <b>체크 = 직접(내 담당)</b>, 나머지는 중개입니다. 금융사 이름을 누르면 바꿀 수 있습니다. <b>표시 약자</b>는 프로그램 화면과 카톡 문구에 줄여 쓰는 이름입니다.</p><p>직접 체크를 바꾸면 그날이 기록되고, 담당하던 기간에 접수한 건은 계속 직접으로 남습니다. 날짜가 다르면 고칠 수 있고, 잘못 남은 기간은 ×로 지웁니다. 진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p></details>
           <table class="t rules alias-t"><thead><tr><th>금융사</th><th>표시 약자</th><th>직접 담당</th><th>메모에 쓰는 이름</th><th></th></tr></thead>
           <tbody id="alias-body"></tbody>
           <tfoot><tr>
@@ -2531,23 +2565,21 @@ async function renderSettings() {
         </div>
         <div class="card">
           <h2>메모 색 → 구분</h2>
-          <p class="muted">메모를 칠한 색이 무엇을 뜻하는지 정합니다. <b>자동</b>은 메모에 적힌 진행 금융사로 직접·중개를 나눕니다.</p>
           <div id="color-kinds" class="ck-grid"></div>
           <div class="row"><button id="ck-reset" class="mini">처음대로 (노랑 직접 · 보라 중개 · 빨강 자건)</button></div>
-          <details class="more"><summary>자세히</summary><p>바꾸면 이미 칠해 둔 메모도 새 구분으로 바로 다시 나뉘고, 월 정산의 지난달 직접·중개·자건 금액도 달라집니다. 메모 색 자체는 바뀌지 않으므로 되돌리면 원래대로 나옵니다. 숫자는 그 색이 가장 새 메모인 고객 수입니다.</p></details>
+          <details class="more"><summary>자세히</summary><p>메모를 칠한 색이 무엇을 뜻하는지 정합니다. <b>자동</b>은 메모에 적힌 진행 금융사로 직접·중개를 나눕니다.</p><p>바꾸면 이미 칠해 둔 메모도 새 구분으로 바로 다시 나뉘고, 월 정산의 지난달 직접·중개·자건 금액도 달라집니다. 메모 색 자체는 바뀌지 않으므로 되돌리면 원래대로 나옵니다. 숫자는 그 색이 가장 새 메모인 고객 수입니다.</p></details>
         </div>
         <div class="card">
           <h2>보드 칸 이름 → 보고 문구</h2>
-          <p class="muted">아침 보고 카톡에 칸 이름 대신 쓸 말입니다. 비워 두면 칸 이름 그대로 나갑니다.</p>
-          <table class="t rules"><thead><tr><th style="width:45%">보드 칸 이름</th><th>보고 문구</th></tr></thead>
+          <table class="t rules"><thead><tr><th style="width:45%">보드 칸 이름</th><th>보고 문구 <span class="muted">(비우면 칸 이름 그대로)</span></th></tr></thead>
           <tbody id="rules-body"></tbody></table>
         </div>
         <div class="card">
           <h2>프로그램</h2>
           <div class="row"><span class="lbl">지금 버전</span><b id="app-ver"></b><button id="check-up" class="btn-primary small">업데이트 확인</button><span id="up-msg" class="muted"></span></div>
           <div class="row"><span class="lbl"></span><label class="sw"><input type="checkbox" id="autostart" /> 윈도우를 켜면 이 프로그램도 같이 켜기</label></div>
-          <div class="row"><span class="lbl">업데이트 열쇠</span><input id="up-token" type="password" autocomplete="off" placeholder="지금은 비워 두세요 (저장소를 비공개로 바꿀 때만 필요)" /><button id="save-token" class="btn-primary">저장</button></div>
-          <details class="more"><summary>자세히</summary><p>새 버전은 누르지 않아도 알아서 설치하고 다시 켜집니다. 켤 때 바로, 켜 둔 동안에는 1시간마다 확인해 2분 동안 키보드·마우스를 안 쓸 때 설치합니다. 고객 자료는 그대로 남습니다.</p></details>
+          <details class="more"><summary>자세히</summary><p>새 버전은 누르지 않아도 알아서 설치하고 다시 켜집니다. 켤 때 바로, 켜 둔 동안에는 1시간마다 확인해 2분 동안 키보드·마우스를 안 쓸 때 설치합니다. 고객 자료는 그대로 남습니다.</p>
+          <div class="row"><span class="lbl">업데이트 열쇠</span><input id="up-token" type="password" autocomplete="off" placeholder="지금은 비워 두세요 (저장소를 비공개로 바꿀 때만 필요)" /><button id="save-token" class="btn-primary">저장</button></div></details>
         </div>
       </div>
       <div class="set-col">
@@ -2584,19 +2616,17 @@ async function renderSettings() {
         </div>
         <div class="card">
           <h2>자동 백업</h2>
-          <p class="muted">하루 한 번 고객 자료 전체를 복사해 최근 ${KEEP}개를 남깁니다. PC 고장에 대비해 USB나 다른 드라이브를 권합니다.</p>
           <div class="row"><span class="lbl">백업 폴더</span><input id="bk-dir" /><button class="mini" data-pick="bk-dir">폴더 고르기</button><button id="save-bk-dir" class="btn-primary">저장</button></div>
           <div class="row"><span class="lbl"></span><button id="bk-now" class="btn-primary small">지금 백업</button><span id="bk-msg" class="muted"></span></div>
-          <h3>해당기록으로 돌아가기 · 삭제</h3>
-          <p class="muted">고른 시점으로 모든 고객·메모 자료를 되돌리고 프로그램이 다시 켜집니다. 지금 자료도 먼저 백업해 두므로 다시 되돌릴 수 있습니다. 삭제한 백업은 되돌릴 수 없습니다.</p>
+          <h3>백업으로 되돌리기 · 삭제</h3>
           <div id="bk-list" class="bk-list"></div>
+          <details class="more"><summary>자세히</summary><p>하루 한 번 고객 자료 전체를 복사해 최근 ${KEEP}개를 남깁니다. PC 고장에 대비해 USB나 다른 드라이브를 권합니다.</p><p>되돌리면 고른 시점으로 모든 고객·메모 자료가 돌아가고 프로그램이 다시 켜집니다. 지금 자료도 먼저 백업해 두므로 다시 되돌릴 수 있습니다. 삭제한 백업은 되돌릴 수 없습니다.</p></details>
         </div>
         <div class="card">
           <h2>단축키</h2>
-          <p class="muted">칸을 누르고 원하는 키를 그대로 누르면 바뀝니다.</p>
           <div class="hk-2">
             <div><h3>어디서든 <span class="muted">카톡·엑셀을 쓰는 중에도</span></h3>
-        <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="hk-new" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-new">끄기</button></div>
+        <div class="row hk-row"><span class="lbl">새 고객 메모</span><input id="hk-new" class="hk" readonly placeholder="꺼짐" title="누르고 원하는 키를 그대로 누르면 바뀝니다" /><button class="mini" data-hk-clear="hk-new">끄기</button></div>
         <div class="row hk-row"><span class="lbl">빠른 검색</span><input id="hk-search" class="hk" readonly placeholder="꺼짐" /><button class="mini" data-hk-clear="hk-search">끄기</button></div>
         <div class="row"><button id="hk-save" class="btn-primary small">단축키 저장</button><button id="hk-default" class="mini">처음대로 (${HK_DEFAULT.new_memo} · ${HK_DEFAULT.search})</button><span id="hk-msg" class="muted"></span></div></div>
             <div><h3>이 프로그램 창 안에서만</h3>
@@ -2607,22 +2637,21 @@ async function renderSettings() {
           </div>
         </div>
         <div class="card">
-          <h2>Smemo 가져오기</h2>
-          <p class="muted">Smemo 메모를 스티커 메모로 옮깁니다. 원본은 고치지 않고, 가져오기 전에 자동으로 백업합니다.</p>
+          <h2>가져오기 <span class="muted">Smemo · 메모장</span></h2>
+          <h3>Smemo</h3>
           <div class="row"><span class="lbl">Smemo 폴더</span><input id="sm-dir" /><button class="mini" data-pick="sm-dir">폴더 고르기</button></div>
         <div class="row"><button id="sm-scan" class="btn-primary small">미리보기</button><button id="sm-go" class="btn-primary small" disabled>가져오기</button><button id="sm-undo" class="mini">가져온 것 모두 지우기</button></div>
         <div id="sm-msg" class="muted sm-msg"></div>
-          <details class="more"><summary>자세히</summary><p>한 메모에 ㅡㅡㅡ 아래로 쌓인 지난 건(1차·2차…)은 건마다 메모를 따로 만들어 한 고객에 붙입니다. 색은 직접·중개로 정해 둔 색으로 칠합니다. 이번 달 진행 건(이력 날짜가 이번 달이거나 이번 달에 고친 메모, 부결·취소 제외)은 이력의 마지막 단계(접수·심사·승인·자서·기표)에 맞는 진행 보드 칸에 넣습니다. 다시 가져오면 Smemo에서 고친 메모만 고치고, 이 프로그램에서 고친 메모는 건드리지 않습니다.</p></details>
-        </div>
-        <div class="card">
-          <h2>메모장 가져오기</h2>
-          <p class="muted">메모장 파일(.txt)에 적어 둔 고객을 한 명씩 나눠 고객 목록과 스티커 메모로 옮깁니다. 원본은 고치지 않고, 가져오기 전에 자동으로 백업합니다.</p>
+          <details class="more"><summary>자세히</summary><p>원본은 고치지 않고, 가져오기 전에 자동으로 백업합니다.</p><p>한 메모에 ㅡㅡㅡ 아래로 쌓인 지난 건(1차·2차…)은 건마다 메모를 따로 만들어 한 고객에 붙입니다. 색은 직접·중개로 정해 둔 색으로 칠합니다. 이번 달 진행 건(이력 날짜가 이번 달이거나 이번 달에 고친 메모, 부결·취소 제외)은 이력의 마지막 단계(접수·심사·승인·자서·기표)에 맞는 진행 보드 칸에 넣습니다. 다시 가져오면 Smemo에서 고친 메모만 고치고, 이 프로그램에서 고친 메모는 건드리지 않습니다.</p></details>
+          <h3>메모장 (.txt)</h3>
           <div class="row"><button id="np-pick" class="btn-primary small">파일 고르기</button><button id="np-go" class="btn-primary small" disabled>가져오기</button><button id="np-undo" class="mini">가져온 것 모두 지우기</button><input id="np-file" type="file" accept=".txt,.stf,text/plain" multiple hidden /></div>
           <div id="np-msg" class="muted sm-msg"></div>
-          <details class="more"><summary>자세히</summary><p>■■■■■이나 @@@@@ 줄을 고객 사이 경계로 봅니다. 한 고객 안에서 ㅡㅡㅡ 아래로 쌓인 지난 건은 건마다 메모를 나눕니다. 이름과 전화번호(또는 식별번호 13자리)가 같은 고객이 이미 있으면 고객 정보는 그대로 두고 지난 메모로만 붙입니다. 옛 자료라 진행 보드에는 넣지 않습니다. 이력에 '기표'가 있으면 기표완료 고객이 됩니다. 날짜가 없는 글의 메모 날짜는 파일에서 바로 앞 고객의 날짜로 어림합니다(접수일은 비워 둠). 같은 파일을 다시 골라도 새로 적거나 고친 글만 가져옵니다.</p></details>
+          <details class="more"><summary>자세히</summary><p>메모장 파일에 적어 둔 고객을 한 명씩 나눠 고객 목록과 스티커 메모로 옮깁니다. 원본은 고치지 않고, 가져오기 전에 자동으로 백업합니다.</p><p>■■■■■이나 @@@@@ 줄을 고객 사이 경계로 봅니다. 한 고객 안에서 ㅡㅡㅡ 아래로 쌓인 지난 건은 건마다 메모를 나눕니다. 이름과 전화번호(또는 식별번호 13자리)가 같은 고객이 이미 있으면 고객 정보는 그대로 두고 지난 메모로만 붙입니다. 옛 자료라 진행 보드에는 넣지 않습니다. 이력에 '기표'가 있으면 기표완료 고객이 됩니다. 날짜가 없는 글의 메모 날짜는 파일에서 바로 앞 고객의 날짜로 어림합니다(접수일은 비워 둠). 같은 파일을 다시 골라도 새로 적거나 고친 글만 가져옵니다.</p></details>
         </div>
       </div>
     </section>`;
+
+  await foldSettingCards();
 
   // 메모 색 → 구분
   const drawColorKinds = async () => {
