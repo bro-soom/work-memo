@@ -1644,7 +1644,7 @@ async function renderMemos() {
         rows.length
           ? rows
               .map(
-                ({ note: n, count }) => `<tr>
+                ({ note: n, count }) => `<tr class="memo-open" data-row-note="${n.id}">
               <td class="line" title="${esc(firstLine(n.body))}">${esc(firstLine(n.body)) || `<span class="muted">(빈 메모)</span>`}</td>
               <td class="act">${count > 1 ? `<button class="mini" data-cust="${n.customer_id}" title="고객 화면에서 메모 모두 보기">메모 ${count}개</button>` : ""}</td>
               <td class="when muted small">${esc(n.updated_at.slice(0, 16))}</td>
@@ -1656,6 +1656,13 @@ async function renderMemos() {
       }</tbody></table></div>`;
     $$<HTMLButtonElement>("[data-open-note]", box).forEach((b) =>
       b.addEventListener("click", () => openNoteWindow(Number(b.dataset.openNote))),
+    );
+    // 제목(줄) 아무 데나 눌러도 메모가 뜸 (12-24 숨형)
+    $$<HTMLElement>("[data-row-note]", box).forEach((tr) =>
+      tr.addEventListener("click", (e) => {
+        if ((e.target as HTMLElement).closest("button") || String(getSelection())) return; // 글자를 끌어 고르는 중이면 열지 않음
+        void openNoteWindow(Number(tr.dataset.rowNote));
+      }),
     );
     $$<HTMLButtonElement>("[data-cust]", box).forEach((b) =>
       b.addEventListener("click", () => go({ kind: "detail", id: Number(b.dataset.cust) })),
