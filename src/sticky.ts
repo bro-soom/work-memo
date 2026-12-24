@@ -1333,7 +1333,7 @@ async function kanbanView(only = 0) {
     const bid = Number(li.closest<HTMLElement>(".kb-col")!.dataset.bid);
     const boards = (await listBoards()).filter((b) => b.id !== bid);
     const color = (await getNote(nid))?.color ?? "";
-    // 색 고르기 줄이 늘어난 만큼 '빼기'와 '삭제'를 한 줄로 묶어 팝업이 커지지 않게 (12-23 숨형)
+    // 색 고르기 줄 → '빼기·삭제' 한 줄(옛 '스티커로 펼치기' 자리, 12-24 숨형) → 다른 칸으로 옮기기
     menu(e.clientX, e.clientY, [
       {
         color,
@@ -1343,16 +1343,6 @@ async function kanbanView(only = 0) {
           notifyChanged("note", nid);
         },
       },
-      { label: "스티커로 펼치기", run: () => openAtRow(li) },
-      "-",
-      ...boards.map((b) => ({
-        label: `→ ${b.title}(으)로 옮기기`,
-        run: async () => {
-          await moveNote(nid, b.id);
-          notifyChanged("all");
-        },
-      })),
-      ...(boards.length ? (["-"] as const) : []),
       [
         {
           label: "보드에서 빼기",
@@ -1373,6 +1363,14 @@ async function kanbanView(only = 0) {
           },
         },
       ],
+      ...(boards.length ? (["-"] as const) : []),
+      ...boards.map((b) => ({
+        label: `→ ${b.title}(으)로 옮기기`,
+        run: async () => {
+          await moveNote(nid, b.id);
+          notifyChanged("all");
+        },
+      })),
     ]);
   });
 
