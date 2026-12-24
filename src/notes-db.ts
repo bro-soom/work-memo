@@ -23,6 +23,8 @@ export interface Board {
   detached: number;
   /** 1 = 대시보드 '진행 중 고객 · 일정' 카드에 보이는 칸 */
   on_dash: number;
+  /** 자동으로 모으는 글자(쉼표로 나눔, 예 "용증,용도증빙"): 메모에 "□ 용증" 줄이 있으면 옮기지 않고 이 칸에도 보임 */
+  auto_kw: string;
 }
 
 export interface Note {
@@ -253,7 +255,7 @@ export async function createBoard(title: string, color = "yellow", x?: number, y
   return id;
 }
 
-const BOARD_COLS = ["title", "status", "color", "x", "y", "w", "h", "is_open", "sort", "detached", "on_dash"];
+const BOARD_COLS = ["title", "status", "color", "x", "y", "w", "h", "is_open", "sort", "detached", "on_dash", "auto_kw"];
 export async function updateBoard(id: number, patch: Partial<Board>): Promise<void> {
   const keys = Object.keys(patch).filter((k) => BOARD_COLS.includes(k));
   if (!keys.length) return;
@@ -304,6 +306,35 @@ export async function getNote(id: number): Promise<Note | null> {
 
 export async function notesOfBoard(boardId: number): Promise<Note[]> {
   return db().select<Note[]>("SELECT * FROM notes WHERE board_id = $1 ORDER BY board_sort, id", [boardId]);
+}
+
+/** 자동 모으기 글자들 */
+export function autoWords(kw: string): string[] {
+  return kw
+    .split(/[,，]/)
+    .map((w) => w.trim())
+    .filter(Boolean);
+}
+const reEsc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** 메모 어디든 "□ 용증"처럼 아직 안 끝난(□) 표시가 있는지 (줄 맨 앞이 아니어도). ▣ = 끝남 */
+export function autoMatch(body: string, words: string[]): boolean {
+  if (!words.length) return false;
+  return new RegExp(`[□☐][ \\t]*(${words.map(reEsc).join("|")})`).test(body);
+}
+/** "□ 용증" 줄을 "▣ 용증"으로 (끝남). 바뀐 글, 없으면 null */
+export function autoDone(body: string, words: string[]): string | null {
+  const re = new RegExp(`[□☐]([ \\t]*(?:${words.map(reEsc).join("|")}))`);
+  return re.test(body) ? body.replace(re, "▣$1") : null;
+}
+/** 자동 모으는 칸에 보일 메모: 그 칸에 들어 있는 메모 + 다른 곳에 있지만 "□ 글자" 줄이 있는 메모(auto=true, 옮기지 않음) */
+export async function notesOfAutoBoard(b: Board): Promise<(Note & { auto?: boolean })[]> {
+  const own = await notesOfBoard(b.id);
+  const words = autoWords(b.auto_kw || "");
+  if (!words.length) return own;
+  const like = words.map((_, i) => `body LIKE $${i + 1}`).join(" OR ");
+  const found = await db().select<Note[]>(`SELECT * FROM notes WHERE (${like}) ORDER BY updated_at DESC, id`, words.map((w) => `%${w}%`));
+  const have = new Set(own.map((n) => n.id));
+  return [...own, ...found.filter((n) => !have.has(n.id) && autoMatch(n.body, words)).map((n) => ({ ...n, auto: true }))];
 }
 
 /** 스티커 메모 화면의 한 줄: 고객 한 명(메모가 여럿이면 대표 메모 하나), 고객이 아닌 메모는 메모마다 한 줄 */

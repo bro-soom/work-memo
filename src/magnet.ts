@@ -33,7 +33,7 @@ export function magnet(root: HTMLElement) {
   const nearestCol = (x: number, y: number): HTMLElement | null => {
     let best: HTMLElement | null = null;
     let gap = SIDE + 1;
-    for (const c of root.querySelectorAll<HTMLElement>(".kb-col[data-bid]")) {
+    for (const c of root.querySelectorAll<HTMLElement>(".kb-col[data-bid]:not([data-auto])")) {
       const r = c.getBoundingClientRect();
       const d = Math.max(r.left - x, x - r.right, 0);
       if (d < gap && y >= r.top - SIDE && y <= r.bottom + BELOW) {
@@ -64,7 +64,7 @@ export function magnet(root: HTMLElement) {
       clear();
       return null;
     }
-    const src = noteId === null ? null : root.querySelector<HTMLElement>(`li[data-id="${noteId}"]`);
+    const src = noteId === null ? null : root.querySelector<HTMLElement>(`li[data-id="${noteId}"]:not(.kb-auto)`);
     // 붙은 줄이 늘 마우스 바로 밑에 오게: 붙은 줄·들어 올린 줄이 없다고 보고 마우스가 놓인 줄의 자리.
     // offsetTop은 미끄러지는 중에도 마지막 자리
     const top = list.getBoundingClientRect().top - list.scrollTop - list.offsetTop;
