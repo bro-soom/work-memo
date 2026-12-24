@@ -23,6 +23,10 @@ export interface Board {
   detached: number;
   /** 1 = 대시보드 '진행 중 고객 · 일정' 카드에 보이는 칸 */
   on_dash: number;
+  /** 자동으로 모으는 글자(쉼표로 나눔, 예 "용증,용도증빙"): 메모에 "□ 용증" 줄이 있으면 옮기지 않고 이 칸에도 보임 */
+  auto_kw: string;
+  /** 자동 모으는 칸에서 '끝남'으로 뺀 메모 번호들(JSON 배열). 메모에 다시 □가 생기면 다시 보임 */
+  auto_hide: string;
 }
 
 export interface Note {
@@ -253,7 +257,7 @@ export async function createBoard(title: string, color = "yellow", x?: number, y
   return id;
 }
 
-const BOARD_COLS = ["title", "status", "color", "x", "y", "w", "h", "is_open", "sort", "detached", "on_dash"];
+const BOARD_COLS = ["title", "status", "color", "x", "y", "w", "h", "is_open", "sort", "detached", "on_dash", "auto_kw", "auto_hide"];
 export async function updateBoard(id: number, patch: Partial<Board>): Promise<void> {
   const keys = Object.keys(patch).filter((k) => BOARD_COLS.includes(k));
   if (!keys.length) return;
@@ -304,6 +308,61 @@ export async function getNote(id: number): Promise<Note | null> {
 
 export async function notesOfBoard(boardId: number): Promise<Note[]> {
   return db().select<Note[]>("SELECT * FROM notes WHERE board_id = $1 ORDER BY board_sort, id", [boardId]);
+}
+
+/** 자동 모으기 글자들 */
+export function autoWords(kw: string): string[] {
+  return kw
+    .split(/[,，]/)
+    .map((w) => w.trim())
+    .filter(Boolean);
+}
+const reEsc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** 메모 어디든 "□ 용증"(진행 중)이 있는지 (줄 맨 앞이 아니어도) */
+export function autoMatch(body: string, words: string[]): boolean {
+  if (!words.length) return false;
+  return new RegExp(`[□☐][ \\t]*(${words.map(reEsc).join("|")})`).test(body);
+}
+/** "▣ 용증"(용증 마침)이 있는지 */
+export function autoChecked(body: string, words: string[]): boolean {
+  if (!words.length) return false;
+  return new RegExp(`[▣■][ \\t]*(${words.map(reEsc).join("|")})`).test(body);
+}
+export function autoHidden(b: Board): number[] {
+  try {
+    const v = JSON.parse(b.auto_hide || "[]");
+    return Array.isArray(v) ? v.map(Number) : [];
+  } catch {
+    return [];
+  }
+}
+/** 자동 칸에서 메모 빼기 (끝남 처리). ids가 여럿이면 한꺼번에 */
+export async function hideFromAuto(b: Board, ids: number[]): Promise<void> {
+  const set = new Set([...autoHidden(b), ...ids]);
+  await updateBoard(b.id, { auto_hide: JSON.stringify([...set]) });
+}
+/** "□ 용증" 줄을 "▣ 용증"으로 (끝남). 바뀐 글, 없으면 null */
+export function autoDone(body: string, words: string[]): string | null {
+  const re = new RegExp(`[□☐]([ \\t]*(?:${words.map(reEsc).join("|")}))`);
+  return re.test(body) ? body.replace(re, "▣$1") : null;
+}
+/** 자동 모으는 칸에 보일 메모: 그 칸에 들어 있는 메모 + 다른 곳에 있지만 "□ 용증"·"▣ 용증"이 있는 메모(auto=true, 옮기지 않음).
+ *  ▣(마침)여도 '끝남'으로 빼기 전까지 남음(12-24 숨형). 뺀 메모라도 다시 □가 생기면 보임. done = ▣만 있음 */
+export async function notesOfAutoBoard(b: Board): Promise<(Note & { auto?: boolean; done?: boolean })[]> {
+  const own = await notesOfBoard(b.id);
+  const words = autoWords(b.auto_kw || "");
+  if (!words.length) return own;
+  const like = words.map((_, i) => `body LIKE $${i + 1}`).join(" OR ");
+  const found = await db().select<Note[]>(`SELECT * FROM notes WHERE (${like}) ORDER BY updated_at DESC, id`, words.map((w) => `%${w}%`));
+  const have = new Set(own.map((n) => n.id));
+  const hidden = new Set(autoHidden(b));
+  const out: (Note & { auto?: boolean; done?: boolean })[] = [...own];
+  for (const n of found) {
+    if (have.has(n.id)) continue;
+    const open = autoMatch(n.body, words);
+    if (open || (autoChecked(n.body, words) && !hidden.has(n.id))) out.push({ ...n, auto: true, done: !open });
+  }
+  return out;
 }
 
 /** 스티커 메모 화면의 한 줄: 고객 한 명(메모가 여럿이면 대표 메모 하나), 고객이 아닌 메모는 메모마다 한 줄 */

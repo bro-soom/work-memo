@@ -443,6 +443,12 @@ fn migrations() -> Vec<Migration> {
         description: "customer_folders",
         sql: include_str!("../migrations/014_folders.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 15,
+        description: "auto_list",
+        sql: include_str!("../migrations/015_auto_list.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 
