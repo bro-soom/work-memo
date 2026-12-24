@@ -415,6 +415,8 @@ async function renderDash() {
     getSetting("dash_order"),
     customerColors(),
   ]);
+  const dashAsc = (await getSetting("dash_sort")) === "asc";
+  const stageH = Number(await getSetting("dash_stage_h")) || 0;
   noteColors = colorsNow;
   // 진행 칸 = 진행 보드의 칸(목록) 순서 그대로. 고객은 메모가 들어 있는 칸에 (보드에서 옮기면 여기도 바뀜)
   // 숨형이 '대시보드에 보이기'로 고른 칸만 (스티커 메모 화면 표 / 보드 칸 메뉴에서)
@@ -474,16 +476,18 @@ async function renderDash() {
     const t = new Date();
     return b && b.m === t.getMonth() + 1 && b.d === t.getDate();
   });
-  const stagesOf = (evFirst: (c: Customer) => string) => SD.map((d, i) => ({
+  // 칸 안 정렬 = 최종 날짜순 (12-24 숨형): 기표 완료 칸은 기표일, 그 외는 메모 접수 이력의 마지막 날짜(없으면 상태 바뀐 날).
+  // ↑↓는 카드 머리에서 바꿈(settings dash_sort: desc 최근 먼저 / asc 오래된 먼저)
+  const stagesOf = (finalOf: (c: Customer, last: boolean) => string) => SD.map((d, i) => ({
     label: d.name,
     list: staged
       .filter((x) => x.st === i)
       .map((x) => x.c)
-      .sort(
-        (a, b) =>
-          (evFirst(a) || "9999").localeCompare(evFirst(b) || "9999") ||
-          (daysSince(b.last_contact) ?? 0) - (daysSince(a.last_contact) ?? 0),
-      ),
+      .sort((a, b) => {
+        const fa = finalOf(a, i === LAST) || (dashAsc ? "9999" : "0000");
+        const fb = finalOf(b, i === LAST) || (dashAsc ? "9999" : "0000");
+        return (dashAsc ? fa.localeCompare(fb) : fb.localeCompare(fa)) || a.name.localeCompare(b.name, "ko");
+      }),
   }));
   const ruleText =
     statuses()
@@ -553,7 +557,10 @@ async function renderDash() {
   const stagedIds = new Set(staged.map((x) => x.c.id));
   // 진행 중 칸에 없는 고객의 일정(상담·보류 등)은 아래 한 줄로
   const otherEv = events.filter((e) => !stagedIds.has(e.c.id));
-  const stages = stagesOf((c) => { const l = evOf.get(c.id); return l ? l[0].date + l[0].time : ""; });
+  const lastHist = new Map(
+    (await getDb().select<{ customer_id: number; d: string }[]>("SELECT customer_id, MAX(date) AS d FROM history WHERE date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' AND text NOT LIKE '사후관리%' GROUP BY customer_id")).map((r) => [r.customer_id, r.d.slice(0, 10)]),
+  );
+  const finalOf = (c: Customer, last: boolean) => (last ? gpOf(c) : lastHist.get(c.id) || (c.changed_at || c.updated_at || "").slice(0, 10));
 
   // 사후관리: 기표한 날(메모 접수 이력의 "기표" 줄 → 없으면 기표로 바뀐 날)에서 6개월·1년
   const doneRows = await getDb().select<{ customer_id: number; text: string }[]>("SELECT customer_id, text FROM history WHERE text LIKE '사후관리%'");
@@ -609,6 +616,7 @@ async function renderDash() {
   const sm = settleMonth || month;
   // 기표일: 접수 이력 '기표' 줄 → 내 메모 상태의 "18(금) 기표" → 기표로 바뀐 날
   const gpOf = (c: Customer) => fundedOf(c, gpDate) || (c.changed_at || c.updated_at || "").slice(0, 10);
+  const stages = stagesOf(finalOf);
   const months: string[] = [];
   for (let k = 3; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
   const byMonth = months.map((m) => {
@@ -757,8 +765,9 @@ async function renderDash() {
       }
       <section class="box stages-box"><div class="bh">${foldBtn("stages", "진행 중 고객 · 일정")} <span class="muted thin">${active}명${
             todayGp || todayJs ? ` · <b class="ink">오늘 ${[todayGp ? `기표 ${todayGp}` : "", todayJs ? `자서 ${todayJs}` : ""].filter(Boolean).join(" · ")}</b>` : ""
-          } · 7일 안 일정 ${events.length}건 · ${SD.length ? `${esc(SD[LAST].name)}는 이번 달만` : "진행 보드에 칸(목록)이 없습니다"}</span></div>
-          ${isOpen("stages") ? `<div class="stages" style="grid-template-columns:${colTpl(stageCols)}">${stages
+          } · 7일 안 일정 ${events.length}건 · ${SD.length ? `${esc(SD[LAST].name)}는 이번 달만` : "진행 보드에 칸(목록)이 없습니다"}</span>
+          <button class="b dash-sort" id="dash-sort" title="칸 안 순서: 최종 날짜(기표 완료는 기표일, 그 외는 메모 이력의 마지막 날짜)">${dashAsc ? "날짜 ↑ 오래된 순" : "날짜 ↓ 최근 순"}</button></div>
+          ${isOpen("stages") ? `<div class="stages" style="grid-template-columns:${colTpl(stageCols)}${stageH ? `;--stage-h:${stageH}px` : ""}">${stages
             .map(
               (g, i) => `<div class="stage" data-stage="${SD[i].id}" style="${segStyle(i, LAST)}">${i < LAST ? `<span class="stage-rz" data-rz="${i}" title="끌어서 칸 너비 조절 · 두 번 누르면 같은 너비로"></span>` : ""}<div class="stage-h"><span class="stage-no">${i + 1}</span><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
               <div class="stage-sum"><span>${i === LAST ? "기표" : "진행"}</span><b>${((n) => (n ? eok(n) : "—"))(g.list.reduce((t, c) => t + amtOf(c), 0))}</b></div>
@@ -770,13 +779,16 @@ async function renderDash() {
                         const same = c.sub_status.replace(/\s/g, "") === g.label.replace(/\s/g, "");
                         const sub = [c.wrapper || c.referrer, i === LAST || same ? "" : c.sub_status].filter(Boolean).join(" · ");
                         const ev = evOf.get(c.id) ?? [];
-                        return `<a href="#" draggable="false" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c))).replace(/\(.\)$/, "<i>$&</i>")}</span>` : ""}${ev.map(evTag).join("")}${kindOf(c) === "중개" ? dealTag("중개", c.lender, shortLender(normLender(c.lender, aliases))) : ""}${isOwn(noteColors.get(c.id)) ? dealTag("자건", c.lender, kindOf(c) === "직접" ? "" : shortLender(normLender(c.lender, aliases))) : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
+                        // 기표 완료 칸은 이름 옆 기표일, 그 외는 아랫줄 앞에 최종 날짜(정렬 기준)
+                        const fd = i === LAST ? "" : finalOf(c, false);
+                        const l2 = [fd ? `<span class="fd">${Number(fd.slice(5, 7))}.${Number(fd.slice(8, 10))}</span>` : "", esc(sub)].filter(Boolean).join(" ");
+                        return `<a href="#" draggable="false" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c))).replace(/\(.\)$/, "<i>$&</i>")}</span>` : ""}${ev.map(evTag).join("")}${kindOf(c) === "중개" ? dealTag("중개", c.lender, shortLender(normLender(c.lender, aliases))) : ""}${isOwn(noteColors.get(c.id)) ? dealTag("자건", c.lender, kindOf(c) === "직접" ? "" : shortLender(normLender(c.lender, aliases))) : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${l2}</span></a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`
               }</div></div>`,
             )
-            .join("")}</div>${
+            .join("")}</div><div class="stages-hrz" id="stages-hrz" title="끌어서 카드 높이 조절 · 두 번 누르면 처음 높이"></div>${
             otherEv.length
               ? `<div class="ev-other"><span class="muted">그 외 일정</span>${otherEv
                   .map((e) => `<a href="#" class="ev-o" data-open="${e.c.id}"><b>${esc(e.c.name)}</b>${evTag(e)}</a>`)
@@ -971,6 +983,39 @@ async function renderDash() {
   const content = $("#content");
   // 진행 단계 칸 너비: 경계를 끌면 양옆 두 칸만 바뀜, 놓으면 저장. 두 번 누르면 모두 같은 너비
   const stagesEl = $(".stages", content) as HTMLElement | null;
+  // 칸 안 순서 ↑↓
+  $("#dash-sort", content)?.addEventListener("click", async () => {
+    await setSetting("dash_sort", dashAsc ? "desc" : "asc");
+    renderDash();
+  });
+  // 카드 높이: 아래 손잡이를 끌어서 (칸 목록 최대 높이, settings dash_stage_h)
+  const hrz = $("#stages-hrz", content) as HTMLElement | null;
+  if (hrz && stagesEl) {
+    const bodyH = () => (stagesEl.querySelector<HTMLElement>(".stage-body")?.getBoundingClientRect().height ?? 300);
+    hrz.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      hrz.setPointerCapture(e.pointerId);
+      const y0 = e.clientY;
+      const max0 = Math.max(stageH || 300, Math.round(bodyH()));
+      let h = max0;
+      document.body.classList.add("row-resizing");
+      const move = (ev: PointerEvent) => {
+        h = Math.max(120, Math.min(1600, Math.round(max0 + ev.clientY - y0)));
+        stagesEl.style.setProperty("--stage-h", `${h}px`);
+      };
+      const up = async () => {
+        hrz.removeEventListener("pointermove", move);
+        document.body.classList.remove("row-resizing");
+        await setSetting("dash_stage_h", String(h));
+      };
+      hrz.addEventListener("pointermove", move);
+      hrz.addEventListener("pointerup", () => void up(), { once: true });
+    });
+    hrz.addEventListener("dblclick", async () => {
+      stagesEl.style.removeProperty("--stage-h");
+      await setSetting("dash_stage_h", "");
+    });
+  }
   if (stagesEl) dragStages(stagesEl);
   $$<HTMLElement>("[data-rz]", content).forEach((h) => {
     h.addEventListener("dblclick", async () => {
