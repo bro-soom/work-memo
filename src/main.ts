@@ -2618,7 +2618,7 @@ async function renderSettings() {
           <h2>자동 백업</h2>
           <div class="row"><span class="lbl">백업 폴더</span><input id="bk-dir" /><button class="mini" data-pick="bk-dir">폴더 고르기</button><button id="save-bk-dir" class="btn-primary">저장</button></div>
           <div class="row"><span class="lbl"></span><button id="bk-now" class="btn-primary small">지금 백업</button><span id="bk-msg" class="muted"></span></div>
-          <h3>백업으로 되돌리기 · 삭제</h3>
+          <h3>해당기록으로 돌아가기 · 삭제</h3>
           <div id="bk-list" class="bk-list"></div>
           <details class="more"><summary>자세히</summary><p>하루 한 번 고객 자료 전체를 복사해 최근 ${KEEP}개를 남깁니다. PC 고장에 대비해 USB나 다른 드라이브를 권합니다.</p><p>되돌리면 고른 시점으로 모든 고객·메모 자료가 돌아가고 프로그램이 다시 켜집니다. 지금 자료도 먼저 백업해 두므로 다시 되돌릴 수 있습니다. 삭제한 백업은 되돌릴 수 없습니다.</p></details>
         </div>
