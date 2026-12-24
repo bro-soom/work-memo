@@ -394,6 +394,7 @@ function dropOnBoard(id: number) {
       else {
         polling = false;
         grabbing = false;
+        window.setTimeout(unfade, 300);
       }
     };
     void tick();
@@ -402,6 +403,21 @@ function dropOnBoard(id: number) {
   document.addEventListener("mouseup", () => {
     if (!polling) grabbing = false;
   });
+  // 진행 보드 칸 위에 붙어 있는 동안 반투명(50%)으로: 어느 자리에 들어가는지 보이게 (12-24 숨형)
+  const overBy = new Set<string>();
+  const fade = () => document.body.classList.toggle("drag-over-board", overBy.size > 0);
+  void listen("wm-sticky-over", (e) => {
+    const p = e.payload as { id: number; over: boolean; from: string };
+    if (p.id !== id) return;
+    if (p.over) overBy.add(p.from);
+    else overBy.delete(p.from);
+    fade();
+  });
+  const unfade = () => {
+    overBy.clear();
+    fade();
+  };
+  document.addEventListener("mouseup", () => window.setTimeout(unfade, 300));
   void listen("wm-sticky-dropped", (e) => {
     const { id: to, title } = e.payload as { id: number; title: string };
     if (to !== id) return;
@@ -1491,6 +1507,7 @@ async function kanbanView(only = 0) {
   // 칸을 옮겨 서류 폴더도 따라 옮겨졌을 때 안내 (옮기는 일은 관리 창이 함)
   if (!only) await listen("wm-folder-moved", (e) => toast(String(e.payload)));
   // 스티커 메모 창을 보드 위로 끌어 와서 놓으면 그 칸의 붙은 자리로 넣음. 끄는 동안 칸 테두리로 표시
+  let overSticky = 0; // 지금 이 보드 칸 위에 붙어 있는 스티커 창
   await listen("wm-sticky-drag", async (e) => {
     const p = e.payload as { id: number; x: number; y: number; done: boolean };
     if (!(await win.isVisible().catch(() => false)) || (await win.isMinimized().catch(() => false))) return;
@@ -1499,8 +1516,18 @@ async function kanbanView(only = 0) {
     const cx = (p.x - ip.x) / f;
     const cy = (p.y - ip.y) / f;
     clearOver();
-    if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) return mag.clear();
+    // 스티커 창에 "이 보드 칸 위에 붙음"을 알려 반투명하게 (바뀔 때만)
+    const tell = (over: boolean) => {
+      if ((overSticky === p.id) === over) return;
+      overSticky = over ? p.id : 0;
+      void emitTo(`note-${p.id}`, "wm-sticky-over", { id: p.id, over, from: me }).catch(() => {});
+    };
+    if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) {
+      tell(false);
+      return mag.clear();
+    }
     const spot = mag.pull(cx, cy, p.id);
+    tell(!!spot && !p.done);
     if (!spot) return;
     if (!p.done) return spot.col.classList.add("over-col");
     const title = spot.col.querySelector(".kb-t")?.textContent ?? "";
