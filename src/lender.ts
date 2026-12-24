@@ -69,11 +69,28 @@ export async function setDirect(name: string, on: boolean): Promise<void> {
 export async function setPeriodDate(name: string, index: number, key: "from" | "to", date: string): Promise<boolean> {
   const p = (await loadDirect()).get(name)?.[index];
   if (!p) return false;
+  const l = (await loadDirect()).get(name)!;
   const next = { ...p, [key]: date };
   if (next.from && next.to && next.from > next.to) return false;
+  if (key === "to" && !date && l.some((x) => x !== p && !x.to)) return false;
   Object.assign(p, next);
   await savePeriods();
   return true;
+}
+
+/** 지난 담당 기간 넣기 (예: 21-07-01 ~ 22-06-30). from ""=처음부터. 끝 날짜는 꼭 있어야 하고, 시작이 끝보다 늦거나 다른 기간과 겹치면 저장하지 않고 이유를 돌려줌 */
+export async function addPeriod(name: string, from: string, to: string): Promise<string> {
+  if (!to) return "마지막 날을 골라 주세요";
+  if (from && from > to) return "시작일이 마지막 날보다 늦을 수 없습니다";
+  const l = (await loadDirect()).get(name) ?? [];
+  const lo = from || "0000-00-00";
+  const overlap = l.some((p) => (p.from || "0000-00-00") <= to && lo <= (p.to || "9999-99-99"));
+  if (overlap) return "이미 있는 담당 기간과 겹칩니다";
+  l.push({ from, to });
+  l.sort((x, y) => (x.from || "").localeCompare(y.from || ""));
+  periods.set(name, l);
+  await savePeriods();
+  return "";
 }
 
 /** 담당 기간 하나 지우기 (잘못 체크했을 때) */
