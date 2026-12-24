@@ -895,3 +895,16 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .ck-dot { flex: none; width: 16px; height: 16px; border-radius: 50%; }
 .ck-n { margin-left: auto; font-size: 11.5px; }
 .ck-grid select { width: 70px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+
+/* 메모장 가져오기: 이미 있는 고객 고르는 표 (고객관리 엑셀) */
+.np-over { margin-top: 8px; }
+.np-over p { margin: 2px 0 6px; }
+.np-list { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.np-list table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.np-list th { position: sticky; top: 0; background: #f3f5f8; text-align: left; font-weight: 600; }
+.np-list th, .np-list td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.np-list th:nth-child(1) { width: 26%; }
+.np-list th:nth-child(3) { width: 36%; }
+.np-list select { width: 100%; height: 26px; }
+.np-list select.ask { border-color: #d9822b; background: #fff6e9; }
+.np-rem { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }

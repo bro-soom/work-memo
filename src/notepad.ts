@@ -4,12 +4,14 @@
  *   고객 정보는 '번호가 가장 큰 메모' 기준이라, 가져온 메모에는 날짜순으로 0보다 작은 번호를 줌 (늘 프로그램에서 쓴 메모보다 옛 메모)
  * - 진행 보드에는 넣지 않음
  * - 다시 가져오면 이미 가져온 글은 건너뛰고, 파일에서 고친 글만 고침 (프로그램에서 고친 메모는 건드리지 않음) */
-import { getDb, getSetting, setSetting } from "./db";
+import { getDb, getSetting, setSetting, updateCustomer } from "./db";
 import { getNote, syncNote, updateNote } from "./notes-db";
 import { trashNote } from "./trash";
 import { parseNote } from "./parse";
 import type { Parsed } from "./parse";
-import { loadAliases } from "./lender";
+import { colorForKind, loadAliases } from "./lender";
+import { cellDate, isFunded, matchRoster, readRoster, remarkFunded, rosterFields, rosterRows } from "./roster";
+import type { Match, Roster } from "./roster";
 import { cleanText, colorOfRound, editedHere, hashOf, idsOf, localTime, pyoDate, splitRounds } from "./smemo";
 import type { Tracked } from "./smemo";
 import { statuses, today } from "./types";
@@ -62,6 +64,7 @@ export function splitBlocks(text: string): string[] {
 
 /** ㅡㅡㅡ 아래가 지난 건이 아니라 전화번호까지 따로 있는 다른 사람이면 다른 고객으로 나눔 */
 function splitPeople(block: string): string[] {
+  if (readRoster(block)) return [block]; // 고객관리 엑셀에서 옮긴 글은 한 사람씩 이미 나뉘어 있음
   const rounds = splitRounds(block);
   const out: string[][] = [];
   let head: Parsed | null = null;
@@ -88,8 +91,21 @@ interface Item {
   rounds: Round[]; // 새 건 → 옛 건
   customer: boolean;
   prev: Tracked | null;
+  roster: Roster | null; // 고객관리 엑셀에서 옮긴 글
+}
+/** 고객관리 엑셀 글 가운데 이미 프로그램에 있는 (것 같은) 고객 */
+export interface Overlap {
+  item: Item;
+  name: string;
+  match: Match;
+  /** 넣을 곳: 고객 번호 / "new" 새 고객 / "" 넣지 않음 */
+  to: number | "new" | "";
+  /** 엑셀 셀 메모도 지난 메모로 붙일지 (처음엔 특이사항만) */
+  withMemo: boolean;
+  hasMemo: boolean;
 }
 export interface TextPlan {
+  overlaps: Overlap[];
   files: string[];
   total: number; // 나눈 덩이
   customer: number;
@@ -122,14 +138,18 @@ async function customerIndex(): Promise<Map<string, number>> {
 }
 const findIn = (m: Map<string, number>, p: Parsed) => keysOf(p).map((k) => m.get(k)).find((v) => v !== undefined);
 
+/** 엑셀에서 만든 머리줄 말고 셀 메모가 있는 글인지 (만든 머리줄은 몇 줄뿐) */
+const hasCellMemo = (r: Roster) => r.memo.split("\n").filter((l) => l.trim()).length > 4;
+
 const dayOf = (ms: number) => localTime(new Date(ms)).slice(0, 10);
 
 export async function scanText(files: { name: string; mtime: number; bytes: Uint8Array }[]): Promise<TextPlan> {
-  const plan: TextPlan = { files: files.map((f) => f.name), total: 0, customer: 0, other: [], known: 0, noDate: 0, fresh: 0, changed: 0, same: 0, editedHere: 0, notes: 0, items: [] };
+  const plan: TextPlan = { files: files.map((f) => f.name), total: 0, customer: 0, other: [], known: 0, noDate: 0, fresh: 0, changed: 0, same: 0, editedHere: 0, notes: 0, items: [], overlaps: [] };
   const tracked = await db().select<Tracked[]>(`SELECT * FROM smemo_files WHERE ${MINE}`);
   const done = new Set(tracked.map((t) => t.hash));
   const have = new Set((await db().select<{ body: string }[]>("SELECT body FROM notes")).map((n) => hashOf(cleanText(n.body))));
   const index = await customerIndex();
+  let rows: Awaited<ReturnType<typeof rosterRows>> | null = null;
   const seen = new Set<string>();
   for (const f of files) {
     const blocks = splitBlocks(decodeText(f.bytes)).map((text) => ({ text, hash: hashOf(text) }));
@@ -140,7 +160,7 @@ export async function scanText(files: { name: string; mtime: number; bytes: Uint
     const gone = new Map<string, Tracked[]>();
     for (const t of tracked) {
       const [, fk, head] = t.file.split(":");
-      if (fk !== fkey || inFile.has(t.hash)) continue;
+      if (fk !== fkey || inFile.has(t.hash) || !idsOf(t).length) continue;
       gone.set(head, [...(gone.get(head) ?? []), t]);
     }
     const last = dayOf(f.mtime || Date.now());
@@ -148,7 +168,12 @@ export async function scanText(files: { name: string; mtime: number; bytes: Uint
     for (const b of blocks) {
       plan.total++;
       const base = new Date((near || last) + "T00:00:00");
-      const rounds = splitRounds(b.text).map((body) => {
+      const roster = readRoster(b.text);
+      let bodies = splitRounds(roster ? roster.memo : b.text);
+      // 엑셀 셀 메모는 같은 고객 이름으로 시작하는 지난 건만 나눔 (구분선 아래 계좌·체크리스트 줄은 한 메모로 둠)
+      if (roster && bodies.some((x) => parseNote(x).name !== parseNote(bodies[0]).name)) bodies = [roster.memo];
+      if (roster) bodies[0] += `\n\n${"ㅡ".repeat(20)}\n${roster.info}`;
+      const rounds = bodies.map((body) => {
         const day = parseNote(body, base).history.map((h) => h.date).filter((d) => d >= "2010" && d <= last).sort().pop() ?? "";
         return { body, day };
       });
@@ -158,7 +183,7 @@ export async function scanText(files: { name: string; mtime: number; bytes: Uint
       if (!p.isCustomer) plan.other.push(first);
       const noDate = !rounds.some((r) => r.day);
       // 날짜 없는 건: 같은 고객의 다음(더 새) 건 → 바로 앞 고객 → 파일 날짜
-      let d = rounds.find((r) => r.day)?.day || near || last;
+      let d = rounds.find((r) => r.day)?.day || (roster && cellDate(roster, "작성일")) || near || last;
       for (const r of rounds) d = r.day ||= d;
       near = rounds[0].day;
 
@@ -168,6 +193,17 @@ export async function scanText(files: { name: string; mtime: number; bytes: Uint
       }
       seen.add(b.hash);
       const head = hashOf(first);
+      if (roster) {
+        const item: Item = { key: `txt:${fkey}:${head}:${b.hash}`, hash: b.hash, rounds, customer: p.isCustomer, prev: null, roster };
+        const match = matchRoster(roster, p, (rows ??= await rosterRows()));
+        if (match.list.length) plan.overlaps.push({ item, name: p.name, match, to: match.auto ?? "", withMemo: false, hasMemo: hasCellMemo(roster) });
+        else {
+          plan.fresh++;
+          plan.notes += rounds.length;
+          plan.items.push(item);
+        }
+        continue;
+      }
       const olds = gone.get(head) ?? [];
       const prev = olds.shift() ?? null;
       if (prev && (await editedHere(prev))) {
@@ -179,7 +215,7 @@ export async function scanText(files: { name: string; mtime: number; bytes: Uint
       if (noDate) plan.noDate++;
       if (!prev && p.isCustomer && findIn(index, p) !== undefined) plan.known++;
       plan.notes += rounds.length;
-      plan.items.push({ key: `txt:${fkey}:${head}:${b.hash}`, hash: b.hash, rounds, customer: p.isCustomer, prev });
+      plan.items.push({ key: `txt:${fkey}:${head}:${b.hash}`, hash: b.hash, rounds, customer: p.isCustomer, prev, roster: null });
     }
   }
   return plan;
@@ -191,10 +227,31 @@ const DAY0 = Date.UTC(2000, 0, 1);
 /** 날짜순으로 커지는 0보다 작은 번호의 첫 자리 (하루에 1만 개까지) */
 const idBase = (day: string) => -1_000_000_000 + Math.round((Date.parse(day + "T00:00:00Z") - DAY0) / 86400000) * 10000;
 
+const track = (it: Item, ids: number[]) =>
+  db().execute("INSERT OR REPLACE INTO smemo_files (file, hash, note_ids, imported_at) VALUES ($1, $2, $3, datetime('now','localtime'))", [it.key, it.hash, JSON.stringify(ids)]);
+
 export interface TextResult {
   items: number;
   notes: number;
   customers: number;
+  remarks: number; // 특이사항을 덧붙인 고객
+}
+
+/** 특이사항 칸에 덧붙인 기록 (되돌리기용) */
+interface AddedRemark {
+  id: number;
+  text: string;
+}
+const loadRemarks = async () => JSON.parse((await getSetting("notepad_remarks")) || "[]") as AddedRemark[];
+
+/** 고객 화면 '특이사항' 칸에 덧붙임. 이미 같은 글이 있으면 그대로. 메모·고객 정보·정렬 순서는 바꾸지 않음 */
+async function addRemark(id: number, text: string): Promise<boolean> {
+  const c = (await db().select<{ remark: string }[]>("SELECT remark FROM customers WHERE id = $1", [id]))[0];
+  if (!c || !text || c.remark.includes(text)) return false;
+  // 도중에 멈춰도 지우기에서 빠지지 않게 먼저 적어 둠
+  await setSetting("notepad_remarks", JSON.stringify([...(await loadRemarks()), { id, text }]));
+  await db().execute("UPDATE customers SET remark = $1 WHERE id = $2", [c.remark.trim() ? c.remark.replace(/\s+$/, "") + "\n" + text : text, id]);
+  return true;
 }
 
 export async function importText(plan: TextPlan, onProgress?: (done: number, total: number) => void): Promise<TextResult> {
@@ -207,10 +264,24 @@ export async function importText(plan: TextPlan, onProgress?: (done: number, tot
   let customers = 0;
   let i = 0;
   // 새 글부터: 고객은 가장 새 글로 만들고, 옛 글은 붙이기만 함
-  const items = [...plan.items].sort((a, b) => b.rounds[0].day.localeCompare(a.rounds[0].day));
+  let remarks = 0;
+  const target = new Map<Item, Overlap>();
+  for (const o of plan.overlaps) if (o.to !== "") target.set(o.item, o);
+  const items = [...plan.items, ...target.keys()].sort((a, b) => b.rounds[0].day.localeCompare(a.rounds[0].day));
   for (const it of items) {
     onProgress?.(i++, items.length);
     let cid: number | undefined;
+    const over = target.get(it);
+    if (over && over.to !== "new") {
+      cid = over.to as number;
+      if (await addRemark(cid, it.roster!.remark)) remarks++;
+      if (!over.withMemo) {
+        await track(it, []);
+        continue;
+      }
+      // 특이사항은 고객 칸에 넣었으므로 메모에는 셀 메모만
+      it.rounds = it.rounds.map((r) => ({ ...r, body: readRoster(r.body)?.memo ?? r.body }));
+    }
     if (it.prev) {
       // 파일에서 고친 글: 고객은 그대로 두고 메모만 새 글로 바꿈
       for (const id of idsOf(it.prev)) {
@@ -231,7 +302,7 @@ export async function importText(plan: TextPlan, onProgress?: (done: number, tot
       await db().execute("INSERT INTO notes (id, board_id, body, color, customer_id, created_at, updated_at) VALUES ($1, NULL, $2, $3, $4, $5, $5)", [
         id,
         r.body,
-        colorOfRound(r.body, aliases),
+        (/자건/.test(it.roster?.cell("구분") ?? "") && colorForKind("자건")) || colorOfRound(r.body, aliases),
         cid ?? null,
         r.day + " 00:00:00",
       ]);
@@ -258,17 +329,22 @@ export async function importText(plan: TextPlan, onProgress?: (done: number, tot
         if (newest[0].m === top) {
           const pyo = p.history.map(pyoDate).filter(Boolean).sort().pop();
           if (pyo && pyo <= today()) await db().execute("UPDATE customers SET status = $1, changed_at = $2 WHERE id = $3", [doneStatus, pyo, cid]);
+          if (fresh && it.roster) {
+            await updateCustomer(cid, rosterFields(it.roster));
+            // 기표금융사만 있고 기표일은 모르는 고객: 날짜 없이 기표 완료 (월 정산에는 안 잡힘)
+            if (!pyo && isFunded(it.roster)) await db().execute("UPDATE customers SET status = $1, changed_at = $2 WHERE id = $3", [doneStatus, remarkFunded(it.roster), cid]);
+          }
           await db().execute("UPDATE customers SET updated_at = $1 WHERE id = $2", [day, cid]);
         }
       }
     }
     if (cid !== undefined) for (const k of keysOf(p)) if (!index.has(k)) index.set(k, cid);
     if (it.prev) await db().execute("DELETE FROM smemo_files WHERE file = $1", [it.prev.file]);
-    await db().execute("INSERT OR REPLACE INTO smemo_files (file, hash, note_ids, imported_at) VALUES ($1, $2, $3, datetime('now','localtime'))", [it.key, it.hash, JSON.stringify(ids)]);
+    await track(it, ids);
   }
   onProgress?.(items.length, items.length);
   await setSetting("notepad_last", localTime(new Date()));
-  return { items: items.length, notes, customers };
+  return { items: items.length, notes, customers, remarks };
 }
 
 /* ---------- 되돌리기 ---------- */
@@ -278,8 +354,16 @@ export async function textImported(): Promise<{ items: number; notes: number; la
   return { items: rows.length, notes: rows.reduce((s, r) => s + idsOf(r).length, 0), last: (await getSetting("notepad_last")) || "" };
 }
 
-/** 메모장에서 가져온 메모와, 가져오면서 새로 생긴 고객(다른 메모가 없는 경우)을 모두 지움. Smemo에서 가져온 것은 그대로 */
+/** 메모장에서 가져온 메모와, 가져오면서 새로 생긴 고객(다른 메모가 없는 경우), 덧붙인 특이사항을 모두 지움. Smemo에서 가져온 것은 그대로 */
 export async function undoText(): Promise<{ notes: number[]; customers: number }> {
+  for (const a of (await loadRemarks()).reverse()) {
+    const c = (await db().select<{ remark: string }[]>("SELECT remark FROM customers WHERE id = $1", [a.id]))[0];
+    const at = c ? c.remark.lastIndexOf(a.text) : -1; // 숨형이 고쳐 쓴 특이사항은 그대로 둠
+    if (at < 0) continue;
+    const left = (c.remark.slice(0, at).replace(/\n$/, "") + c.remark.slice(at + a.text.length)).replace(/^\n/, "");
+    await db().execute("UPDATE customers SET remark = $1 WHERE id = $2", [left, a.id]);
+  }
+  await setSetting("notepad_remarks", "[]");
   const ids = (await db().select<Tracked[]>(`SELECT * FROM smemo_files WHERE ${MINE}`)).flatMap(idsOf);
   for (const id of ids) await db().execute("DELETE FROM notes WHERE id = $1", [id]);
   let customers = 0;
