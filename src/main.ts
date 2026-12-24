@@ -105,7 +105,7 @@ import type { SortPlan } from "./autostatus";
 import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras, LK_DEFAULT, localKeys, saveLocalKeys, localComboOf, RESERVED_KEYS } from "./extras";
 import type { LocalKeys } from "./extras";
 import { loadUiFont, saveUiFont, uiFontSettings, UI_SCALES } from "./uifont";
-import { openNoteWindow, openKanbanWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
+import { openNoteWindow, openKanbanWindow, openColWindow, showAllStickies, notifyChanged, CHANGED } from "./windows";
 
 type View = { kind: "dash" } | { kind: "list" } | { kind: "memos" } | { kind: "detail"; id: number } | { kind: "settings" };
 
@@ -2044,7 +2044,7 @@ async function renderMemos() {
     });
     const box = $("#m-list");
     box.innerHTML = `
-      <div class="memo-head"><h2>${esc(names.get(state.memoSel)!)}</h2><span class="muted small">${rows.length}개</span>${state.memoSel === "none" ? `<span class="grow"></span>${sortedN ? `<button class="mini" id="m-unsort" title="바로 전 자동 정리를 되돌립니다">정리 되돌리기</button>` : ""}<button class="mini" id="m-sort"${rows.length ? "" : " disabled"}>자동 정리</button>` : ""}${picked ? `<span class="grow"></span><button class="mini" id="m-turn">${picked.on_dash !== 0 ? "진행 상태와 관계없는 목록으로" : "진행 상태로"} 바꾸기</button><button class="mini" id="m-del">삭제</button>` : ""}</div>
+      <div class="memo-head"><h2>${esc(names.get(state.memoSel)!)}</h2><span class="muted small">${rows.length}개</span>${state.memoSel === "none" ? `<span class="grow"></span>${sortedN ? `<button class="mini" id="m-unsort" title="바로 전 자동 정리를 되돌립니다">정리 되돌리기</button>` : ""}<button class="mini" id="m-sort"${rows.length ? "" : " disabled"}>자동 정리</button>` : ""}${picked ? `<span class="grow"></span><button class="mini" id="m-pop" title="이 목록만 따로 창으로 띄움 (진행 보드에서 떼어 낸 칸과 같음)">목록 띄우기</button><button class="mini" id="m-turn">${picked.on_dash !== 0 ? "진행 상태와 관계없는 목록으로" : "진행 상태로"} 바꾸기</button><button class="mini" id="m-del">삭제</button>` : ""}</div>
       <div class="memo-sort" id="m-sort-box" hidden></div>
       <div class="memo-sort" id="m-del-box" hidden></div>
       <div class="memo-scroll"><table class="t memo-t"><tbody>${
@@ -2090,6 +2090,7 @@ async function renderMemos() {
         e,
         [
           { label: "이름 바꾸기", run: () => renameRow(tr, b) },
+          { label: "이 목록 따로 띄우기", run: () => popList(b) },
           { label: b.on_dash !== 0 ? "진행 상태와 관계없는 목록으로" : "진행 상태로 바꾸기", run: () => $("#m-turn").click() },
           "-",
           { label: "삭제 (메모는 남음)", danger: true, run: () => $("#m-del").click() },
@@ -2105,6 +2106,16 @@ async function renderMemos() {
       );
     }),
   );
+  /** 목록 하나를 따로 창으로 띄움 (12-24 숨형). 보드에서 떼어 낸 칸과 같은 창, 이미 떼어 냈으면 그 창을 앞으로 */
+  const popList = async (b: Board) => {
+    if (!b.detached) {
+      const x = Math.round(window.screenX + 80); // 관리 창 옆(옛 자리는 화면 밖일 수 있음)
+      const y = Math.round(window.screenY + 80);
+      await updateBoard(b.id, { detached: 1, x, y, w: Math.max(220, b.w || 0), h: Math.max(300, b.h || 0) });
+      notifyChanged("all"); // 진행 보드에서는 이 칸이 빠짐
+    }
+    await openColWindow(b.id);
+  };
   /** 이름을 그 자리에서 고침. Enter·다른 곳 누르기 = 저장, ESC = 그대로 */
   const renameRow = (tr: HTMLElement, b: Board) => {
     const inp = document.createElement("input");
@@ -2151,6 +2162,7 @@ async function renderMemos() {
       notifyChanged("all");
       await renderMemos();
     };
+    $("#m-pop").addEventListener("click", () => void popList(b));
     $("#m-turn").addEventListener("click", async () => {
       const why = await whyKeepStatus(b.id);
       if (why) return toast(why, true);

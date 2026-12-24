@@ -1756,8 +1756,9 @@ async function peekView() {
   }, true);
 }
 
-/** ESC: 열린 확인 막대·메뉴·색 고르기·이름 바꾸기가 있으면 그것만 닫고, 없으면 이 스티커 창을 닫음(✕와 같음) */
-function escToClose() {
+/** ESC: 열린 확인 막대·메뉴·색 고르기·이름 바꾸기가 있으면 그것만 닫고, 없으면 이 스티커 창을 닫음(✕와 같음).
+ *  메모 목록(진행 보드·떼어 낸 칸·목록 창)은 ESC로 닫지 않음 (12-24 숨형) */
+function escToClose(closeWin: boolean) {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.isComposing) return;
     e.preventDefault();
@@ -1767,7 +1768,7 @@ function escToClose() {
     if (pop) return pop.remove();
     const editing = document.querySelector<HTMLElement>('[contenteditable="true"]');
     if (editing) return editing.blur();
-    document.querySelector<HTMLButtonElement>("#close")?.click();
+    if (closeWin) document.querySelector<HTMLButtonElement>("#close")?.click();
   });
 }
 
@@ -1785,7 +1786,7 @@ export async function startSticky(params: URLSearchParams) {
     if (params.get("note")) await noteView(Number(params.get("note")));
     else if (params.get("board")) await boardView(Number(params.get("board")));
     else if (params.get("kanban")) await kanbanView(Number(params.get("only")) || 0);
-    escToClose();
+    escToClose(!!params.get("note"));
   } catch (e) {
     app.innerHTML = `<p class="s-empty">열지 못했습니다: ${esc(e)}</p>`;
   }
