@@ -11,6 +11,7 @@ mod extras;
 mod fastdb;
 mod smemo;
 mod update;
+mod juso;
 
 /// 같은 메모 창이 두 번 만들어지지 않도록 창 열기를 한 번에 하나씩 처리
 struct OpenLock(Mutex<()>);
@@ -532,6 +533,7 @@ pub fn run() {
             extras::drag_follow,
             smemo::smemo_scan,
             fastdb::db_tune,
+            juso::road_addr,
             update::check_update,
             update::install_update,
             update::idle_seconds,
