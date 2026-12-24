@@ -232,19 +232,23 @@ export function guessStatus(title: string): string {
   return hit ?? "";
 }
 
-export async function createBoard(title: string, color = "yellow", x?: number, y?: number): Promise<number> {
+/** 진행 상태를 새로 넣을 자리: 맨 끝(기표 완료 = 월 정산 기준) 바로 앞 → 기표 완료가 계속 맨 끝 */
+async function placeBeforeLast(id: number): Promise<void> {
+  const dash = (await dashBoards()).map((b) => b.id).filter((x) => x !== id);
+  if (!dash.length) return;
+  const rest = (await listBoards()).map((b) => b.id).filter((x) => x !== id && !dash.includes(x));
+  dash.splice(dash.length - 1, 0, id);
+  await setSetting("dash_order", JSON.stringify([...dash, ...rest]));
+}
+
+/** onDash 0 = 진행 상태와 관계없는 목록 (참고사항·관리필요 등) */
+export async function createBoard(title: string, color = "yellow", x?: number, y?: number, onDash = 1): Promise<number> {
   const r = await db().execute(
-    "INSERT INTO boards (title, status, color, x, y, sort) VALUES ($1, $2, $3, $4, $5, (SELECT COALESCE(MAX(sort),0)+1 FROM boards))",
-    [title, guessStatus(title), color, x ?? null, y ?? null],
+    "INSERT INTO boards (title, status, color, x, y, on_dash, sort) VALUES ($1, $2, $3, $4, $5, $6, (SELECT COALESCE(MAX(sort),0)+1 FROM boards))",
+    [title, onDash ? guessStatus(title) : "", color, x ?? null, y ?? null, onDash],
   );
   const id = Number(r.lastInsertId);
-  // 새 칸은 대시보드 맨 끝 칸(기표 완료) 앞에 → 기표 완료가 계속 맨 끝 진행 상태
-  const dash = (await dashBoards()).map((b) => b.id).filter((x) => x !== id);
-  if (dash.length) {
-    const rest = (await listBoards()).map((b) => b.id).filter((x) => x !== id && !dash.includes(x));
-    dash.splice(dash.length - 1, 0, id);
-    await setSetting("dash_order", JSON.stringify([...dash, ...rest]));
-  }
+  if (onDash) await placeBeforeLast(id);
   await syncStatuses();
   return id;
 }
@@ -257,6 +261,7 @@ export async function updateBoard(id: number, patch: Partial<Board>): Promise<vo
   const was = patch.title !== undefined ? await getBoard(id) : null;
   if (was && was.on_dash === 0 && was.title.trim() && patch.title!.trim() && !statuses().includes(was.title.trim()))
     await db().execute("UPDATE customers SET status = $1 WHERE status = $2", [patch.title!.trim(), was.title.trim()]);
+  const turnOn = !!patch.on_dash && (await getBoard(id))?.on_dash === 0;
   await db().execute(`UPDATE boards SET ${keys.map((k, i) => `${k} = $${i + 1}`).join(", ")} WHERE id = $${keys.length + 1}`, [
     ...keys.map((k) => (patch as Record<string, unknown>)[k]),
     id,
@@ -268,7 +273,19 @@ export async function updateBoard(id: number, patch: Partial<Board>): Promise<vo
          (SELECT n.customer_id FROM notes n WHERE n.board_id = $2 AND n.id = (SELECT MAX(id) FROM notes WHERE customer_id = n.customer_id))`,
       [patch.title, id],
     );
+  if (turnOn) await placeBeforeLast(id); // 맨 끝에 붙으면 월 정산 기준이 바뀌어 버림
   if (keys.some((k) => k === "title" || k === "on_dash" || k === "sort")) await syncStatuses();
+}
+
+/** 진행 상태에서 빼거나 지우면 안 되는 이유 (괜찮으면 ""). 맨 끝 = 월 정산 기준이라 실수로 빠지면 정산이 틀어짐 */
+export async function whyKeepStatus(id: number): Promise<string> {
+  const dash = await dashBoards();
+  const at = dash.findIndex((b) => b.id === id);
+  if (at < 0) return "";
+  if (dash.length === 1) return "진행 상태가 하나는 있어야 합니다";
+  if (at < dash.length - 1) return "";
+  const has = (await memosByStatus(await listBoards())).get(String(id))?.length;
+  return has ? `맨 끝의 "${dash[at].title}"은(는) 월 정산 기준이라 메모가 있는 동안 뺄 수 없습니다. 먼저 순서를 바꿔 주세요` : "";
 }
 
 /** 목록 삭제: 그 안의 메모는 지우지 않고 "목록 없음"으로 */

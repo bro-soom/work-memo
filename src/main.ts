@@ -79,6 +79,9 @@ import {
   colorLabel,
   isOwn,
   dashSorted,
+  deleteBoard,
+  whyKeepStatus,
+  type Board,
   syncStatuses,
 } from "./notes-db";
 import type { ColorMismatch } from "./notes-db";
@@ -285,7 +288,7 @@ document.addEventListener("pointermove", (e) => {
 
 /** 지금 화면을 다시 그리면 하던 일이 끊기는지: 끄는 중, 칸에 글을 쓰는 중, 자동 정리 미리보기를 보는 중 */
 function midWork(): boolean {
-  if (holding || document.querySelector("#m-sort-box:not([hidden])")) return true;
+  if (holding || document.querySelector("#m-sort-box:not([hidden]), #m-del-box:not([hidden]), #m-add-form:not([hidden])")) return true;
   const el = document.activeElement;
   if (!el || !$("#content").contains(el)) return false;
   if (el.matches("[contenteditable='true']")) return true;
@@ -1561,30 +1564,32 @@ async function renderMemos() {
       <div class="memo-split">
         <div class="card flush">
           <table class="t memo-t" id="m-status">
-            <thead><tr><th class="ord">순서</th><th>진행 상태</th><th class="show">보이기</th><th class="num">메모</th></tr></thead>
+            <thead><tr><th class="ord">순서</th><th>진행 상태</th><th class="num">메모</th></tr></thead>
             <tbody>${[...names]
-              .map(([k, name]) => {
+              .map(([k, name], n, arr) => {
                 const b = boards.find((x) => String(x.id) === k);
                 const i = b ? dashIds.indexOf(b.id) : -1;
                 const hint = i < 0 ? "" : i === 0 ? "새 고객 기본" : i === dashIds.length - 1 ? "월 정산" : "";
-                return `<tr data-msel="${k}"${i >= 0 ? ` data-dashrow="${k}"` : ""}>
+                // 묶음 제목: 진행 상태와 관계없는 목록 / 칸이 아닌 것(상태 없음·일반 메모)
+                const prev = boards.find((x) => String(x.id) === arr[n - 1]?.[0]);
+                const head = b && i < 0 && prev?.on_dash !== 0 ? "" : b || !prev ? null : "그 밖";
+                return `${head === null ? "" : `<tr class="memo-group"><td colspan="3">${head || "목록 <span>진행 상태와 관계없음</span>"}</td></tr>`}<tr data-msel="${k}"${i >= 0 ? ` data-dashrow="${k}"` : ""}>
               <td class="ord">${i >= 0 ? `<b>${i + 1}</b><span class="grip" title="줄을 잡고 위아래로 끌어 순서 바꾸기">⠿</span>` : ""}</td>
               <td><button class="memo-pick">${b ? `<span class="swatch-dot" style="background:${colorOf(b.color).bar}"></span>` : ""}${esc(name)}</button>${hint ? ` <span class="muted small">${hint}</span>` : ""}</td>
-              <td class="show">${b ? `<input type="checkbox" data-bdash="${b.id}" aria-label="${esc(name)} 보이기" ${i >= 0 ? "checked" : ""} />` : ""}</td>
               <td class="num">${rowsOf(k).length}</td>
             </tr>`;
               })
               .join("")}</tbody>
           </table>
           <div class="memo-add">
-            <button class="memo-help" id="m-add">+ 진행 상태 추가</button>
+            <div id="m-adds"><button class="memo-help" data-madd="1">+ 진행 상태 추가</button><button class="memo-help" data-madd="0">+ 목록 추가</button></div>
             <form id="m-add-form" hidden>
-              <input id="m-board-name" placeholder="진행 상태 이름" aria-label="진행 상태 이름" />
+              <input id="m-board-name" />
               <button class="btn">추가</button>
               <button type="button" class="btn" id="m-add-cancel">취소</button>
             </form>
           </div>
-          <details class="more"><summary>자세히</summary><p><b>보이기에 체크한 칸이 곧 진행 상태입니다.</b> 칸 이름 = 상태 이름, 순서 1 = 새 고객 기본, 맨 끝 = 기표 완료(월 정산). 스티커를 칸에 넣으면 그 고객 상태가 칸 이름으로 바뀝니다. 줄을 끌어 순서를 바꾸고, 칸 이름은 진행 보드에서 바꿉니다. 체크 안 한 칸(참고사항 등)은 상태와 관계없는 칸입니다. <b>상태 없음</b>은 칸에 넣은 적 없는 고객, <b>일반 메모</b>는 고객이 아닌 메모입니다. 메모가 여러 개인 고객은 한 줄로 셉니다.</p></details>
+          <details class="more"><summary>자세히</summary><p><b>진행 상태</b>는 대시보드에 보이는 단계입니다. 순서 1 = 새 고객 기본, 맨 끝 = 기표 완료(월 정산 기준). 스티커를 칸에 넣으면 그 고객 상태가 칸 이름으로 바뀝니다. 줄을 끌어 순서를 바꿉니다. <b>목록</b>은 참고사항처럼 진행 상태와 관계없는 칸이라, 넣어도 고객 상태가 바뀌지 않습니다. 줄을 누르면 오른쪽 위에서 서로 바꾸거나 삭제할 수 있고, 이름은 진행 보드에서 바꿉니다. <b>상태 없음</b>은 칸에 넣은 적 없는 고객, <b>일반 메모</b>는 고객이 아닌 메모입니다. 메모가 여러 개인 고객은 한 줄로 셉니다.</p></details>
         </div>
         <div class="card flush" id="m-list"></div>
       </div>
@@ -1612,6 +1617,7 @@ async function renderMemos() {
   // 오른쪽: 고른 진행 상태의 메모
   const drawMemos = () => {
     const rows = rowsOf(state.memoSel);
+    const picked = boards.find((b) => String(b.id) === state.memoSel);
     $$<HTMLElement>("[data-msel]").forEach((tr) => {
       const on = tr.dataset.msel === state.memoSel;
       tr.classList.toggle("sel", on);
@@ -1619,8 +1625,9 @@ async function renderMemos() {
     });
     const box = $("#m-list");
     box.innerHTML = `
-      <div class="memo-head"><h2>${esc(names.get(state.memoSel)!)}</h2><span class="muted small">${rows.length}개</span>${state.memoSel === "none" ? `<span class="grow"></span>${sortedN ? `<button class="mini" id="m-unsort" title="바로 전 자동 정리를 되돌립니다">정리 되돌리기</button>` : ""}<button class="mini" id="m-sort"${rows.length ? "" : " disabled"}>자동 정리</button>` : ""}</div>
+      <div class="memo-head"><h2>${esc(names.get(state.memoSel)!)}</h2><span class="muted small">${rows.length}개</span>${state.memoSel === "none" ? `<span class="grow"></span>${sortedN ? `<button class="mini" id="m-unsort" title="바로 전 자동 정리를 되돌립니다">정리 되돌리기</button>` : ""}<button class="mini" id="m-sort"${rows.length ? "" : " disabled"}>자동 정리</button>` : ""}${picked ? `<span class="grow"></span><button class="mini" id="m-turn">${picked.on_dash !== 0 ? "진행 상태와 관계없는 목록으로" : "진행 상태로"} 바꾸기</button><button class="mini" id="m-del">삭제</button>` : ""}</div>
       <div class="memo-sort" id="m-sort-box" hidden></div>
+      <div class="memo-sort" id="m-del-box" hidden></div>
       <div class="memo-scroll"><table class="t memo-t"><tbody>${
         rows.length
           ? rows
@@ -1642,6 +1649,48 @@ async function renderMemos() {
       b.addEventListener("click", () => go({ kind: "detail", id: Number(b.dataset.cust) })),
     );
     if (state.memoSel === "none") bindSort();
+    if (picked) bindBoard(picked, rows.length);
+  };
+  // 고른 칸: 진행 상태 ↔ 목록 바꾸기, 삭제 (12-24 숨형)
+  const bindBoard = (b: Board, count: number) => {
+    const at = dashIds.indexOf(b.id);
+    const isLast = at >= 0 && at === dashIds.length - 1;
+    const run = async (fn: () => Promise<void>, done: string) => {
+      try {
+        await fn();
+        toast(done);
+      } catch (err) {
+        toast("바꾸지 못했습니다: " + String(err), true);
+      }
+      notifyChanged("all");
+      await renderMemos();
+    };
+    $("#m-turn").addEventListener("click", async () => {
+      const why = await whyKeepStatus(b.id);
+      if (why) return toast(why, true);
+      void run(() => updateBoard(b.id, { on_dash: at < 0 ? 1 : 0 }), at < 0 ? `"${b.title}"을(를) 진행 상태로 바꿨습니다` : `"${b.title}"을(를) 진행 상태와 관계없는 목록으로 바꿨습니다`);
+    });
+    $("#m-del").addEventListener("click", async () => {
+      const why = await whyKeepStatus(b.id);
+      if (why) return toast(why, true);
+      const nameAt = (i: number) => esc(names.get(String(dashIds[i])) ?? "");
+      const box = $("#m-del-box");
+      box.hidden = false;
+      box.innerHTML =
+        `<ul><li><b>"${esc(b.title)}"</b> ${at < 0 ? "목록을" : "진행 상태를"} 삭제할까요? 진행 보드에서도 사라집니다.</li>` +
+        (count ? `<li>안의 메모 ${count}개는 지워지지 않고 <b>상태 없음</b>(고객이 아니면 일반 메모)으로 갑니다. 고객 목록의 상태 글자는 그대로 남습니다. 삭제하기 전에 자동으로 백업합니다.</li>` : "") +
+        (isLast ? `<li>월 정산 기준은 <b>${nameAt(at - 1)}</b>(으)로 바뀝니다.</li>` : at === 0 ? `<li>새 고객은 <b>${nameAt(1)}</b>(으)로 시작합니다.</li>` : "") +
+        `</ul><button class="btn-primary small" id="m-del-go">삭제</button><button class="mini" id="m-del-no">취소</button>`;
+      $("#m-del-no").addEventListener("click", () => (box.hidden = true));
+      const go = $<HTMLButtonElement>("#m-del-go");
+      go.addEventListener("click", () => {
+        go.disabled = true;
+        void run(async () => {
+          if (count) await runBackup();
+          await deleteBoard(b.id);
+        }, `"${b.title}"을(를) 삭제했습니다`);
+      });
+    });
   };
   // 상태 없음 고객을 메모 글로 나눔: 먼저 몇 명이 어디로 가는지 보여 주고, 누르면 정리
   const bindSort = () => {
@@ -1655,7 +1704,7 @@ async function renderMemos() {
         (p.sign.length ? `<li><b>${esc(p.signName)}</b> 자서까지만 적은 건 ${p.sign.length}명</li>` : "") +
         (p.stopName
           ? `<li><b>${esc(p.stopName)}</b> 부결·취소·불가 ${p.ended.length}명, 석 달 넘게 멈춘 건 ${p.idle.length}명</li>`
-          : `<li>끝난 건을 넣을 칸이 없습니다. 이름에 '보류'나 '취소'가 든 칸을 만들고 보이기를 끄면 그 칸으로 정리합니다.</li>`) +
+          : `<li>끝난 건을 넣을 칸이 없습니다. '+ 목록 추가'로 이름에 '보류'나 '취소'가 든 목록을 만들면 그 목록으로 정리합니다.</li>`) +
         `<li><b>상태 없음</b> 최근 석 달 안에 움직인 건 ${p.left}명은 그대로 둡니다</li></ul>` +
         `<button class="btn-primary small" id="m-sort-go"${n ? "" : " disabled"}>${n}명 정리하기</button><button class="mini" id="m-sort-no">닫기</button>`;
       $("#m-sort-no").addEventListener("click", () => (box.hidden = true));
@@ -1694,15 +1743,6 @@ async function renderMemos() {
     notifyChanged("all");
     renderMemos();
   });
-  // 대시보드 진행 칸에 보일지
-  $$<HTMLInputElement>("[data-bdash]").forEach((cb) =>
-    cb.addEventListener("change", async () => {
-      await updateBoard(Number(cb.dataset.bdash), { on_dash: cb.checked ? 1 : 0 });
-      notifyChanged("all");
-      toast(cb.checked ? "진행 상태에 넣었습니다" : "진행 상태에서 뺐습니다");
-      renderMemos();
-    }),
-  );
   $$<HTMLButtonElement>("[data-restore]").forEach((b) =>
     b.addEventListener("click", async () => {
       const r = await restore(Number(b.dataset.restore));
@@ -1732,23 +1772,33 @@ async function renderMemos() {
   const addBoard = async () => {
     const name = $<HTMLInputElement>("#m-board-name").value.trim();
     if (!name) {
-      toast("진행 상태 이름을 먼저 쓰세요", true);
+      toast("이름을 먼저 쓰세요", true);
       $<HTMLInputElement>("#m-board-name").focus();
       return;
     }
-    await createBoard(name);
+    if (boards.some((b) => b.title.trim() === name)) return toast(`"${name}"은(는) 이미 있습니다`, true);
+    state.memoSel = String(await createBoard(name, "yellow", undefined, undefined, addKind));
     notifyChanged("all");
     await openKanbanWindow();
     await renderMemos();
   };
-  // 진행 상태 추가: 누르면 그 자리에 이름 칸이 열림
+  // 진행 상태·목록 추가: 누르면 그 자리에 이름 칸이 열림
+  let addKind = 1; // 1 = 진행 상태, 0 = 진행 상태와 관계없는 목록
   const showAdd = (on: boolean) => {
-    $("#m-add").hidden = on;
+    const inp = $<HTMLInputElement>("#m-board-name");
+    $("#m-adds").hidden = on;
     $("#m-add-form").hidden = !on;
-    if (on) $("#m-board-name").focus();
-    else $<HTMLInputElement>("#m-board-name").value = "";
+    inp.placeholder = addKind ? "진행 상태 이름" : "목록 이름";
+    inp.setAttribute("aria-label", inp.placeholder);
+    if (on) inp.focus();
+    else inp.value = "";
   };
-  $("#m-add").addEventListener("click", () => showAdd(true));
+  $$<HTMLButtonElement>("[data-madd]").forEach((b) =>
+    b.addEventListener("click", () => {
+      addKind = Number(b.dataset.madd);
+      showAdd(true);
+    }),
+  );
   $("#m-add-cancel").addEventListener("click", () => showAdd(false));
   $("#m-add-form").addEventListener("submit", (e) => {
     e.preventDefault();

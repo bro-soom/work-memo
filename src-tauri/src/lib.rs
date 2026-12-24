@@ -51,6 +51,10 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
         if let (true, Some(x), Some(y)) = (opts.reposition, opts.x, opts.y) {
             let _ = w.set_position(tauri::LogicalPosition::new(x, y));
         }
+        // 숨겨 두는 창(내용 보기·메뉴)을 두 창이 동시에 준비해도 빈 창이 뜨지 않게
+        if !opts.visible {
+            return Ok(false);
+        }
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -111,10 +115,10 @@ fn put_away(w: &tauri::WebviewWindow) {
     let _ = w.set_position(tauri::PhysicalPosition::new(-20000, -20000));
 }
 
-/// 내용 보기 팝업 닫기 (팝업 창이 스스로 부름)
+/// 내용 보기 팝업·우클릭 메뉴 창 닫기 (그 창이 스스로 부름)
 #[tauri::command]
 fn hide_peek(window: tauri::WebviewWindow) {
-    if window.label() == "peek" {
+    if window.label() == "peek" || window.label() == "menu" {
         put_away(&window);
     }
 }
@@ -147,8 +151,8 @@ fn no_window_animation(_w: &tauri::WebviewWindow) {}
 fn show_all_stickies(app: AppHandle) -> usize {
     let mut n = 0;
     for (label, w) in app.webview_windows() {
-        // 내용 보기 팝업(peek)은 메모가 아니므로 꺼내지 않음 (꺼내면 빈 노란 창으로 보임)
-        if label == "main" || label == "peek" {
+        // 내용 보기 팝업(peek)과 우클릭 메뉴(menu)는 메모가 아니므로 꺼내지 않음 (꺼내면 빈 노란 창으로 보임)
+        if label == "main" || label == "peek" || label == "menu" {
             continue;
         }
         let _ = w.unminimize();
