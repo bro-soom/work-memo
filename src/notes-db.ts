@@ -346,7 +346,7 @@ export function autoDone(body: string, words: string[]): string | null {
   const re = new RegExp(`[□☐]([ \\t]*(?:${words.map(reEsc).join("|")}))`);
   return re.test(body) ? body.replace(re, "▣$1") : null;
 }
-/** 자동 모으는 칸에 보일 메모: 그 칸에 들어 있는 메모 + 다른 곳에 있지만 "□ 용증"·"▣ 용증"이 있는 메모(auto=true, 옮기지 않음).
+/** 자동 모으는 칸에 보일 메모: 그 칸에 들어 있는 메모 + 기표 완료 칸에 있는 고객 중 "□ 용증"·"▣ 용증"이 있는 메모(auto=true, 옮기지 않음).
  *  ▣(마침)여도 '끝남'으로 빼기 전까지 남음(12-24 숨형). 뺀 메모라도 다시 □가 생기면 보임. done = ▣만 있음 */
 export async function notesOfAutoBoard(b: Board): Promise<(Note & { auto?: boolean; done?: boolean })[]> {
   const own = await notesOfBoard(b.id);
@@ -356,9 +356,14 @@ export async function notesOfAutoBoard(b: Board): Promise<(Note & { auto?: boole
   const found = await db().select<Note[]>(`SELECT * FROM notes WHERE (${like}) ORDER BY updated_at DESC, id`, words.map((w) => `%${w}%`));
   const have = new Set(own.map((n) => n.id));
   const hidden = new Set(autoHidden(b));
+  // 기표 완료(대시보드 맨 끝 칸)에 있는 고객만 (12-24 숨형: 너무 옛 고객까지 보임)
+  const dash = await dashBoards();
+  const last = dash[dash.length - 1]?.id;
+  const inBoard = await customerBoards();
+  const funded = (n: Note) => last != null && (n.board_id === last || (n.customer_id != null && inBoard.get(n.customer_id) === last));
   const out: (Note & { auto?: boolean; done?: boolean })[] = [...own];
   for (const n of found) {
-    if (have.has(n.id)) continue;
+    if (have.has(n.id) || !funded(n)) continue;
     const open = autoMatch(n.body, words);
     if (open || (autoChecked(n.body, words) && !hidden.has(n.id))) out.push({ ...n, auto: true, done: !open });
   }
