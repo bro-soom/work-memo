@@ -943,3 +943,13 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .settings .alias-t .pd-add { border: 0; background: none; color: var(--blue); font-size: 11px; padding: 0 0 0 4px; cursor: pointer; }
 .settings .alias-t .pd-add:hover { text-decoration: underline; }
 .settings .alias-t .pd-txt { color: var(--blue); cursor: pointer; border-bottom: 1px dashed currentColor; }
+
+/* 대시보드 진행 카드: 정렬 단추·높이 조절 (12-24) */
+.stages-box .bh { display: flex; align-items: center; gap: 6px; }
+.stages-box .dash-sort { margin-left: auto; height: 22px; padding: 0 8px; font-size: 11.5px; white-space: nowrap; }
+.stages .stage-body { max-height: var(--stage-h, 300px); }
+.stages-hrz { height: 7px; cursor: row-resize; border-top: 1px solid var(--line-soft); }
+.stages-hrz:hover { background: linear-gradient(to bottom, transparent 2px, var(--blue) 2px, var(--blue) 4px, transparent 4px); }
+body.row-resizing { cursor: row-resize; user-select: none; }
+.sit-row .l2 .fd { color: var(--ink2); font-weight: 600; margin-right: 2px; }
+.stages[style*="--stage-h"] .stage-body { height: var(--stage-h); }
