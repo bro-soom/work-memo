@@ -158,6 +158,16 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; }
 .col-menu label:hover { background: var(--blue-soft); }
 .col-menu label:has(:disabled) { color: var(--muted); cursor: default; }
 .col-menu input { margin: 0; }
+.row-menu { padding: 3px; min-width: 130px; }
+.row-menu > button { display: block; width: 100%; padding: 2px 8px; border: 0; border-radius: 3px; background: none; font: inherit; line-height: 17px; text-align: left; white-space: nowrap; cursor: pointer; }
+.row-menu > button:hover { background: var(--blue-soft); }
+.row-menu .danger { color: var(--red); }
+.row-menu hr { margin: 2px 0; border: 0; border-top: 1px solid var(--line-soft); }
+.row-menu .colors { display: flex; justify-content: space-between; gap: 4px; padding: 3px 6px; }
+.row-menu .swatch { width: 15px; height: 15px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }
+.row-menu .swatch:hover { box-shadow: 0 0 0 2px #fff, 0 0 0 3px #888; }
+.row-menu .swatch.on { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #222; }
+.memo-name { width: 170px; height: 22px; padding: 0 6px; border: 1px solid var(--blue); border-radius: 4px; font: inherit; }
 .t.list .dots { font-size: 10px; letter-spacing: 0; }
 .t.list tbody tr { cursor: pointer; }
 .t.list tbody tr:hover td { background: var(--blue-soft); }
@@ -860,6 +870,8 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .memo-t [data-msel] { cursor: pointer; }
 .memo-t [data-msel]:hover td { background: #f1f5ff; }
 .memo-t [data-msel].sel td { background: var(--blue-soft); }
+.memo-open { cursor: pointer; }
+.memo-open:hover td { background: var(--blue-soft); }
 .memo-t .sel .memo-pick { font-weight: 700; color: var(--blue); }
 .memo-pick { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 .memo-head { display: flex; align-items: baseline; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
