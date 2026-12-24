@@ -308,7 +308,7 @@ export async function resetColorKinds(): Promise<void> {
 }
 
 /** 그 구분을 뜻하는 색. 처음 정한 색(노랑·보라)이 그대로면 그 색, 아니면 그 구분으로 정한 첫 색, 없으면 "" */
-export function colorForKind(k: DealKind): string {
+export function colorForKind(k: DealKind | ColorKind): string {
   if (!k) return "";
   const first = Object.keys(DEFAULT_COLOR_KINDS).find((c) => DEFAULT_COLOR_KINDS[c] === k && colorKinds[c] === k);
   return first ?? Object.keys(colorKinds).find((c) => colorKinds[c] === k) ?? "";

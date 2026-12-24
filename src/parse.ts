@@ -222,10 +222,15 @@ export function personLine(line: string): string {
   return roleM || (birth && /^\s*(\(|\d)/.test(rest)) ? m[1] : "";
 }
 
+/** 고객관리 엑셀에서 옮긴 칸이 시작되는 줄 (roster.ts). 여기부터는 풀어 쓴 글이라 메모 정보로 읽지 않음 */
+export const ROSTER_MARK = /^\* 고객관리 엑셀(?: \||\s*$)/;
+
 /** base = 이 메모를 적은 때 (연도 없는 "12/16"의 연도를 정할 때 씀. 옛 메모가 아니면 지금) */
 export function parseNote(body: string, base = new Date()): Parsed {
   const p = empty();
   const lines = body.replace(/\r/g, "").split("\n");
+  const roster = lines.findIndex((l) => ROSTER_MARK.test(l));
+  if (roster >= 0) lines.length = roster;
   const firstIdx = lines.findIndex((l) => l.trim());
   if (firstIdx < 0) return p;
   parseHeader(lines[firstIdx], p);

@@ -93,7 +93,7 @@ import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./tra
 import { importSmemo, importedCount as smemoImported, pyoDate, scanSmemo, smemoDir, undoSmemo } from "./smemo";
 import type { Plan as SmemoPlan } from "./smemo";
 import { importText, scanText, textImported, undoText } from "./notepad";
-import type { TextPlan } from "./notepad";
+import type { Overlap, TextPlan } from "./notepad";
 import { applySort, lastSortCount, planSort, sortImported, undoSort } from "./autostatus";
 import type { SortPlan } from "./autostatus";
 import { autostartGet, autostartSet, backupLabel, comboOf, HK_DEFAULT, hotkeys, restoreFrom, saveHotkeys, startExtras, LK_DEFAULT, localKeys, saveLocalKeys, localComboOf, RESERVED_KEYS } from "./extras";
@@ -3289,7 +3289,7 @@ async function renderSettings() {
     let plan: TextPlan | null = null;
     const busy = (on: boolean) => {
       pick.disabled = undo.disabled = on;
-      goBtn.disabled = on || !plan?.items.length;
+      goBtn.disabled = on || !(plan?.items.length || plan?.overlaps.some((o) => o.to !== ""));
     };
     const showDone = async () => {
       const d = await textImported();
@@ -3318,6 +3318,7 @@ async function renderSettings() {
           (p.other.length
             ? `<details class="more"><summary>고객으로 못 알아본 글 보기</summary><p>고객 연결 없이 메모로만 가져옵니다. 첫 줄:<br>${p.other.map((t) => esc(t.slice(0, 60))).join("<br>")}</p></details>`
             : "");
+        if (p.overlaps.length) msg.append(overlapBox(p.overlaps, () => busy(false)));
       } catch (err) {
         plan = null;
         msg.textContent = "읽지 못했습니다: " + String(err);
@@ -3335,7 +3336,7 @@ async function renderSettings() {
         const r = await importText(p, (d, t) => (msg.textContent = `가져오는 중… ${d} / ${t}`));
         const sorted = await sortImported();
         notifyChanged("all");
-        toast(`메모장 글 ${r.items}개를 가져왔습니다 (스티커 메모 ${r.notes}개 · 새 고객 ${r.customers}명${sorted})`);
+        toast(`메모장 글 ${r.items}개를 가져왔습니다 (스티커 메모 ${r.notes}개 · 새 고객 ${r.customers}명${r.remarks ? ` · 특이사항 넣은 고객 ${r.remarks}명` : ""}${sorted})`);
         await showDone();
       } catch (err) {
         msg.textContent = "가져오다 멈췄습니다: " + String(err) + " (파일을 다시 고르면 이어서 가져옵니다)";
@@ -3381,6 +3382,47 @@ async function renderSettings() {
       toast("폴더를 바꿨습니다");
     }),
   );
+}
+
+/** 고객관리 엑셀에서 옮긴 글 중 이미 있는 고객: 고객마다 어디에 넣을지 고르는 표. 이름만 같은 고객을 맨 위에 */
+function overlapBox(list: Overlap[], changed: () => void): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "np-over";
+  const rows = [...list].sort((a, b) => Number(a.match.auto !== null) - Number(b.match.auto !== null));
+  const head = () => {
+    const n = (f: (o: Overlap) => boolean) => list.filter(f).length;
+    const left = n((o) => o.to === "");
+    return `이미 있는 고객 <b>${list.length}</b>건 → 특이사항만 넣음 <b>${n((o) => typeof o.to === "number")}</b> · 새 고객으로 <b>${n((o) => o.to === "new")}</b>${left ? ` · <b class="late">넣지 않음 ${left}</b>` : ""}`;
+  };
+  box.innerHTML =
+    `<div data-sum>${head()}</div><p class="muted">이름만 같은 고객은 맨 위에 있습니다. 같은 사람인지 보고 골라 주세요. 고르지 않으면 넣지 않습니다.</p>` +
+    `<div class="np-list"><table><thead><tr><th>엑셀 고객</th><th>넣을 특이사항</th><th>넣을 곳</th></tr></thead><tbody>${rows
+      .map((o, i) => {
+        const r = o.item.roster!;
+        const sub = [r.cell("담보제공자"), r.cell("접수일") && `접수 ${r.cell("접수일")}`, r.cell("접수자"), r.cell("기표금융사")].filter(Boolean).join(" · ");
+        const opts = o.match.list
+          .map((c) => {
+            const why = c.same.length ? ` (${c.same.join("·")} 같음)` : c.label.startsWith(o.name) ? " (이름만 같음)" : " (담보제공자 이름만 같음)";
+            return (
+              `<option value="${c.id}" ${o.to === c.id ? "selected" : ""}>${esc(c.label + why)}</option>` +
+              (o.hasMemo ? `<option value="${c.id}+">${esc(c.label)} + 셀 메모도 붙이기</option>` : "")
+            );
+          })
+          .join("");
+        return `<tr><td><b>${esc(o.name)}</b><div class="muted">${esc(sub)}</div></td><td title="${esc(r.remark)}"><div class="np-rem">${esc(r.remark) || '<span class="muted">없음</span>'}</div></td><td><select data-over="${i}" class="${o.to === "" ? "ask" : ""}" aria-label="${esc(o.name)} 넣을 곳"><option value="">넣지 않음</option>${opts}<option value="new">다른 사람 → 새 고객으로</option></select></td></tr>`;
+      })
+      .join("")}</tbody></table></div>`;
+  box.addEventListener("change", (e) => {
+    const sel = (e.target as HTMLElement).closest<HTMLSelectElement>("[data-over]");
+    if (!sel) return;
+    const o = rows[Number(sel.dataset.over)];
+    o.withMemo = sel.value.endsWith("+");
+    o.to = sel.value === "" || sel.value === "new" ? sel.value : parseInt(sel.value, 10);
+    sel.classList.toggle("ask", o.to === "");
+    box.querySelector("[data-sum]")!.innerHTML = head();
+    changed();
+  });
+  return box;
 }
 
 /** 글꼴 고르기: 평소엔 지금 글꼴 이름만 한 줄, 누르면 찾기 칸과 목록이 펼쳐짐. 고르거나 바깥을 누르면 닫힘 */
