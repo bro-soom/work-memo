@@ -481,11 +481,34 @@ export async function placeNote(cid: number): Promise<Note | null> {
 export async function moveCustomer(cid: number, boardId: number): Promise<void> {
   const n = await placeNote(cid);
   if (!n) throw new Error("이 고객의 메모가 없습니다");
-  await moveNote(n.id, boardId);
+  await moveNoteTo(n.id, boardId);
+}
+
+/** 메모 하나를 칸으로 옮기고, 고객 메모면 고객 진행 상태도 그 칸에 맞춤 */
+export async function moveNoteTo(noteId: number, boardId: number): Promise<void> {
+  await moveNote(noteId, boardId);
+  const cid = (await getNote(noteId))?.customer_id;
+  if (cid == null) return;
   // 보드에 없는 더 새 메모가 있는 고객은 syncNote가 상태를 바꾸지 않으므로 여기서 맞춤
   const [b, c] = [await getBoard(boardId), await getCustomer(cid)];
   if (b?.status && c && c.status !== b.status)
     await updateCustomer(cid, { status: b.status, sub_status: b.title, report_text: "", changed_at: today() });
+}
+
+/** 스티커 메모 검색 (12-24 숨형): 띄어 쓴 낱말이 모두 든 메모. 숫자만 쓴 낱말은 하이픈·띄어쓰기를 빼고 비교(전화번호) */
+export function noteMatches(body: string, q: string): boolean {
+  const low = body.toLowerCase();
+  const digits = body.replace(/\D/g, "");
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((w) => low.includes(w) || (/^[\d-]+$/.test(w) && w.replace(/\D/g, "").length >= 3 && digits.includes(w.replace(/\D/g, ""))));
+}
+
+export async function searchNotes(q: string): Promise<Note[]> {
+  const all = await db().select<Note[]>("SELECT * FROM notes ORDER BY updated_at DESC, id DESC");
+  return all.filter((n) => noteMatches(n.body, q));
 }
 
 /* ---------- 메모 → 고객 정보 자동 정리 ---------- */
