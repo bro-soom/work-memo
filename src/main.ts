@@ -1,3 +1,4 @@
+import { withRoadAddr, testRoadAddr } from "./roadaddr";
 import { toggleMark, addBox, setTextKeepCaret } from "./marks";
 import {
   openDb,
@@ -2571,9 +2572,20 @@ async function renderDetail(id: number) {
       clearTimeout(t);
       t = window.setTimeout(save, 600);
     });
+    // 도로명 주소 자동 넣기 (지번 주소만 있을 때, 승인키가 있으면)
+    const fillRoad = async () => {
+      const before = ta.value;
+      const nb = await withRoadAddr(before);
+      if (!nb || ta.value !== before) return;
+      setTextKeepCaret(ta, nb);
+      fixedBody = normalizeScheduleText(nb, fixedBody);
+      dirtyNotes.add(nid);
+      await save();
+    };
     ta.addEventListener("blur", () => {
       fixSchedule();
       save();
+      void fillRoad();
     });
     ta.addEventListener("dblclick", () => toggleMark(ta, "dblclick"));
     ta.addEventListener("keydown", (e) => {
@@ -2584,6 +2596,7 @@ async function renderDetail(id: number) {
         e.preventDefault();
         fixSchedule();
         save();
+        void fillRoad();
       } else if (e.ctrlKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         addBox(ta);
@@ -2799,6 +2812,12 @@ async function renderSettings() {
           <tbody id="rules-body"></tbody></table>
         </div>
         <div class="card">
+          <h2>도로명 주소 자동 넣기</h2>
+          <div class="row"><span class="lbl">승인키</span><input id="juso-key" type="password" autocomplete="off" spellcheck="false" placeholder="도로명주소 검색 API 승인키" /><button id="juso-save" class="btn-primary">저장</button><button id="juso-test" class="mini">시험</button></div>
+          <div class="row"><span class="lbl"></span><span id="juso-msg" class="muted"></span></div>
+          <details class="more"><summary>자세히</summary><p>메모에 지번 주소 줄만 있고 도로명 줄이 없으면, 메모에서 나갈 때나 Ctrl+S 때 도로명 주소를 찾아 지번 주소 바로 다음 줄에 "헌릉로571길 20"처럼 넣습니다. 못 찾으면 아무것도 넣지 않습니다. 승인키를 지우면 꺼집니다.</p></details>
+        </div>
+        <div class="card">
           <h2>프로그램</h2>
           <div class="row"><span class="lbl">지금 버전</span><b id="app-ver"></b><button id="check-up" class="btn-primary small">업데이트 확인</button><span id="up-msg" class="muted"></span></div>
           <div class="row"><span class="lbl"></span><label class="sw"><input type="checkbox" id="autostart" /> 윈도우를 켜면 이 프로그램도 같이 켜기</label></div>
@@ -2876,6 +2895,26 @@ async function renderSettings() {
     </section>`;
 
   await foldSettingCards();
+
+  // 도로명 주소 승인키
+  const jusoKey = $<HTMLInputElement>("#juso-key");
+  const jusoMsg = $("#juso-msg");
+  jusoKey.value = (await getSetting("juso_key")) || "";
+  jusoMsg.textContent = jusoKey.value ? "켜짐" : "꺼짐 (승인키를 넣으면 켜집니다)";
+  $("#juso-save").addEventListener("click", async () => {
+    await setSetting("juso_key", jusoKey.value.trim());
+    jusoMsg.textContent = jusoKey.value.trim() ? "저장했습니다. 켜짐" : "승인키를 지웠습니다. 꺼짐";
+  });
+  $("#juso-test").addEventListener("click", async () => {
+    if (!jusoKey.value.trim()) return void (jusoMsg.textContent = "승인키를 넣어 주세요");
+    jusoMsg.textContent = "찾는 중…";
+    try {
+      const r = await testRoadAddr(jusoKey.value, "서울특별시 종로구 세종로 1-68");
+      jusoMsg.textContent = r ? `정상: 서울 종로구 세종로 1-68 → ${r}` : "연결은 됐지만 결과가 없습니다";
+    } catch (e) {
+      jusoMsg.textContent = String(e);
+    }
+  });
 
   // 메모 색 → 구분
   const drawColorKinds = async () => {

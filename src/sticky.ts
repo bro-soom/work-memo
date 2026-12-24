@@ -1,5 +1,6 @@
 /* 바탕화면에 띄우는 스티커 메모 창과 목록 메모 창 */
 import { toggleMark, addBox, setTextKeepCaret } from "./marks";
+import { withRoadAddr } from "./roadaddr";
 import { getCurrentWindow, LogicalSize, LogicalPosition, PhysicalPosition } from "@tauri-apps/api/window";
 import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
@@ -545,9 +546,20 @@ async function noteView(id: number) {
     }
     fixedBody = nb;
   }
+  // 도로명 주소 자동 넣기: 지번 주소만 있으면 찾아서 다음 줄에 (승인키가 있을 때, 메모에서 나갈 때·Ctrl+S)
+  async function fillRoad() {
+    const before = ta.value;
+    const nb = await withRoadAddr(before);
+    if (!nb || ta.value !== before) return; // 찾는 동안 글을 더 썼으면 다음에
+    setTextKeepCaret(ta, nb);
+    fixedBody = normalizeScheduleText(nb, fixedBody);
+    dirty = true;
+    save();
+  }
   ta.addEventListener("blur", () => {
     fixSchedule();
     save();
+    void fillRoad();
   });
   window.addEventListener("beforeunload", () => void save());
 
@@ -561,6 +573,7 @@ async function noteView(id: number) {
       clearTimeout(t);
       fixSchedule();
       save();
+      void fillRoad();
     } else if (e.ctrlKey && e.key === "Enter") {
       e.preventDefault();
       toggleMark(ta, "ctrl-enter");
