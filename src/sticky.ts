@@ -1261,10 +1261,6 @@ async function kanbanView(only = 0) {
     const top = only
       ? [
           { label: "보드에 다시 붙이기", run: () => void attachCol(bid) },
-          [
-            { label: "◀ 앞 칸으로", run: () => void moveCol(bid, -1) },
-            { label: "뒤 칸으로 ▶", run: () => void moveCol(bid, 1) },
-          ],
           { label: "칸 작게 내리기", run: () => void win.minimize() },
         ]
       : [
@@ -1322,16 +1318,6 @@ async function kanbanView(only = 0) {
     await updateBoard(bid, { detached: 0 });
     notifyChanged("all");
     await win.destroy();
-  }
-  /** 칸 순서 바꾸기 (대시보드 진행 칸 순서) */
-  async function moveCol(bid: number, dir: number) {
-    const ids = (await listBoards()).map((b) => b.id);
-    const i = ids.indexOf(bid);
-    const j = i + dir;
-    if (i < 0 || j < 0 || j >= ids.length) return toast(dir < 0 ? "맨 앞 칸입니다" : "맨 뒤 칸입니다");
-    [ids[i], ids[j]] = [ids[j], ids[i]];
-    for (let k = 0; k < ids.length; k++) await updateBoard(ids[k], { sort: k + 1 });
-    notifyChanged("all");
   }
 
   // 오른쪽 클릭: 메모 열기·다른 칸으로·빼기·삭제
