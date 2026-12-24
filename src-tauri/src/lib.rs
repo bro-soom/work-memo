@@ -5,6 +5,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_sql::{Migration, MigrationKind};
 
+mod folders;
 mod backup;
 mod extras;
 mod fastdb;
@@ -211,29 +212,23 @@ fn list_fonts() -> Vec<String> {
     }
 }
 
-/// 기본 서류 폴더: D:\고객자료 (D 드라이브가 없으면 문서\고객자료). 설정에서 바꿀 수 있음
+/// 새 고객 폴더를 만드는 기본 자리: D:\SCAN (D 드라이브가 없으면 문서\SCAN). 설정에서 바꿀 수 있음
 #[tauri::command]
 fn default_base_dir() -> String {
     if cfg!(windows) && Path::new("D:\\").exists() {
-        return "D:\\고객자료".to_string();
+        return "D:\\SCAN".to_string();
     }
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home)
         .join("Documents")
-        .join("고객자료")
+        .join("SCAN")
         .to_string_lossy()
         .to_string()
 }
 
 /// 폴더 이름에 쓸 수 없는 문자(\ / : * ? " < > |)를 지웁니다.
-/// 고객 폴더 이름: 번호가 비어 있으면 이름 그대로, 있으면 "이름 번호" (동명이인 구분용)
-fn folder_name(name: &str, number: &str) -> String {
-    let n = safe_name(name);
-    if number.trim().is_empty() { n } else { format!("{} {}", n, number.trim()) }
-}
-
 fn safe_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
@@ -243,9 +238,12 @@ fn safe_name(name: &str) -> String {
     if t.is_empty() { "이름없음".to_string() } else { t }
 }
 
-/// 받은 서류 자동 정리용: 이 PC의 다운로드 폴더
+/// 받은 서류 자동 정리용: 웨일 다운로드 폴더(D:\웨일다운로드)가 있으면 그곳, 없으면 이 PC의 다운로드 폴더
 #[tauri::command]
 fn default_downloads_dir() -> String {
+    if cfg!(windows) && Path::new("D:\\웨일다운로드").is_dir() {
+        return "D:\\웨일다운로드".to_string();
+    }
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_else(|_| ".".to_string());
@@ -333,18 +331,10 @@ fn move_file(from: String, to: String) -> Result<(String, u64), String> {
 
 /// 고객 폴더 경로를 만들고(없으면 생성) 그 경로를 돌려줍니다.
 #[tauri::command]
-fn ensure_customer_folder(base: String, name: String, number: String) -> Result<String, String> {
-    let dir = Path::new(&base).join(folder_name(&name, &number));
+fn ensure_customer_folder(base: String, name: String) -> Result<String, String> {
+    let dir = Path::new(&base).join(safe_name(&name));
     std::fs::create_dir_all(&dir).map_err(|e| format!("폴더를 만들 수 없습니다: {e}"))?;
     Ok(dir.to_string_lossy().to_string())
-}
-
-/// 고객 폴더 경로를 계산만 하고(만들지 않음), 이미 있는지 함께 돌려줍니다.
-#[tauri::command]
-fn customer_folder_info(base: String, name: String, number: String) -> (String, bool) {
-    let dir = Path::new(&base).join(folder_name(&name, &number));
-    let exists = dir.is_dir();
-    (dir.to_string_lossy().to_string(), exists)
 }
 
 /// 폴더가 있는지 확인합니다.
@@ -447,6 +437,12 @@ fn migrations() -> Vec<Migration> {
         description: "manual_fields",
         sql: include_str!("../migrations/013_manual.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 14,
+        description: "customer_folders",
+        sql: include_str!("../migrations/014_folders.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 
@@ -535,7 +531,9 @@ pub fn run() {
             update::idle_seconds,
             default_base_dir,
             ensure_customer_folder,
-            customer_folder_info,
+            folders::find_customer_folders,
+            folders::move_folder,
+            folders::default_sort_dirs,
             folder_exists,
             open_folder,
             open_sticky,

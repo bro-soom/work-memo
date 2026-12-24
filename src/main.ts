@@ -7,8 +7,6 @@ import {
   getCustomer,
   updateCustomer,
   deleteCustomer,
-  openCustomerFolder,
-  baseDir,
   setSetting,
   getSetting,
   listRules,
@@ -38,7 +36,7 @@ import {
   manualKeys,
 } from "./types";
 import type { Customer } from "./types";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -88,7 +86,9 @@ import type { ColorMismatch } from "./notes-db";
 import { parseNote } from "./parse";
 import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDays, addMonths, upcomingHoliday, AFTER_MSGS } from "./schedule";
 import type { SchedEvent } from "./schedule";
-import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc } from "./docs";
+import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc, NO_FOLDER } from "./docs";
+import { PLACE_LABEL, canAutoCreate, createFolder, folderDirs, folderMovesToday, folderProblems, locateFolder, setFolderDir, syncFolders, undoFolderMove } from "./folders";
+import type { Place } from "./folders";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
 import { importSmemo, importedCount as smemoImported, pyoDate, scanSmemo, smemoDir, undoSmemo } from "./smemo";
 import type { Plan as SmemoPlan } from "./smemo";
@@ -635,7 +635,10 @@ async function renderDash() {
   const docs = await docLists();
   const nameSorted = [...all].sort((a, b) => a.name.localeCompare(b.name, "ko") || a.id - b.id);
   const custOpt = (c: Customer) => `<option value="${c.id}">${esc(c.name)} · ${esc(c.phone.slice(-4) || customerNo(c.id))}</option>`;
+  const fMoves = await folderMovesToday();
+  const fBad = folderProblems();
   const docReason = (r: string) =>
+    r.startsWith(NO_FOLDER) ? "기존 고객 · 연결된 폴더 없음" :
     r === "nomatch" ? "파일 이름에서 고객을 못 찾음" : r.startsWith("dup:") ? `${esc(r.slice(4))} 고객이 여러 명` : r === "undone" ? "되돌린 서류" : esc(r);
   const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
@@ -815,10 +818,10 @@ async function renderDash() {
         }
       </section>
       <section class="box"><div class="bh">${foldBtn("docs", "받은 서류 자동 정리")}
-          <span class="muted thin">${ds.on ? `오늘 옮긴 서류 ${docs.moved.length}개 · 확인 필요 ${docs.pending.length}개` : "꺼짐"}</span><span class="grow"></span>
+          <span class="muted thin">${ds.on ? `오늘 옮긴 서류 ${docs.moved.length}개 · 확인 필요 ${docs.pending.length}개` : "꺼짐"}${fMoves.length ? ` · 옮긴 폴더 ${fMoves.length}개` : ""}${fBad.length ? ` · <b class="bad">못 옮긴 폴더 ${fBad.length}개</b>` : ""}</span><span class="grow"></span>
           ${ds.on ? `<button class="b xs" id="doc-open">다운로드 폴더 열기</button>` : `<button class="b xs p" id="doc-on">켜기</button>`}</div>
         ${
-          isOpen("docs") && (ds.on || docs.pending.length)
+          isOpen("docs") && (ds.on || docs.pending.length || fMoves.length || fBad.length)
             ? `<div class="files"><div><div class="sub-h">오늘 옮긴 서류</div>${
                 docs.moved.length
                   ? docs.moved
@@ -833,15 +836,27 @@ async function renderDash() {
                 docs.pending.length
                   ? docs.pending
                       .map((r) => {
-                        const same = r.reason.startsWith("dup:") ? all.filter((c) => c.name === r.reason.slice(4)) : [];
+                        const noDir = r.reason.startsWith(NO_FOLDER) ? Number(r.reason.slice(NO_FOLDER.length)) : 0;
+                        const same = r.reason.startsWith("dup:") ? all.filter((c) => c.name === r.reason.slice(4)) : all.filter((c) => c.id === noDir);
                         return `<div class="f-row"><div class="fn">${esc(fileName(r.src_path))}<div class="to">${docReason(r.reason)}</div></div>
-                    <span class="f-act"><select data-dsel="${r.id}" aria-label="옮길 고객"><option value="">고객 고르기</option>${same.map(custOpt).join("")}${
+                    <span class="f-act"><select data-dsel="${r.id}" aria-label="옮길 고객">${noDir ? "" : `<option value="">고객 고르기</option>`}${same.map(custOpt).join("")}${
                           same.length ? `<option disabled>──────</option>` : ""
-                        }${nameSorted.map(custOpt).join("")}</select><button class="b xs p" data-dmove="${r.id}">옮기기</button><button class="b xs" data-dignore="${r.id}">무시</button></span></div>`;
+                        }${nameSorted.map(custOpt).join("")}</select><button class="b xs p" data-dmove="${r.id}" data-nodir="${noDir}">${noDir ? "번호 붙은 새 폴더 만들기" : "옮기기"}</button><button class="b xs" data-dignore="${r.id}">무시</button></span></div>`;
                       })
                       .join("")
                   : `<div class="empty small" style="padding:8px">없음</div>`
-              }</div></div>`
+              }</div>${
+                fMoves.length || fBad.length
+                  ? `<div class="wide"><div class="sub-h">오늘 옮긴 고객 폴더</div>${fBad
+                      .map((p) => `<div class="f-row"><div class="fn">${esc(p.name)}<div class="to bad">못 옮김 · ${esc(p.why)}</div></div></div>`)
+                      .join("")}${fMoves
+                      .map(
+                        (m) => `<div class="f-row"><div class="fn">${esc(m.name)}<div class="to" title="${esc(m.to_path)}">→ ${esc(m.to_path)} · ${esc(m.at.slice(11, 16))}</div></div>
+                  <button class="b xs" data-fundo="${m.id}">되돌리기</button></div>`,
+                      )
+                      .join("")}</div>`
+                  : ""
+              }</div>`
             : ""
         }
       </section>
@@ -1039,12 +1054,16 @@ async function renderDash() {
     renderDash();
   };
   $$<HTMLButtonElement>("[data-dundo]", content).forEach((b) => b.addEventListener("click", () => docAct(() => undoDoc(Number(b.dataset.dundo)))));
+  $$<HTMLButtonElement>("[data-fundo]", content).forEach((b) => b.addEventListener("click", () => docAct(() => undoFolderMove(Number(b.dataset.fundo)))));
   $$<HTMLButtonElement>("[data-dignore]", content).forEach((b) => b.addEventListener("click", () => docAct(() => ignoreDoc(Number(b.dataset.dignore)))));
   $$<HTMLButtonElement>("[data-dmove]", content).forEach((b) =>
     b.addEventListener("click", () => {
       const cid = Number($<HTMLSelectElement>(`[data-dsel="${b.dataset.dmove}"]`, content).value);
       if (!cid) return toast("옮길 고객을 고르세요", true);
-      docAct(() => moveDocManual(Number(b.dataset.dmove), cid));
+      docAct(async () => {
+        if (!(await moveDocManual(Number(b.dataset.dmove), cid, cid === Number(b.dataset.nodir))))
+          toast("이 고객은 연결된 폴더가 없습니다. [번호 붙은 새 폴더 만들기]를 누르면 만들어 옮깁니다", true);
+      });
     }),
   );
   // 생일 안부 문구: 다른 문구로 바꾸기 / 복사
@@ -2440,13 +2459,26 @@ async function renderDetail(id: number) {
     await flushCustomer();
     try {
       const cur = (await getCustomer(c.id))!;
-      const path = await openCustomerFolder(cur);
+      const btn = $<HTMLButtonElement>("#folder");
+      let path = await locateFolder(cur);
+      if (!path && !canAutoCreate(cur) && btn.dataset.armed !== "1") {
+        // 옛 폴더가 따로 있을 수 있어 한 번 더 확인
+        btn.dataset.armed = "1";
+        btn.textContent = "연결된 폴더 없음 · 한 번 더 누르면 새로 만듦";
+        setTimeout(() => {
+          btn.dataset.armed = "";
+          btn.textContent = "서류 폴더";
+        }, 4000);
+        return;
+      }
+      path ||= await createFolder(cur);
+      await invoke("open_folder", { path });
       c.folder_path = path;
       $("#folder").title = path;
       $("#folder-path").textContent = path;
       $("#folder-path").title = path;
     } catch (e) {
-      toast(String(e), true);
+      toast(e instanceof Error ? e.message : String(e), true);
     }
   });
 
@@ -2476,7 +2508,7 @@ async function renderDetail(id: number) {
 
 async function renderSettings() {
   const content = $("#content");
-  const dir = await baseDir();
+  const fDirs = await folderDirs();
   const ds = await docSettings();
   setTop("설정");
   content.innerHTML = `
@@ -2538,10 +2570,17 @@ async function renderSettings() {
         </div>
         <div class="card">
           <h2>고객 서류</h2>
-          <div class="row"><span class="lbl">서류 폴더</span><input id="base" value="${esc(dir)}" /><button class="mini" data-pick="base">폴더 고르기</button><button id="save-base" class="btn-primary">저장</button></div>
+          ${(Object.keys(PLACE_LABEL) as Place[])
+            .map(
+              (p) =>
+                `<div class="row"><span class="lbl">${PLACE_LABEL[p]}</span><input id="dir-${p}" value="${esc(fDirs[p])}" placeholder="폴더를 골라 주세요" /><button class="mini" data-pick="dir-${p}">폴더 고르기</button><button data-savedir="${p}" class="btn-primary">저장</button></div>`,
+            )
+            .join("")}
           <div class="row"><span class="lbl">지켜볼 폴더</span><input id="doc-dir" value="${esc(ds.dir)}" /><button class="mini" data-pick="doc-dir">폴더 고르기</button><button id="save-doc-dir" class="btn-primary">저장</button></div>
           <div class="row"><span class="lbl"></span><label class="sw"><input type="checkbox" id="doc-auto" ${ds.on ? "checked" : ""} /> 지켜볼 폴더에 받은 서류 자동 정리</label></div>
-          <details class="more"><summary>자세히</summary><p>"서류 폴더 열기"를 처음 누르면 서류 폴더 아래에 <code>차주, 담보제공자 (접수자)</code> 폴더(예: 홍길동, 김영희 (전다연))가 만들어집니다. 이름이 같은 다른 고객이 있을 때만 끝에 고객번호(예: C-0012)를 붙입니다.</p></details>
+          <details class="more"><summary>자세히</summary><p>새 고객은 [서류 폴더]를 처음 누르거나 첫 서류를 받을 때 <code>차주, 담보제공자 (접수자) C-0012</code> 폴더가 만들어집니다. 끝의 고객번호만 그대로 두면 폴더를 옮겨도 다시 찾습니다.</p>
+          <p>기표 완료 칸으로 옮기면 "기표 고객"으로, 이름에 보류·취소·부결이 든 칸으로 옮기면 "부결·보류"로 폴더도 옮깁니다. 다시 진행 칸에 넣으면 "새 고객 폴더"로 돌아옵니다. 되돌리기는 대시보드의 받은 서류 칸에 있습니다. 전부터 있던 고객의 옛 폴더는 건드리지 않습니다.</p>
+          <p>받은 서류는 파일 이름 맨 앞의 고객 이름(예: 김수민 부가세)으로 찾아 옮깁니다. 켠 뒤에 받은 PDF·사진만 옮깁니다.</p></details>
         </div>
         <div class="card">
           <h2>자동 백업</h2>
@@ -3058,15 +3097,20 @@ async function renderSettings() {
       btn.disabled = false;
     }
   });
-  $("#save-base").addEventListener("click", async () => {
-    const v = $<HTMLInputElement>("#base").value.trim();
-    if (!v) return toast("폴더 위치를 입력해 주세요", true);
-    await setSetting("base_dir", v);
-    toast("저장했습니다");
-  });
+  $$<HTMLButtonElement>("[data-savedir]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const p = b.dataset.savedir as Place;
+      const v = $<HTMLInputElement>(`#dir-${p}`).value.trim();
+      if (!v) return toast("폴더 위치를 입력해 주세요", true);
+      await setFolderDir(p, v);
+      toast("저장했습니다");
+    }),
+  );
   // [폴더 고르기]: 윈도우 폴더 선택 창에서 고르면 칸에 넣고 바로 저장
   const pickSave: Record<string, (v: string) => Promise<unknown>> = {
-    base: (v) => setSetting("base_dir", v),
+    "dir-work": (v) => setFolderDir("work", v),
+    "dir-done": (v) => setFolderDir("done", v),
+    "dir-stop": (v) => setFolderDir("stop", v),
     "doc-dir": (v) => setDocDir(v),
     "bk-dir": async (v) => {
       await setBackupDir(v);
@@ -3419,12 +3463,25 @@ window.addEventListener("beforeunload", () => {
     // 자동 업데이트: 켠 뒤 5초 뒤 확인해 있으면 바로 설치, 그 뒤 1시간마다 확인해 2분 쉬는 동안 설치
     window.setTimeout(() => void autoUpdate(true, () => flushCurrent?.()), 5000);
     window.setInterval(() => void autoUpdate(false, () => flushCurrent?.()), 60 * 60 * 1000);
+    // 상태가 바뀐 고객의 서류 폴더 옮기기. 돌려주는 값: 옮겼거나 새로 막힌 폴더 수
+    const folderTick = async () => {
+      const r = await syncFolders().catch(() => ({ moved: [] as string[], problems: [] as string[] }));
+      for (const m of [r.moved.length > 1 ? `서류 폴더 ${r.moved.length}개를 옮겼습니다` : r.moved[0], ...r.problems]) {
+        if (!m) continue;
+        toast(m, r.problems.includes(m));
+        emit("wm-folder-moved", m).catch(() => {});
+      }
+      return r.moved.length + r.problems.length;
+    };
     // 받은 서류 자동 정리: 10초마다 다운로드 폴더 확인. 새로 옮긴 게 있으면 대시보드 새로 그림 (입력 중이면 그대로)
-    window.setInterval(async () => {
-      const n = await scanDownloads().catch(() => 0);
+    const fileTick = async (docs = true) => {
+      const n = (docs ? await scanDownloads().catch(() => 0) : 0) + (await folderTick());
       const typing = document.activeElement && $("#content").contains(document.activeElement) && document.activeElement.matches("textarea,input,select,[contenteditable]");
       if (n && state.view.kind === "dash" && !typing) renderDash();
-    }, 10000);
+    };
+    window.setInterval(() => void fileTick(), 10000);
+    // 칸을 옮기면 잠깐 뒤 폴더도 (빠르게 여러 번 옮기면 마지막 칸 기준)
+    let ft: number | undefined;
     // 메모가 바뀌면 지금 보고 있는 화면을 새로 그림 (고객 화면은 그대로, 하던 일이 있으면 끝난 뒤에)
     let rt: number | undefined;
     const refreshSoon = () => {
@@ -3434,6 +3491,8 @@ window.addEventListener("beforeunload", () => {
     await listen<{ kind: string; id: number }>(CHANGED, (e) => {
       detailNoteChanged?.(e.payload.kind, e.payload.id);
       refreshSoon();
+      clearTimeout(ft);
+      ft = window.setTimeout(() => void fileTick(false), 2000);
     });
     await listen<{ id: number }>("wm-open-customer", async (e) => {
       const w = getCurrentWindow();

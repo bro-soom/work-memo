@@ -373,7 +373,10 @@ export async function importSmemo(plan: Plan, onProgress?: (done: number, total:
     }
     // 가장 새 건부터 고객 연결 → 지난 건은 같은 고객에 붙임 (지난 건엔 전화가 없을 수 있음)
     const newest = ids[ids.length - 1];
+    const before = (await db().select<{ m: number | null }[]>("SELECT MAX(id) AS m FROM customers"))[0].m ?? 0;
     const { customer } = await syncNote(newest, aliases);
+    // 가져온 고객은 옛 폴더가 따로 있을 수 있으므로 기존 고객으로 (폴더를 저절로 만들거나 옮기지 않음)
+    if (customer && customer.id > before) await db().execute("UPDATE customers SET folder_num = 0 WHERE id = $1", [customer.id]);
     for (const id of ids.slice(0, -1)) {
       if (customer) await updateNote(id, { customer_id: customer.id });
       await syncNote(id, aliases);

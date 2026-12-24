@@ -92,6 +92,10 @@ export interface Customer {
   checklist: string;
   memo: string;
   folder_path: string;
+  /** 1 = 고객번호 붙은 폴더를 쓰는 고객, 0 = 그전부터 있던 고객 */
+  folder_num: number;
+  /** 폴더를 마지막으로 정리한 자리 work/done/stop */
+  folder_at: string;
   report_text: string;
   /** 메모 밖 특이사항 */
   remark: string;

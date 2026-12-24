@@ -1,7 +1,7 @@
 import Database from "@tauri-apps/plugin-sql";
 import { invoke } from "@tauri-apps/api/core";
 import type { Customer, Quote, HistoryItem } from "./types";
-import { customerNo, setStatusList, setStatusCanon } from "./types";
+import { setStatusList, setStatusCanon } from "./types";
 import { FAKE_CUSTOMERS } from "./seed";
 
 let db: Database;
@@ -92,10 +92,6 @@ export async function setSetting(key: string, value: string): Promise<void> {
   );
 }
 
-export async function baseDir(): Promise<string> {
-  return (await getSetting("base_dir")) ?? (await invoke<string>("default_base_dir"));
-}
-
 /* ---------- 고객 ---------- */
 
 export async function allCustomers(): Promise<Customer[]> {
@@ -164,36 +160,6 @@ export async function updateCustomer(id: number, patch: Partial<Customer>): Prom
 export async function deleteCustomer(id: number): Promise<number[]> {
   const { trashCustomer } = await import("./trash");
   return trashCustomer(id);
-}
-
-/** 고객 폴더 이름 (숨형 기존 규칙): "차주, 담보제공자 (접수자)" 예) 홍길동, 김영희 (전다연)
- *  담보제공자·접수자가 없으면 그 부분은 뺍니다. */
-export function folderBaseName(c: Customer): string {
-  const name = c.name.trim() || "이름없음";
-  const prov = (c.provider || "").trim();
-  const intro = (c.partner || "").trim();
-  return name + (prov && prov !== name ? `, ${prov}` : "") + (intro ? ` (${intro})` : "");
-}
-
-/** 폴더 이름 + 끝에 붙일 고객번호. 다른 고객과 폴더 이름이 겹칠 때(동명이인)만 고객번호를 붙입니다. */
-export async function folderNameArgs(c: Customer): Promise<{ name: string; number: string }> {
-  const name = folderBaseName(c);
-  const others = (await allCustomers()).filter((o) => o.id !== c.id && folderBaseName(o) === name);
-  return { name, number: others.length ? customerNo(c.id) : "" };
-}
-
-/** 고객 폴더를 (없으면 만들고) 탐색기로 엽니다. 처음 열 때 경로를 고객 정보에 저장합니다. */
-export async function openCustomerFolder(c: Customer): Promise<string> {
-  let path = c.folder_path;
-  if (!path) {
-    path = await invoke<string>("ensure_customer_folder", {
-      base: await baseDir(),
-      ...(await folderNameArgs(c)),
-    });
-    await updateCustomer(c.id, { folder_path: path });
-  }
-  await invoke("open_folder", { path });
-  return path;
 }
 
 /* ---------- 상품 견적 ---------- */
