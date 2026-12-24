@@ -24,6 +24,10 @@ import {
   getBoard,
   updateBoard,
   notesOfBoard,
+  notesOfAutoBoard,
+  autoWords,
+  autoDone,
+  hideFromAuto,
   moveNote,
   deleteBoard,
   createBoard,
@@ -1034,7 +1038,7 @@ async function kanbanView(only = 0) {
   // → 그동안과 옮긴 것을 저장하는 동안에는 그리지 않고, 끝난 뒤 한 번에 그림
   let pressed = false; // 줄·칸 머리를 누르고 있거나 끄는 중
   let saving = 0; // 아직 저장 중인 옮기기 수
-  const busy = () => pressed || saving > 0 || !!colsEl.querySelector('.kb-new, [contenteditable="true"]');
+  const busy = () => pressed || saving > 0 || !!colsEl.querySelector('.kb-new, .kb-autoin, [contenteditable="true"]');
   let drawing = 0;
   async function render() {
     const my = ++drawing;
@@ -1047,10 +1051,12 @@ async function kanbanView(only = 0) {
     const aliases = await loadAliases();
     const quotes = new Map<number, Awaited<ReturnType<typeof allQuotes>>>();
     for (const q of await allQuotes()) quotes.set(q.customer_id, [...(quotes.get(q.customer_id) ?? []), q]);
-    const lists = await Promise.all(boards.map((b) => notesOfBoard(b.id)));
+    // 자동으로 모으는 칸(용도증빙 등): 그 칸 메모 + 다른 칸에 있으면서 "□ 용증" 줄이 있는 메모(옮기지 않고 함께 보임)
+    const lists: (Note & { auto?: boolean; done?: boolean })[][] = await Promise.all(boards.map((b) => (b.auto_kw ? notesOfAutoBoard(b) : notesOfBoard(b.id))));
+    const boardName = new Map(all.map((b) => [b.id, b.title]));
     if (my !== drawing) return; // 더 나중에 시작한 그리기가 있으면 옛 내용으로 덮지 않음
     if (busy()) return rerender();
-    const total = lists.reduce((n, l) => n + l.length, 0);
+    const total = lists.reduce((n, l) => n + l.filter((x) => !x.auto).length, 0);
     titleEl.textContent = `진행 보드 · ${total}명`;
     const keepScroll = new Map([...colsEl.querySelectorAll<HTMLElement>(".kb-col")].map((c) => [c.dataset.bid, c.querySelector(".kb-list")!.scrollTop]));
     const sx = colsEl.scrollLeft;
@@ -1079,12 +1085,17 @@ async function kanbanView(only = 0) {
                 ? `<span class="kb-r">${amtText}</span>`
                 : "";
             // 줄 색 = 그 스티커 메모의 제목줄 색 (보드 칸 색과 관계없이)
+            // 자동으로 보이는 줄: 끌어 옮기지 않음. 원래 있는 칸 이름을 오른쪽에
+            if (n.auto) {
+              const home = n.board_id ? boardName.get(n.board_id) ?? "" : "보드 밖";
+              return `<li class="kb-auto${n.done ? " done" : ""}" draggable="false" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="${n.done ? "▣ 마침 · 우클릭 '끝남'으로 빼기" : "메모에 □ 표시가 있어 자동으로 보입니다"} · 한 번: 내용 보기 · 두 번: 스티커"><div class="kb-row">${n.done ? `<span class="kb-done">▣</span>` : ""}<b class="kb-name">${esc(name)}</b>${tag}${sub}<span class="kb-r kb-home">${esc(home)}</span></div></li>`;
+            }
             return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}${right}</div></li>`;
           })
           .join("");
-        return `<section class="kb-col" data-bid="${b.id}" style="--bar:${c.bar};--body:${c.body};--row:${c.row}">
+        return `<section class="kb-col" data-bid="${b.id}"${b.auto_kw ? ` data-auto="1"` : ""} style="--bar:${c.bar};--body:${c.body};--row:${c.row}">
           <header class="kb-head" draggable="true" title="끌어서 칸 순서 바꾸기 · 이름 두 번 눌러 바꾸기">
-            <span class="kb-grip" data-tauri-drag-region draggable="false" title="끌어서 보드 옮기기">⠿</span><span class="kb-t">${esc(b.title)}</span><span class="kb-n">${lists[i].length}</span>
+            <span class="kb-grip" data-tauri-drag-region draggable="false" title="끌어서 보드 옮기기">⠿</span><span class="kb-t">${esc(b.title)}</span>${b.auto_kw ? `<span class="kb-autoic" title="자동으로 모음: 메모에 □ ${esc(autoWords(b.auto_kw).join(" / □ "))} 줄">자동</span>` : ""}<span class="kb-n">${lists[i].length}</span>
             <button class="ic" data-add="${b.id}" title="이 칸에 새 고객 메모">＋</button>
             <button class="ic" data-more="${b.id}" title="칸 설정">⋯</button>
           </header>
@@ -1249,6 +1260,72 @@ async function kanbanView(only = 0) {
     });
   }
 
+  /** 자동으로 보이는 줄의 우클릭: 색, "□ 용증 → ▣ 끝남" (그러면 이 칸에서 빠짐) */
+  async function autoRowMenu(li: HTMLElement, nid: number, bid: number, x: number, y: number) {
+    const n = await getNote(nid);
+    const b = await getBoard(bid);
+    if (!n || !b) return;
+    const words = autoWords(b.auto_kw);
+    menu(x, y, [
+      {
+        color: n.color,
+        pick: async (k) => {
+          li.style.setProperty("--note", colorOf(k).bar);
+          await updateNote(nid, { color: k });
+          notifyChanged("note", nid);
+        },
+      },
+      {
+        label: `${words[0] ?? ""} 끝남 (이 칸에서 빼기)`,
+        run: async () => {
+          // □가 남아 있으면 ▣로 바꾸고 칸에서 뺌
+          const fresh = await getNote(nid);
+          const body = fresh && autoDone(fresh.body, words);
+          if (body) {
+            await updateNote(nid, { body }, true);
+            await syncNote(nid);
+            notifyChanged("note", nid);
+          }
+          await hideFromAuto(b, [nid]);
+          notifyChanged("all");
+          toast(`${li.querySelector(".kb-name")?.textContent ?? ""}: ${words[0] ?? ""} 끝남으로 뺐습니다`);
+        },
+      },
+    ]);
+  }
+
+  /** 자동 모으기 글자 정하기: 칸 제목 자리에 입력 칸. 비우면 끔 */
+  function editAutoKw(col: HTMLElement, cur: string) {
+    const bid = Number(col.dataset.bid);
+    const head = col.querySelector<HTMLElement>(".kb-head")!;
+    if (head.querySelector(".kb-autoin")) return;
+    const inp = document.createElement("input");
+    inp.className = "kb-autoin";
+    inp.value = cur;
+    inp.placeholder = "□ 뒤 글자 (예: 용증, 용도증빙) · 비우면 끔";
+    inp.title = "메모에 '□ 글자' 줄이 있으면 옮기지 않고 이 칸에 함께 보입니다. 쉼표로 여러 개";
+    head.appendChild(inp);
+    inp.focus();
+    inp.select();
+    let done = false;
+    const save = async (ok: boolean) => {
+      if (done) return;
+      done = true;
+      const v = autoWords(inp.value).join(",");
+      inp.remove();
+      if (!ok || v === cur) return rerender();
+      await updateBoard(bid, { auto_kw: v });
+      notifyChanged("all");
+      toast(v ? `메모에 □ ${autoWords(v).join(" / □ ")} 줄이 있으면 이 칸에 함께 보입니다` : "자동 모으기를 껐습니다");
+    };
+    inp.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Enter") void save(true);
+      if (e.key === "Escape") void save(false);
+    });
+    inp.addEventListener("blur", () => void save(true));
+  }
+
   /** 칸 ⋯ 메뉴. at이 있으면 그 자리(칸 제목 오른쪽 클릭한 곳)에 띄움 */
   async function colMenu(bid: number, anchor: HTMLElement, at?: { x: number; y: number }) {
     const b = await getBoard(bid);
@@ -1277,6 +1354,26 @@ async function kanbanView(only = 0) {
       ...top,
       "-",
       { label: "이름 바꾸기", run: () => renameCol(anchor.closest(".kb-col")!.querySelector<HTMLElement>(".kb-t")!) },
+      {
+        label: b.auto_kw ? `자동 모으기: □ ${autoWords(b.auto_kw).join(", ")} (바꾸기·끄기)` : "□ 줄로 자동 모으기…",
+        run: () => editAutoKw(anchor.closest<HTMLElement>(".kb-col")!, b.auto_kw),
+      },
+      ...(b.auto_kw
+        ? [
+            {
+              label: `▣ ${autoWords(b.auto_kw)[0]} 마친 메모 모두 빼기`,
+              run: async () => {
+                const col = anchor.closest<HTMLElement>(".kb-col")!;
+                const ids = [...col.querySelectorAll<HTMLElement>("li.kb-auto.done")].map((x) => Number(x.dataset.id));
+                if (!ids.length) return toast("▣ 로 마친 메모가 없습니다");
+                if (!(await confirmBar(`▣ 로 마친 메모 ${ids.length}개를 이 칸에서 뺄까요?\n(메모는 지워지지 않고 원래 칸에 그대로 있습니다)`, "모두 빼기"))) return;
+                await hideFromAuto(b, ids);
+                notifyChanged("all");
+                toast(`${ids.length}개를 뺐습니다`);
+              },
+            },
+          ]
+        : []),
       {
         label: b.on_dash !== 0 ? "진행 상태와 관계없는 목록으로" : "진행 상태로 바꾸기",
         run: async () => {
@@ -1331,9 +1428,10 @@ async function kanbanView(only = 0) {
     e.preventDefault();
     const nid = Number(li.dataset.id);
     const bid = Number(li.closest<HTMLElement>(".kb-col")!.dataset.bid);
+    if (li.classList.contains("kb-auto")) return void autoRowMenu(li, nid, bid, e.clientX, e.clientY);
     const boards = (await listBoards()).filter((b) => b.id !== bid);
     const color = (await getNote(nid))?.color ?? "";
-    // 색 고르기 줄이 늘어난 만큼 '빼기'와 '삭제'를 한 줄로 묶어 팝업이 커지지 않게 (12-23 숨형)
+    // 색 고르기 줄 → '빼기·삭제' 한 줄(옛 '스티커로 펼치기' 자리, 12-24 숨형) → 다른 칸으로 옮기기
     menu(e.clientX, e.clientY, [
       {
         color,
@@ -1343,16 +1441,6 @@ async function kanbanView(only = 0) {
           notifyChanged("note", nid);
         },
       },
-      { label: "스티커로 펼치기", run: () => openAtRow(li) },
-      "-",
-      ...boards.map((b) => ({
-        label: `→ ${b.title}(으)로 옮기기`,
-        run: async () => {
-          await moveNote(nid, b.id);
-          notifyChanged("all");
-        },
-      })),
-      ...(boards.length ? (["-"] as const) : []),
       [
         {
           label: "보드에서 빼기",
@@ -1373,6 +1461,14 @@ async function kanbanView(only = 0) {
           },
         },
       ],
+      ...(boards.length ? (["-"] as const) : []),
+      ...boards.map((b) => ({
+        label: `→ ${b.title}(으)로 옮기기`,
+        run: async () => {
+          await moveNote(nid, b.id);
+          notifyChanged("all");
+        },
+      })),
     ]);
   });
 
@@ -1419,6 +1515,7 @@ async function kanbanView(only = 0) {
     }
     const li = t.closest<HTMLLIElement>("li[data-id]");
     if (!li) return;
+    if (li.classList.contains("kb-auto")) return void e.preventDefault();
     e.dataTransfer.setData("text/plain", `wm-note:${li.dataset.id}`);
     e.dataTransfer.effectAllowed = "move";
     dragNote = Number(li.dataset.id);
