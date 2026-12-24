@@ -130,6 +130,15 @@ export async function preparePeekWindow(): Promise<void> {
   });
 }
 
+/** 우클릭 메뉴 창을 숨긴 채 미리 만들어 둠. 메뉴가 작은 스티커·목록 창 안에 갇혀 잘리지 않게 따로 띄움 (12-24 숨형) */
+export async function prepareMenuWindow(): Promise<void> {
+  const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+  if (await WebviewWindow.getByLabel("menu")) return;
+  await invoke("open_sticky", {
+    opts: { label: "menu", url: "index.html?menu=1", title: "메뉴", x: 0, y: 0, w: 160, h: 120, min_w: 60, min_h: 20, on_top: true, visible: false },
+  });
+}
+
 /** 열려 있는 모든 메모·목록 창을 앞으로 */
 export async function showAllStickies(): Promise<number> {
   return invoke<number>("show_all_stickies");

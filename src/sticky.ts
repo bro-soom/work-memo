@@ -9,6 +9,7 @@ import { normalizeScheduleText, mdLabel } from "./schedule";
 import { openDb, loadStatuses, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers, allQuotes } from "./db";
 import { colorForKind, loadAliases, customerAmount, shortLender } from "./lender";
 import {
+  whyKeepStatus,
   COLORS,
   colorOf,
   getNote,
@@ -38,7 +39,7 @@ import { parseNote } from "./parse";
 import { guideText } from "./guide";
 import { copyText } from "./clip";
 import { magnet } from "./magnet";
-import { openNoteWindow, preparePeekWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
+import { openNoteWindow, preparePeekWindow, prepareMenuWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
 
 const win = getCurrentWindow();
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -118,19 +119,32 @@ function colorPicker(anchor: HTMLElement, current: string, onPick: (k: string) =
 }
 
 type MenuItem = { label: string; run: () => void; danger?: boolean };
-/** 간단한 메뉴 (오른쪽 클릭 등). 묶음([..])은 한 줄에 나란히, color는 색 고르기 한 줄 */
-function menu(x: number, y: number, items: (MenuItem | MenuItem[] | { color: string; pick: (k: string) => void } | "-")[]) {
-  document.querySelector(".s-menu")?.remove();
+type MenuLine = MenuItem | MenuItem[] | { color: string; pick: (k: string) => void } | "-";
+/** 메뉴 그리기. 묶음([..])은 한 줄에 나란히, color는 색 고르기 한 줄. 무엇이든 고르면 close 먼저 */
+function drawMenu(items: MenuLine[], close: () => void): HTMLDivElement {
   const m = document.createElement("div");
   m.className = "s-menu";
-  items.forEach((it) => {
+  const button = (o: MenuItem) => {
+    const b = document.createElement("button");
+    b.textContent = o.label;
+    if (o.danger) b.className = "danger";
+    b.addEventListener("click", () => {
+      close();
+      o.run();
+    });
+    return b;
+  };
+  for (const it of items) {
     if (it === "-") {
       const hr = document.createElement("div");
       hr.className = "sep";
       m.appendChild(hr);
-      return;
-    }
-    if ("color" in it) {
+    } else if (Array.isArray(it)) {
+      const row = document.createElement("div");
+      row.className = "s-row";
+      row.append(...it.map(button));
+      m.appendChild(row);
+    } else if ("color" in it) {
       const row = document.createElement("div");
       row.className = "s-colors";
       for (const [k, c] of Object.entries(COLORS)) {
@@ -140,37 +154,125 @@ function menu(x: number, y: number, items: (MenuItem | MenuItem[] | { color: str
         b.setAttribute("aria-label", colorLabel(k));
         b.style.background = c.bar;
         b.addEventListener("click", () => {
-          m.remove();
+          close();
           it.pick(k);
         });
         row.appendChild(b);
       }
       m.appendChild(row);
-      return;
-    }
-    const button = (o: MenuItem) => {
-      const b = document.createElement("button");
-      b.textContent = o.label;
-      if (o.danger) b.className = "danger";
-      b.addEventListener("click", () => {
-        m.remove();
-        o.run();
-      });
-      return b;
-    };
-    if (Array.isArray(it)) {
-      const row = document.createElement("div");
-      row.className = "s-row";
-      row.append(...it.map(button));
-      m.appendChild(row);
     } else m.appendChild(button(it));
+  }
+  return m;
+}
+
+/** 메뉴 창에 보내는 모양 (할 일은 이 창에 두고, 고른 번호만 돌려받음) */
+type PlainLine = "-" | { color: string } | { label: string; danger?: boolean }[];
+type MenuShow = { token: string; from: string; x: number; y: number; f: number; area: { l: number; t: number; r: number; b: number }; lines: PlainLine[] };
+let openMenu: { token: string; items: MenuLine[]; shown: () => void } | null = null;
+
+/** 간단한 메뉴 (오른쪽 클릭 등). 따로 띄우는 메뉴 창을 써서 이 창이 아무리 작아도 다 보이고, 다른 곳(바탕화면 등)을 누르면 닫힘 (12-24 숨형).
+ *  x, y는 이 창 안의 자리 */
+async function menu(x: number, y: number, items: MenuLine[]) {
+  document.querySelector(".s-menu")?.remove();
+  const token = `${win.label}-${Date.now()}-${Math.random()}`;
+  const shown = new Promise<boolean>((ok) => {
+    openMenu = { token, items, shown: () => ok(true) };
+    setTimeout(() => ok(false), 700);
   });
+  try {
+    const f = await win.scaleFactor();
+    const p = (await win.innerPosition()).toLogical(f);
+    const s = window.screen as Screen & { availLeft?: number; availTop?: number };
+    const l = s.availLeft ?? 0;
+    const t = s.availTop ?? 0;
+    const lines = items.map((it): PlainLine => (it === "-" ? it : "color" in it ? { color: it.color } : (Array.isArray(it) ? it : [it]).map(({ label, danger }) => ({ label, danger }))));
+    await emitTo("menu", "wm-menu-show", { token, from: win.label, x: p.x + x, y: p.y + y, f, area: { l, t, r: l + s.availWidth, b: t + s.availHeight }, lines } satisfies MenuShow);
+    if (await shown) return;
+  } catch {
+    // 아래에서 창 안에 그림
+  }
+  if (openMenu?.token !== token) return; // 그사이 다른 메뉴를 열었음
+  openMenu = null;
+  void emitTo("menu", "wm-menu-hide", {}).catch(() => {});
+  void prepareMenuWindow().catch(() => {});
+  // 메뉴 창이 대답하지 않으면(아직 준비 전 등) 예전처럼 이 창 안에
+  const m = drawMenu(items, () => m.remove());
   document.body.appendChild(m);
-  const w = m.offsetWidth;
-  const h = m.offsetHeight;
-  m.style.left = Math.max(2, Math.min(x, window.innerWidth - w - 2)) + "px";
-  m.style.top = Math.max(2, Math.min(y, window.innerHeight - h - 2)) + "px";
+  m.style.left = Math.max(2, Math.min(x, window.innerWidth - m.offsetWidth - 2)) + "px";
+  m.style.top = Math.max(2, Math.min(y, window.innerHeight - m.offsetHeight - 2)) + "px";
   setTimeout(() => document.addEventListener("click", () => m.remove(), { once: true }), 0);
+  window.addEventListener("blur", () => m.remove(), { once: true });
+}
+
+/** 메뉴를 부르는 창 쪽: 메뉴 창에서 고른 것을 받아 실행 */
+async function menuCaller() {
+  await listen("wm-menu-shown", (e) => {
+    if (openMenu?.token === (e.payload as { token: string }).token) openMenu.shown();
+  });
+  await listen("wm-menu-pick", async (e) => {
+    const p = e.payload as { token: string; line: number; at: number; color?: string };
+    if (openMenu?.token !== p.token) return;
+    const it = openMenu.items[p.line];
+    openMenu = null;
+    await win.setFocus().catch(() => {}); // 이름 바꾸기처럼 바로 글자를 쓰는 기능을 위해
+    if (it === "-") return;
+    if ("color" in it) it.pick(p.color!);
+    else (Array.isArray(it) ? it[p.at] : it).run();
+  });
+  void prepareMenuWindow().catch(() => {});
+}
+
+/** 메뉴 창 (미리 숨겨 만들어 두고 부를 때마다 내용만 바꿔 그 자리에 띄움) */
+async function menuView() {
+  document.body.classList.add("menu-win");
+  app.innerHTML = "";
+  const putAway = () => invoke("hide_peek").catch(() => {});
+  await putAway();
+  let shown = false;
+  let showing = false;
+  // 띄우기와 치우기를 온 순서대로 하나씩 (겹치면 띄운 메뉴가 바로 사라질 수 있음)
+  let queue: Promise<unknown> = Promise.resolve();
+  const inOrder = (fn: () => Promise<void>) => (queue = queue.then(fn, fn));
+  const doHide = async () => {
+    if (!shown) return;
+    shown = false;
+    await putAway();
+  };
+  const hide = () => {
+    if (!showing) void inOrder(doHide);
+  };
+  const show = async (p: MenuShow) => {
+    showing = true;
+    const pick = (line: number, at: number, color?: string) => void emitTo(p.from, "wm-menu-pick", { token: p.token, line, at, color }).catch(() => {});
+    const m = drawMenu(
+      p.lines.map((l, i): MenuLine => (l === "-" ? l : Array.isArray(l) ? l.map((o, j) => ({ ...o, run: () => pick(i, j) })) : { color: l.color, pick: (k) => pick(i, 0, k) })),
+      hide,
+    );
+    app.replaceChildren(m);
+    const room = p.area.b - p.area.t;
+    const w = Math.ceil(m.getBoundingClientRect().width);
+    const h = Math.min(room, Math.ceil(m.getBoundingClientRect().height));
+    m.style.maxHeight = `${room}px`;
+    // 화면 밖으로 나가지 않게: 오른쪽·아래가 모자라면 그만큼 당김
+    const x = Math.max(p.area.l, Math.min(p.x, p.area.r - w));
+    const y = Math.max(p.area.t, Math.min(p.y, p.area.b - h));
+    await win.setPosition(new PhysicalPosition(Math.round(x * p.f), Math.round(y * p.f))).catch(() => {});
+    await win.setSize(new LogicalSize(w, h)).catch(() => {});
+    await win.show().catch(() => {});
+    await win.setFocus().catch(() => {});
+    shown = true;
+    await emitTo(p.from, "wm-menu-shown", { token: p.token }).catch(() => {});
+  };
+  await listen("wm-menu-show", (e) => void inOrder(() => show(e.payload as MenuShow).finally(() => (showing = false))));
+  await listen("wm-menu-hide", () => void inOrder(doHide));
+  // 바탕화면이든 다른 프로그램이든 다른 곳을 누르면 닫힘
+  await win.onFocusChanged(({ payload }) => {
+    if (!payload) hide();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hide();
+  });
+  document.addEventListener("contextmenu", (e) => e.preventDefault());
 }
 
 /** 확인 막대 (창이 작아서 대화상자 대신 위에 띄움) */
@@ -1159,8 +1261,6 @@ async function kanbanView(only = 0) {
     const top = only
       ? [
           { label: "보드에 다시 붙이기", run: () => void attachCol(bid) },
-          { label: "◀ 앞 칸으로 (대시보드 순서)", run: () => void moveCol(bid, -1) },
-          { label: "▶ 뒤 칸으로 (대시보드 순서)", run: () => void moveCol(bid, 1) },
           { label: "칸 작게 내리기", run: () => void win.minimize() },
         ]
       : [
@@ -1170,23 +1270,24 @@ async function kanbanView(only = 0) {
           { label: "보드 닫기", run: () => document.querySelector<HTMLButtonElement>("#close")!.click() },
         ];
     menu(at ? at.x : r.left - 120, at ? at.y : r.bottom, [
+      {
+        color: b.color,
+        pick: async (k) => {
+          await updateBoard(bid, { color: k });
+          notifyChanged("board", bid);
+        },
+      },
       ...top,
       "-",
       { label: "이름 바꾸기", run: () => renameCol(anchor.closest(".kb-col")!.querySelector<HTMLElement>(".kb-t")!) },
       {
-        label: "색 바꾸기",
-        run: () =>
-          colorPicker(anchor, b.color, async (k) => {
-            await updateBoard(bid, { color: k });
-            notifyChanged("board", bid);
-          }),
-      },
-      {
-        label: `${b.on_dash !== 0 ? "☑" : "☐"} 진행 상태 칸 (대시보드에 보이기)`,
+        label: b.on_dash !== 0 ? "진행 상태와 관계없는 목록으로" : "진행 상태로 바꾸기",
         run: async () => {
+          const why = await whyKeepStatus(bid);
+          if (why) return toast(why);
           await updateBoard(bid, { on_dash: b.on_dash !== 0 ? 0 : 1 });
-          notifyChanged("board", bid);
-          toast(b.on_dash !== 0 ? "진행 상태에서 뺐습니다" : "진행 상태에 넣었습니다");
+          notifyChanged("all");
+          toast(b.on_dash !== 0 ? "진행 상태와 관계없는 목록으로 바꿨습니다" : "진행 상태로 바꿨습니다");
         },
       },
       "-",
@@ -1194,6 +1295,8 @@ async function kanbanView(only = 0) {
         label: "칸 삭제 (메모는 남음)",
         danger: true,
         run: async () => {
+          const why = await whyKeepStatus(bid);
+          if (why) return toast(why);
           if (!(await confirmBar(`"${b.title}" 칸을 지울까요?\n안의 고객 메모는 지워지지 않습니다.`, "삭제"))) return;
           await deleteBoard(bid);
           notifyChanged("all");
@@ -1215,16 +1318,6 @@ async function kanbanView(only = 0) {
     await updateBoard(bid, { detached: 0 });
     notifyChanged("all");
     await win.destroy();
-  }
-  /** 칸 순서 바꾸기 (대시보드 진행 칸 순서) */
-  async function moveCol(bid: number, dir: number) {
-    const ids = (await listBoards()).map((b) => b.id);
-    const i = ids.indexOf(bid);
-    const j = i + dir;
-    if (i < 0 || j < 0 || j >= ids.length) return toast(dir < 0 ? "맨 앞 칸입니다" : "맨 뒤 칸입니다");
-    [ids[i], ids[j]] = [ids[j], ids[i]];
-    for (let k = 0; k < ids.length; k++) await updateBoard(ids[k], { sort: k + 1 });
-    notifyChanged("all");
   }
 
   // 오른쪽 클릭: 메모 열기·다른 칸으로·빼기·삭제
@@ -1550,7 +1643,9 @@ export async function startSticky(params: URLSearchParams) {
     await listen(CHANGED, (e) => {
       if ((e.payload as { kind: string }).kind === "font") applyFont();
     });
+    if (params.get("menu")) return void (await menuView());
     if (params.get("peek")) return void (await peekView());
+    await menuCaller();
     if (params.get("note")) await noteView(Number(params.get("note")));
     else if (params.get("board")) await boardView(Number(params.get("board")));
     else if (params.get("kanban")) await kanbanView(Number(params.get("only")) || 0);
