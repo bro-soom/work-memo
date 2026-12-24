@@ -545,3 +545,5 @@ body.sticky.kanban > #app > .bar { display: none; }
 .kb-list li.kb-auto .kb-home { font-size: 10px; opacity: .65; }
 .kb-head .kb-autoin { position: absolute; left: 4px; right: 4px; top: 2px; bottom: 2px; font-size: 11px; padding: 0 4px; border: 1px solid #2448b8; border-radius: 3px; z-index: 2; }
 .kb-head { position: relative; }
+.kb-list li.kb-auto.done .kb-name { opacity: .6; }
+.kb-list li.kb-auto .kb-done { font-size: 10px; margin-right: 3px; opacity: .7; }

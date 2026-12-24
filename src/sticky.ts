@@ -27,6 +27,7 @@ import {
   notesOfAutoBoard,
   autoWords,
   autoDone,
+  hideFromAuto,
   moveNote,
   deleteBoard,
   createBoard,
@@ -1051,7 +1052,7 @@ async function kanbanView(only = 0) {
     const quotes = new Map<number, Awaited<ReturnType<typeof allQuotes>>>();
     for (const q of await allQuotes()) quotes.set(q.customer_id, [...(quotes.get(q.customer_id) ?? []), q]);
     // 자동으로 모으는 칸(용도증빙 등): 그 칸 메모 + 다른 칸에 있으면서 "□ 용증" 줄이 있는 메모(옮기지 않고 함께 보임)
-    const lists: (Note & { auto?: boolean })[][] = await Promise.all(boards.map((b) => (b.auto_kw ? notesOfAutoBoard(b) : notesOfBoard(b.id))));
+    const lists: (Note & { auto?: boolean; done?: boolean })[][] = await Promise.all(boards.map((b) => (b.auto_kw ? notesOfAutoBoard(b) : notesOfBoard(b.id))));
     const boardName = new Map(all.map((b) => [b.id, b.title]));
     if (my !== drawing) return; // 더 나중에 시작한 그리기가 있으면 옛 내용으로 덮지 않음
     if (busy()) return rerender();
@@ -1087,7 +1088,7 @@ async function kanbanView(only = 0) {
             // 자동으로 보이는 줄: 끌어 옮기지 않음. 원래 있는 칸 이름을 오른쪽에
             if (n.auto) {
               const home = n.board_id ? boardName.get(n.board_id) ?? "" : "보드 밖";
-              return `<li class="kb-auto" draggable="false" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="메모에 □ 줄이 있어 자동으로 보입니다 (▣로 바꾸면 빠짐) · 한 번: 내용 보기 · 두 번: 스티커"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}<span class="kb-r kb-home">${esc(home)}</span></div></li>`;
+              return `<li class="kb-auto${n.done ? " done" : ""}" draggable="false" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="${n.done ? "▣ 마침 · 우클릭 '끝남'으로 빼기" : "메모에 □ 표시가 있어 자동으로 보입니다"} · 한 번: 내용 보기 · 두 번: 스티커"><div class="kb-row">${n.done ? `<span class="kb-done">▣</span>` : ""}<b class="kb-name">${esc(name)}</b>${tag}${sub}<span class="kb-r kb-home">${esc(home)}</span></div></li>`;
             }
             return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}${right}</div></li>`;
           })
@@ -1275,16 +1276,19 @@ async function kanbanView(only = 0) {
         },
       },
       {
-        label: `▣ ${words[0] ?? ""} 끝남 (이 칸에서 빠짐)`,
+        label: `${words[0] ?? ""} 끝남 (이 칸에서 빼기)`,
         run: async () => {
+          // □가 남아 있으면 ▣로 바꾸고 칸에서 뺌
           const fresh = await getNote(nid);
           const body = fresh && autoDone(fresh.body, words);
-          if (!body) return toast("메모에 □ 줄이 없습니다");
-          await updateNote(nid, { body }, true);
-          await syncNote(nid);
-          notifyChanged("note", nid);
+          if (body) {
+            await updateNote(nid, { body }, true);
+            await syncNote(nid);
+            notifyChanged("note", nid);
+          }
+          await hideFromAuto(b, [nid]);
           notifyChanged("all");
-          toast(`${li.querySelector(".kb-name")?.textContent ?? ""}: ▣ 로 바꿨습니다`);
+          toast(`${li.querySelector(".kb-name")?.textContent ?? ""}: ${words[0] ?? ""} 끝남으로 뺐습니다`);
         },
       },
     ]);
@@ -1354,6 +1358,22 @@ async function kanbanView(only = 0) {
         label: b.auto_kw ? `자동 모으기: □ ${autoWords(b.auto_kw).join(", ")} (바꾸기·끄기)` : "□ 줄로 자동 모으기…",
         run: () => editAutoKw(anchor.closest<HTMLElement>(".kb-col")!, b.auto_kw),
       },
+      ...(b.auto_kw
+        ? [
+            {
+              label: `▣ ${autoWords(b.auto_kw)[0]} 마친 메모 모두 빼기`,
+              run: async () => {
+                const col = anchor.closest<HTMLElement>(".kb-col")!;
+                const ids = [...col.querySelectorAll<HTMLElement>("li.kb-auto.done")].map((x) => Number(x.dataset.id));
+                if (!ids.length) return toast("▣ 로 마친 메모가 없습니다");
+                if (!(await confirmBar(`▣ 로 마친 메모 ${ids.length}개를 이 칸에서 뺄까요?\n(메모는 지워지지 않고 원래 칸에 그대로 있습니다)`, "모두 빼기"))) return;
+                await hideFromAuto(b, ids);
+                notifyChanged("all");
+                toast(`${ids.length}개를 뺐습니다`);
+              },
+            },
+          ]
+        : []),
       {
         label: b.on_dash !== 0 ? "진행 상태와 관계없는 목록으로" : "진행 상태로 바꾸기",
         run: async () => {
