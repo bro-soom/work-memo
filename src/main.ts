@@ -81,6 +81,9 @@ import {
   deleteBoard,
   whyKeepStatus,
   moveCustomer,
+  moveNoteTo,
+  searchNotes,
+  noteMatches,
   placeNote,
   type Board,
   syncStatuses,
@@ -115,6 +118,8 @@ const state = {
   sort: null as { k: string; desc: boolean } | null,
   /** 스티커 메모 화면에서 고른 진행 상태 (보드 칸 id 또는 none·etc, 빈 값 = 맨 앞) */
   memoSel: "",
+  /** 스티커 메모 화면의 메모 검색어 (12-24 숨형) */
+  memoQ: "",
 };
 
 /** [직접]/[중개] 꼬리표 */
@@ -1814,6 +1819,7 @@ async function renderMemos() {
           <button class="btn-primary" id="m-new">+ 새 고객 메모</button>
           <button class="btn" id="m-kanban">진행 보드 열기</button>
           <button class="btn" id="m-front">열린 메모 모두 앞으로</button>
+          <input id="m-q" type="search" class="memo-q" placeholder="스티커 메모 검색 (이름, 전화, 메모 내용)" aria-label="스티커 메모 검색" autocomplete="off" value="${esc(state.memoQ)}" />
           <div class="grow"></div>
           <button class="memo-help" id="m-help" aria-expanded="false" aria-controls="m-help-text">메모 쓰는 법</button>
         </div>
@@ -1877,7 +1883,86 @@ async function renderMemos() {
     </section>`;
   const sortedN = await lastSortCount();
   // 오른쪽: 고른 진행 상태의 메모
+  // 메모가 지금 어느 줄(칸·상태 없음·일반 메모)에 들어 있는지: 고객 메모는 고객 단위
+  const custKey = new Map<number, string>();
+  const noteKey = new Map<number, string>();
+  for (const [k, list] of groups) for (const { note } of list) note.customer_id != null ? custKey.set(note.customer_id, k) : noteKey.set(note.id, k);
+  const keyOf = (n: { id: number; customer_id: number | null }) =>
+    (n.customer_id != null ? custKey.get(n.customer_id) : undefined) ?? noteKey.get(n.id) ?? "etc";
+  /** 검색 결과: 모든 메모 중 검색어가 든 것. 줄마다 지금 칸을 보여 주고 바로 옮김 (12-24 숨형: 배정 정리) */
+  const drawSearch = async () => {
+    const q = state.memoQ.trim();
+    const found = await searchNotes(q);
+    if (state.memoQ.trim() !== q) return; // 그새 검색어가 바뀜
+    $$<HTMLElement>("[data-msel]").forEach((tr) => {
+      tr.classList.remove("sel");
+      $(".memo-pick", tr).setAttribute("aria-pressed", "false");
+    });
+    const opts = (k: string) =>
+      `${boards.some((b) => String(b.id) === k) ? "" : `<option value="" selected disabled>${esc(names.get(k) ?? "")}</option>`}${boards
+        .map((b) => `<option value="${b.id}"${String(b.id) === k ? " selected" : ""}>${esc(b.title)}${b.on_dash === 0 ? " (목록)" : ""}</option>`)
+        .join("")}`;
+    // 첫 줄에 검색어가 없으면 검색어가 든 줄을 옆에 보여 줌
+    const hitLine = (body: string) => {
+      const lines = body.split("\n");
+      if (noteMatches(lines[0], q)) return "";
+      return lines.slice(1).find((l) => q.split(/\s+/).some((w) => w && noteMatches(l, w))) ?? "";
+    };
+    const box = $("#m-list");
+    box.innerHTML = `
+      <div class="memo-head"><h2>검색: ${esc(q)}</h2><span class="muted small">${found.length}개 · 오른쪽 칸을 바꾸면 바로 옮겨집니다</span><span class="grow"></span><button class="mini" id="m-q-clear">검색 지우기</button></div>
+      <div class="memo-scroll"><table class="t memo-t memo-found"><tbody>${
+        found.length
+          ? found
+              .map((n) => {
+                const k = keyOf(n);
+                const hit = hitLine(n.body);
+                return `<tr class="memo-open" data-row-note="${n.id}">
+              <td class="line" title="${esc(firstLine(n.body))}">${esc(firstLine(n.body)) || `<span class="muted">(빈 메모)</span>`}${hit ? ` <span class="muted small">… ${esc(hit.trim())}</span>` : ""}</td>
+              <td class="where"><select class="memo-move" data-move-note="${n.id}" aria-label="이 메모를 넣을 칸">${opts(k)}</select></td>
+              <td class="when muted small">${esc(n.updated_at.slice(0, 16))}</td>
+              <td class="act"><button class="mini" data-open-note="${n.id}">띄우기</button></td>
+            </tr>`;
+              })
+              .join("")
+          : `<tr><td class="empty">"${esc(q)}"이(가) 든 메모가 없습니다</td></tr>`
+      }</tbody></table></div>`;
+    $("#m-q-clear").addEventListener("click", () => {
+      state.memoQ = "";
+      $<HTMLInputElement>("#m-q").value = "";
+      drawMemos();
+    });
+    $$<HTMLButtonElement>("[data-open-note]", box).forEach((b) =>
+      b.addEventListener("click", () => openNoteWindow(Number(b.dataset.openNote))),
+    );
+    $$<HTMLElement>("[data-row-note]", box).forEach((tr) =>
+      tr.addEventListener("click", (e) => {
+        if ((e.target as HTMLElement).closest("button, select") || String(getSelection())) return;
+        void openNoteWindow(Number(tr.dataset.rowNote));
+      }),
+    );
+    $$<HTMLSelectElement>("[data-move-note]", box).forEach((sel) =>
+      sel.addEventListener("change", async () => {
+        const id = Number(sel.dataset.moveNote);
+        const b = boards.find((x) => String(x.id) === sel.value);
+        if (!b) return;
+        try {
+          await moveNoteTo(id, b.id);
+          notifyChanged("all");
+          toast(`${b.title}(으)로 옮겼습니다`);
+        } catch (err) {
+          toast("옮기지 못했습니다: " + String(err), true);
+        }
+        // 왼쪽 개수도 맞게 다시 그림. 검색어와 스크롤은 그대로
+        const top = $("#m-list .memo-scroll")?.scrollTop ?? 0;
+        await renderMemos();
+        const sc = $("#m-list .memo-scroll");
+        if (sc) sc.scrollTop = top;
+      }),
+    );
+  };
   const drawMemos = () => {
+    if (state.memoQ.trim()) return void drawSearch();
     const rows = rowsOf(state.memoSel);
     const picked = boards.find((b) => String(b.id) === state.memoSel);
     $$<HTMLElement>("[data-msel]").forEach((tr) => {
@@ -2055,10 +2140,28 @@ async function renderMemos() {
     });
   };
   drawMemos();
+  const mq = $<HTMLInputElement>("#m-q");
+  let mqT: number | undefined;
+  mq.addEventListener("input", () => {
+    clearTimeout(mqT);
+    mqT = window.setTimeout(() => {
+      state.memoQ = mq.value;
+      drawMemos();
+    }, 150);
+  });
+  mq.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !mq.value) return;
+    e.stopPropagation(); // 목록으로 가는 Esc 단축키 대신 검색만 지움
+    mq.value = state.memoQ = "";
+    drawMemos();
+  });
   $$<HTMLElement>("[data-msel]").forEach((tr) =>
     tr.addEventListener("click", (e) => {
       if ((e.target as HTMLElement).closest("input")) return;
       state.memoSel = tr.dataset.msel!;
+      // 왼쪽 줄을 고르면 검색은 끝냄
+      state.memoQ = "";
+      $<HTMLInputElement>("#m-q").value = "";
       drawMemos();
     }),
   );
