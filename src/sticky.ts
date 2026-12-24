@@ -6,7 +6,8 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { planDate } from "./report";
 import { normalizeScheduleText, mdLabel } from "./schedule";
-import { openDb, loadStatuses, getCustomer, updateCustomer, baseDir, getSetting, setSetting, folderNameArgs, allCustomers, allQuotes } from "./db";
+import { canAutoCreate, createFolder, folderName, locateFolder } from "./folders";
+import { openDb, loadStatuses, getCustomer, getSetting, setSetting, allCustomers, allQuotes } from "./db";
 import { colorForKind, loadAliases, customerAmount, shortLender } from "./lender";
 import {
   whyKeepStatus,
@@ -611,19 +612,15 @@ async function noteView(id: number) {
       return;
     }
     try {
-      if (c.folder_path && (await invoke<boolean>("folder_exists", { path: c.folder_path }))) {
-        await invoke("open_folder", { path: c.folder_path });
-        return;
+      let path = await locateFolder(c);
+      if (!path) {
+        const lost = canAutoCreate(c) ? "폴더가 없습니다." : "연결된 폴더가 없습니다. 옛 폴더가 있으면 직접 열어 주세요.";
+        if (!(await confirmBar(`${lost} 새로 만들까요?\n${folderName(c)}`, "만들고 열기"))) return;
+        path = await createFolder(c);
       }
-      const [path, exists] = await invoke<[string, boolean]>("customer_folder_info", {
-        base: await baseDir(),
-        ...(await folderNameArgs(c)),
-      });
-      if (!exists && !(await confirmBar(`폴더가 없습니다. 새로 만들까요?\n${path}`, "만들고 열기"))) return;
-      await updateCustomer(c.id, { folder_path: path });
       await invoke("open_folder", { path });
     } catch (err) {
-      toast(String(err));
+      toast(err instanceof Error ? err.message : String(err));
     }
   });
 
@@ -1382,6 +1379,8 @@ async function kanbanView(only = 0) {
   // 끌어서 옮기기: 고객 줄(칸 안 순서·다른 칸으로), 칸 머리(칸 순서), 카톡 글(새 메모)
   const clearOver = () => colsEl.querySelectorAll(".over, .over-col").forEach((x) => x.classList.remove("over", "over-col"));
   const mag = magnet(colsEl);
+  // 칸을 옮겨 서류 폴더도 따라 옮겨졌을 때 안내 (옮기는 일은 관리 창이 함)
+  if (!only) await listen("wm-folder-moved", (e) => toast(String(e.payload)));
   // 스티커 메모 창을 보드 위로 끌어 와서 놓으면 그 칸의 붙은 자리로 넣음. 끄는 동안 칸 테두리로 표시
   await listen("wm-sticky-drag", async (e) => {
     const p = e.payload as { id: number; x: number; y: number; done: boolean };

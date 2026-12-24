@@ -95,7 +95,10 @@ export async function restore(id: number): Promise<{ kind: TrashItem["kind"]; id
     newId = await insertRow("notes", n);
   } else if (t.kind === "customer" && d.customer) {
     const oldId = d.customer.id;
-    newId = await insertRow("customers", d.customer);
+    // 고객번호 폴더가 생기기 전(12-24)에 지운 고객은 기존 고객으로. 번호가 바뀌면 옛 번호 폴더와 이어지지 않으므로 이것도 기존 고객으로
+    const cust: Row = { folder_num: 0, ...d.customer };
+    if (await exists("customers", oldId)) cust.folder_num = 0;
+    newId = await insertRow("customers", cust);
     for (const q of d.quotes ?? []) {
       const rest = { ...q };
       delete rest.id;

@@ -562,6 +562,8 @@ dl.kv dt, dl.kv dd { height: 28px; }
 .files { display: grid; grid-template-columns: 1fr 1fr; }
 .files > div { padding: 4px 0 8px; }
 .files > div + div { border-left: 1px solid var(--line-soft); }
+.files > .wide { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line-soft); }
+.box .bad { color: #b42318; }
 .sub-h { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 14px; font-size: 12px; font-weight: 700; color: var(--ink2); }
 .f-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; min-height: 32px; padding: 2px 14px; font-size: 12px; border-top: 1px solid var(--line-soft); }
 .f-row .fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

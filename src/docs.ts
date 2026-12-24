@@ -1,7 +1,8 @@
 // 받은 서류 자동 정리: 다운로드 폴더에 새로 들어온 서류를 파일 이름 맨 앞의 고객 이름으로 찾아 고객 폴더로 옮김
 // 파일 이름 예: "김수민 부가세.pdf", "김수민 소금원.pdf", "김수민 사업자.pdf"
 import { invoke } from "@tauri-apps/api/core";
-import { getDb, getSetting, setSetting, baseDir, getCustomer, updateCustomer, folderNameArgs } from "./db";
+import { getDb, getSetting, setSetting, getCustomer } from "./db";
+import { canAutoCreate, createFolder, inTurn, locateFolder } from "./folders";
 import type { Customer } from "./types";
 
 const db = () => getDb();
@@ -28,11 +29,18 @@ export async function docSettings(): Promise<{ on: boolean; dir: string; since: 
 /** 켜는 순간부터 들어온 서류만 옮김 (다운로드 폴더에 원래 있던 파일은 건드리지 않음) */
 export async function setDocAuto(on: boolean): Promise<void> {
   await setSetting("doc_auto", on ? "1" : "0");
-  if (on) await setSetting("doc_since", String(Date.now()));
+  if (on) await startFrom((await docSettings()).dir);
+}
+
+/** 이 폴더를 지금부터 지켜봄: 원래 있던 파일은 옮기지 않음 */
+async function startFrom(dir: string): Promise<void> {
+  await setSetting("doc_since", String(Date.now()));
+  await setSetting("doc_since_dir", dir);
 }
 
 export async function setDocDir(dir: string): Promise<void> {
   await setSetting("doc_dir", dir.trim());
+  if ((await getSetting("doc_since_dir")) !== dir.trim()) await startFrom(dir.trim());
 }
 
 /** 파일 이름 맨 앞 이름 */
@@ -42,14 +50,15 @@ export function leadName(fileName: string): string {
   return /^[가-힣]{2,5}$/.test(tok) ? tok : "";
 }
 
-async function customerFolder(c: Customer): Promise<string> {
-  if (c.folder_path) return c.folder_path;
-  const [path] = await invoke<[string, boolean]>("customer_folder_info", {
-    base: await baseDir(),
-    ...(await folderNameArgs(c)),
-  });
-  await updateCustomer(c.id, { folder_path: path });
-  return path;
+/** 연결된 폴더가 없어 숨형이 [번호 붙은 새 폴더 만들기]를 눌러야 하는 고객 */
+export const NO_FOLDER = "nofolder:";
+
+/** make: 폴더가 없으면 새로 만듦 (기존 고객은 옛 폴더가 따로 있을 수 있어 눌렀을 때만) */
+async function customerFolder(c: Customer, make: boolean): Promise<string> {
+  const at = await locateFolder(c);
+  if (at) return at;
+  if (make || canAutoCreate(c)) return createFolder(c);
+  throw NO_FOLDER + c.id;
 }
 
 function join(dir: string, name: string): string {
@@ -57,8 +66,8 @@ function join(dir: string, name: string): string {
 }
 
 /** 한 서류를 고객 폴더로 옮기고 기록 */
-export async function moveDocTo(src: string, name: string, key: string, c: Customer, rowId?: number): Promise<void> {
-  const dir = await customerFolder(c);
+export async function moveDocTo(src: string, name: string, key: string, c: Customer, rowId?: number, make = false): Promise<void> {
+  const dir = await customerFolder(c, make);
   const [dest] = await invoke<[string, number]>("move_file", { from: src, to: join(dir, name) });
   if (rowId)
     await db().execute("UPDATE doc_files SET state='moved', dest_path=$1, customer_id=$2, reason='', at=datetime('now','localtime') WHERE id=$3", [dest, c.id, rowId]);
@@ -77,9 +86,14 @@ let busy = false;
 export async function scanDownloads(): Promise<number> {
   if (busy) return 0;
   busy = true;
-  try {
+  return inTurn(async () => {
     const s = await docSettings();
     if (!s.on || !s.dir) return 0;
+    // 지켜볼 폴더가 바뀌었으면(기본값이 바뀐 때도) 그 폴더는 지금부터
+    if ((await getSetting("doc_since_dir")) !== s.dir) {
+      await startFrom(s.dir);
+      return 0;
+    }
     const files = await invoke<{ name: string; path: string; mtime: number }[]>("list_new_files", { dir: s.dir, since: s.since });
     let n = 0;
     for (const f of files) {
@@ -103,9 +117,7 @@ export async function scanDownloads(): Promise<number> {
       }
     }
     return n;
-  } finally {
-    busy = false;
-  }
+  }).finally(() => (busy = false));
 }
 
 /** 대시보드용: 오늘 옮긴 서류 + 확인이 필요한 서류 */
@@ -116,7 +128,10 @@ export async function docLists(): Promise<{ moved: DocFile[]; pending: DocFile[]
 }
 
 /** 되돌리기: 다운로드 폴더(원래 자리)로 다시 옮기고, 확인이 필요한 서류로 남김 */
-export async function undoDoc(id: number): Promise<void> {
+export function undoDoc(id: number): Promise<void> {
+  return inTurn(() => undoDocNow(id));
+}
+async function undoDocNow(id: number): Promise<void> {
   const r = (await db().select<DocFile[]>("SELECT * FROM doc_files WHERE id=$1", [id]))[0];
   if (!r || r.state !== "moved") return;
   const [back, mtime] = await invoke<[string, number]>("move_file", { from: r.dest_path, to: r.src_path });
@@ -129,11 +144,22 @@ export async function undoDoc(id: number): Promise<void> {
   ]);
 }
 
-export async function moveDocManual(id: number, customerId: number): Promise<void> {
+/** 숨형이 고른 고객에게 옮김. 연결된 폴더가 없으면 false (make = 번호 붙은 새 폴더를 만들어 옮김) */
+export function moveDocManual(id: number, customerId: number, make = false): Promise<boolean> {
+  return inTurn(() => moveDocManualNow(id, customerId, make));
+}
+async function moveDocManualNow(id: number, customerId: number, make: boolean): Promise<boolean> {
   const r = (await db().select<DocFile[]>("SELECT * FROM doc_files WHERE id=$1", [id]))[0];
   const c = await getCustomer(customerId);
-  if (!r || !c) return;
-  await moveDocTo(r.src_path, r.name, r.file_key, c, r.id);
+  if (!r || !c) return true;
+  try {
+    await moveDocTo(r.src_path, r.name, r.file_key, c, r.id, make);
+  } catch (e) {
+    if (!String(e).startsWith(NO_FOLDER)) throw e;
+    await db().execute("UPDATE doc_files SET reason = $1 WHERE id = $2", [String(e), id]);
+    return false;
+  }
+  return true;
 }
 
 export async function ignoreDoc(id: number): Promise<void> {

@@ -252,7 +252,7 @@ export async function importText(plan: TextPlan, onProgress?: (done: number, tot
           // 도중에 멈춰도 지우기에서 빠지지 않게 바로 적어 둠
           await setSetting("notepad_customers", JSON.stringify([...made]));
           for (const id of ids.slice(0, -1)) await updateNote(id, { customer_id: cid });
-          await db().execute("UPDATE customers SET created_at = $1 WHERE id = $2", [day, cid]);
+          await db().execute("UPDATE customers SET created_at = $1, folder_num = 0 WHERE id = $2", [day, cid]); // 옛 폴더가 따로 있는 고객
         }
         const newest = await db().select<{ m: number }[]>("SELECT MAX(id) AS m FROM notes WHERE customer_id = $1", [cid]);
         if (newest[0].m === top) {
