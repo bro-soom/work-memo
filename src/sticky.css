@@ -547,3 +547,6 @@ body.sticky.kanban > #app > .bar { display: none; }
 .kb-head { position: relative; }
 .kb-list li.kb-auto.done .kb-name { opacity: .6; }
 .kb-list li.kb-auto .kb-done { font-size: 10px; margin-right: 3px; opacity: .7; }
+
+/* 스티커 창을 진행 보드 칸 위로 끄는 동안 반투명 (창 바탕이 투명이라 뒤의 보드가 보임) */
+body.sticky.drag-over-board { opacity: 0.5; }

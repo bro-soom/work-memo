@@ -33,6 +33,8 @@ export async function openNoteWindow(id: number, at?: { x: number; y: number }):
       min_w: 220,
       min_h: 140,
       reposition: !!at,
+      // 진행 보드 위로 끌 때 반투명하게 보이려고 창 바탕을 투명하게(메모 바탕은 화면이 칠함, 12-24 숨형)
+      transparent: true,
     },
   });
 }
