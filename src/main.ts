@@ -1211,6 +1211,29 @@ async function listHidden(): Promise<Set<string>> {
   }
 }
 
+/** 우클릭 메뉴를 그 자리에 띄우고, 바깥을 누르거나 ESC면 닫음 */
+function closeOutside(m: HTMLElement): void {
+  const types = ["pointerdown", "keydown", "wheel"];
+  const drop = () => {
+    m.remove();
+    types.forEach((t) => window.removeEventListener(t, close, true));
+    window.removeEventListener("blur", drop);
+  };
+  const close = (e: Event) => {
+    if (!m.isConnected) return drop();
+    if (e instanceof KeyboardEvent ? e.key !== "Escape" : m.contains(e.target as Node)) return;
+    drop();
+    if (!(e instanceof PointerEvent) || e.button !== 0) return;
+    // 메뉴를 닫으려고 누른 것이므로 그 자리의 단추·줄은 하지 않음
+    e.stopPropagation();
+    const eat = (ev: Event) => ev.stopPropagation();
+    window.addEventListener("click", eat, { capture: true, once: true });
+    window.addEventListener("pointerup", () => setTimeout(() => window.removeEventListener("click", eat, true)), { once: true });
+  };
+  types.forEach((t) => window.addEventListener(t, close, true));
+  window.addEventListener("blur", drop); // 바탕화면·다른 프로그램을 눌렀을 때
+}
+
 /** 머리글 우클릭 메뉴: 체크된 칸만 표에 띄움. 여러 칸을 이어서 고를 수 있게 바깥을 누르거나 ESC로 닫음 */
 function colMenu(x: number, y: number, order: string[], hidden: Set<string>): void {
   document.querySelector(".col-menu")?.remove();
@@ -1236,18 +1259,7 @@ function colMenu(x: number, y: number, order: string[], hidden: Set<string>): vo
     await setSetting("list_hidden", JSON.stringify([...hidden]));
     if (state.view.kind === "list") await renderList();
   });
-  const close = (e: Event) => {
-    if (e instanceof KeyboardEvent ? e.key !== "Escape" : m.contains(e.target as Node)) return;
-    m.remove();
-    ["pointerdown", "keydown", "wheel"].forEach((t) => window.removeEventListener(t, close, true));
-    if (!(e instanceof PointerEvent) || e.button !== 0) return;
-    // 메뉴를 닫으려고 누른 것이므로 그 자리의 고객 열기·정렬은 하지 않음
-    e.stopPropagation();
-    const eat = (ev: Event) => ev.stopPropagation();
-    window.addEventListener("click", eat, { capture: true, once: true });
-    window.addEventListener("pointerup", () => setTimeout(() => window.removeEventListener("click", eat, true)), { once: true });
-  };
-  ["pointerdown", "keydown", "wheel"].forEach((t) => window.addEventListener(t, close, true));
+  closeOutside(m);
   m.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus({ preventScroll: true });
 }
 
@@ -1589,7 +1601,7 @@ async function renderMemos() {
               <button type="button" class="btn" id="m-add-cancel">취소</button>
             </form>
           </div>
-          <details class="more"><summary>자세히</summary><p><b>진행 상태</b>는 대시보드에 보이는 단계입니다. 순서 1 = 새 고객 기본, 맨 끝 = 기표 완료(월 정산 기준). 스티커를 칸에 넣으면 그 고객 상태가 칸 이름으로 바뀝니다. 줄을 끌어 순서를 바꿉니다. <b>목록</b>은 참고사항처럼 진행 상태와 관계없는 칸이라, 넣어도 고객 상태가 바뀌지 않습니다. 줄을 누르면 오른쪽 위에서 서로 바꾸거나 삭제할 수 있고, 이름은 진행 보드에서 바꿉니다. <b>상태 없음</b>은 칸에 넣은 적 없는 고객, <b>일반 메모</b>는 고객이 아닌 메모입니다. 메모가 여러 개인 고객은 한 줄로 셉니다.</p></details>
+          <details class="more"><summary>자세히</summary><p><b>진행 상태</b>는 대시보드에 보이는 단계입니다. 순서 1 = 새 고객 기본, 맨 끝 = 기표 완료(월 정산 기준). 스티커를 칸에 넣으면 그 고객 상태가 칸 이름으로 바뀝니다. 줄을 끌어 순서를 바꿉니다. <b>목록</b>은 참고사항처럼 진행 상태와 관계없는 칸이라, 넣어도 고객 상태가 바뀌지 않습니다. 줄을 우클릭하면 색·이름을 바꾸거나, 진행 상태와 목록을 서로 바꾸거나, 삭제할 수 있습니다. <b>상태 없음</b>은 칸에 넣은 적 없는 고객, <b>일반 메모</b>는 고객이 아닌 메모입니다. 메모가 여러 개인 고객은 한 줄로 셉니다.</p></details>
         </div>
         <div class="card flush" id="m-list"></div>
       </div>
@@ -1650,6 +1662,70 @@ async function renderMemos() {
     );
     if (state.memoSel === "none") bindSort();
     if (picked) bindBoard(picked, rows.length);
+  };
+  // 표 줄 우클릭: 색, 이름 바꾸기, 진행 상태 ↔ 목록, 삭제 (12-24 숨형)
+  $$<HTMLElement>("#m-status [data-msel]").forEach((tr) =>
+    tr.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      const b = boards.find((x) => String(x.id) === tr.dataset.msel);
+      if (!b) return; // 상태 없음·일반 메모는 바꿀 것이 없음
+      tr.querySelector<HTMLButtonElement>(".memo-pick")!.click(); // 어느 줄의 메뉴인지 보이고, 삭제 안내도 그 줄 것으로
+      document.querySelector(".col-menu")?.remove();
+      const m = document.createElement("div");
+      m.className = "col-menu row-menu";
+      m.innerHTML =
+        `<div class="colors">${Object.entries(COLORS)
+          .map(([k, c]) => `<button class="swatch${k === b.color ? " on" : ""}" data-color="${k}" title="${esc(colorLabel(k))}" aria-label="${esc(colorLabel(k))}" style="background:${c.bar}"></button>`)
+          .join("")}</div>` +
+        `<button data-do="name">이름 바꾸기</button><button data-do="turn">${b.on_dash !== 0 ? "진행 상태와 관계없는 목록으로" : "진행 상태로 바꾸기"}</button><hr><button data-do="del" class="danger">삭제 (메모는 남음)</button>`;
+      document.body.appendChild(m);
+      m.style.left = Math.max(2, Math.min(e.clientX, window.innerWidth - m.offsetWidth - 2)) + "px";
+      m.style.top = Math.max(2, Math.min(e.clientY, window.innerHeight - m.offsetHeight - 2)) + "px";
+      m.addEventListener("contextmenu", (ev) => ev.preventDefault());
+      closeOutside(m);
+      m.addEventListener("click", async (ev) => {
+        const t = (ev.target as HTMLElement).closest<HTMLButtonElement>("button");
+        if (!t) return;
+        m.remove();
+        if (t.dataset.do === "name") return renameRow(tr, b);
+        if (t.dataset.do) return $(t.dataset.do === "turn" ? "#m-turn" : "#m-del").click();
+        await updateBoard(b.id, { color: t.dataset.color! });
+        notifyChanged("board", b.id);
+        await renderMemos();
+      });
+    }),
+  );
+  /** 이름을 그 자리에서 고침. Enter·다른 곳 누르기 = 저장, ESC = 그대로 */
+  const renameRow = (tr: HTMLElement, b: Board) => {
+    const inp = document.createElement("input");
+    inp.className = "memo-name";
+    inp.value = inp.defaultValue = b.title;
+    inp.setAttribute("aria-label", "이름");
+    tr.querySelector(".memo-pick")!.replaceWith(inp);
+    inp.focus();
+    inp.select();
+    let over = false;
+    const finish = async (save: boolean) => {
+      if (over) return;
+      over = true;
+      const v = inp.value.trim();
+      if (save && v && v !== b.title) {
+        if (boards.some((x) => x.id !== b.id && x.title.trim() === v)) toast(`"${v}"은(는) 이미 있습니다`, true);
+        else {
+          await updateBoard(b.id, { title: v });
+          notifyChanged("all");
+        }
+      }
+      await renderMemos();
+    };
+    inp.addEventListener("click", (e) => e.stopPropagation());
+    inp.addEventListener("blur", () => void finish(true));
+    inp.addEventListener("keydown", (e) => {
+      if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void finish(e.key === "Enter");
+    });
   };
   // 고른 칸: 진행 상태 ↔ 목록 바꾸기, 삭제 (12-24 숨형)
   const bindBoard = (b: Board, count: number) => {
