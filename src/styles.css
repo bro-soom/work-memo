@@ -922,3 +922,6 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .settings details.more summary { font-size: 11.5px; }
 .settings .font-preview { margin-top: 4px; padding: 4px 8px; }
 .settings .row .hk { height: 26px; font-size: 12.5px; }
+.settings .alias-t .pd-add { border: 0; background: none; color: var(--blue); font-size: 11px; padding: 0 0 0 4px; cursor: pointer; }
+.settings .alias-t .pd-add:hover { text-decoration: underline; }
+.settings .alias-t .pd-txt { color: var(--blue); cursor: pointer; border-bottom: 1px dashed currentColor; }

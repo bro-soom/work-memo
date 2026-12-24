@@ -42,7 +42,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { backupDir, backupIfNeeded, deleteBackup, KEEP, lastBackup, listBackups, runBackup, setBackupDir } from "./backup";
 import { deletePeriod, aliasKey, normLender,
-  COLOR_KINDS, colorForKind, colorKind, setColorKind, resetColorKinds, shortLender, autoShort, customShort, setShort, deleteLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate } from "./lender";
+  COLOR_KINDS, colorForKind, colorKind, setColorKind, resetColorKinds, shortLender, autoShort, customShort, setShort, deleteLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate, addPeriod } from "./lender";
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
 import { guideText } from "./guide";
@@ -2704,12 +2704,15 @@ async function renderSettings() {
     await loadAliases();
     const periods = await getDirectPeriods();
     const direct = new Set(directNow());
-    // 담당 기간: 처음부터 지금까지 쭉이면 표시 안 함
+    // 담당 기간: 시작·마지막 날 모두 고칠 수 있음. 시작 빈 칸 = 처음부터, 마지막 날 빈 칸 = 지금도 담당
     const day = (n: string, i: number, k: "from" | "to", v: string) =>
-      `<input type="date" class="pd" data-pd="${esc(n)}" data-pi="${i}" data-pk="${k}" value="${esc(v)}" aria-label="${esc(n)} 담당 ${k === "from" ? "시작일" : "마지막 날"}" />`;
+      `<input type="date" class="pd" data-pd="${esc(n)}" data-pi="${i}" data-pk="${k}" value="${esc(v)}" title="${k === "from" ? "비우면 처음부터" : "비우면 지금도 담당 중"}" aria-label="${esc(n)} 담당 ${k === "from" ? "시작일" : "마지막 날"}" />`;
     const periodHtml = (n: string) =>
       (periods.get(n) ?? [])
-        .map((p, i) => (p.from || p.to ? `<div class="pds">담당 기간 ${p.from ? `${day(n, i, "from", p.from)}<button class="mini" data-pfirst="${esc(n)}" data-pi="${i}" title="시작일 없이 처음부터 담당한 것으로">처음부터</button>` : "처음"} ~ ${p.to ? day(n, i, "to", p.to) : "지금"}${p.to ? `<button class="x" data-pdel="${esc(n)}" data-pi="${i}" title="이 담당 기간 지우기 (이 기간 건도 중개로)" aria-label="${esc(n)} 담당 기간 지우기">×</button>` : ""}</div>` : ""))
+        .map(
+          (p, i) =>
+            `<div class="pds">담당 ${p.from ? `${day(n, i, "from", p.from)}<button class="mini" data-pfirst="${esc(n)}" data-pi="${i}" title="시작일 없이 처음부터 담당한 것으로">처음부터</button>` : `<span class="pd-txt" data-pset="${esc(n)}" data-pi="${i}" data-pk="from" title="눌러서 시작일 정하기">처음부터</span>`} ~ ${p.to ? day(n, i, "to", p.to) : `<span class="pd-txt" data-pset="${esc(n)}" data-pi="${i}" data-pk="to" title="눌러서 마지막 날 정하기 (담당이 끝남)">지금</span>`}${p.to ? `<button class="x" data-pdel="${esc(n)}" data-pi="${i}" title="이 담당 기간 지우기 (이 기간 건도 중개로)" aria-label="${esc(n)} 담당 기간 지우기">×</button>` : ""}</div>`,
+        )
         .join("");
     const rows = await listAliases();
     const byName = new Map<string, string[]>();
@@ -2723,7 +2726,7 @@ async function renderSettings() {
             (n) =>
               `<tr><td><span class="lname" data-rename="${esc(n)}" title="눌러서 이름 바꾸기">${esc(n)}</span></td>
               <td><input class="short-in" data-short="${esc(n)}" value="${esc(customShort(n))}" placeholder="${esc(autoShort(n))}" title="비워 두면 흐린 글씨의 약자를 씁니다" aria-label="${esc(n)} 표시 약자" spellcheck="false" /></td>
-              <td><label class="sw"><input type="checkbox" data-direct="${esc(n)}" ${direct.has(n) ? "checked" : ""}/> ${dealTag(direct.has(n) ? "직접" : "중개")}</label></td>
+              <td><label class="sw"><input type="checkbox" data-direct="${esc(n)}" ${direct.has(n) ? "checked" : ""}/> ${dealTag(direct.has(n) ? "직접" : "중개")}</label><button class="pd-add" data-padd="${esc(n)}" title="예전에 직접 담당했던 기간 넣기">+ 기간</button></td>
               <td class="al-names">${periodHtml(n)}${byName
                 .get(n)!
                 .map((a) => `<span class="alias">${esc(a)}<button class="x" data-del-alias="${esc(a)}" title="이 이름 빼기" aria-label="${esc(a)} 빼기">×</button></span>`)
@@ -2816,6 +2819,49 @@ async function renderSettings() {
         await drawAliases();
       }),
     );
+    // "처음부터"·"지금" 글자를 누르면 날짜 칸으로
+    $$<HTMLElement>("[data-pset]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const inp = document.createElement("input");
+        inp.type = "date";
+        inp.className = "pd";
+        Object.assign(inp.dataset, { pd: el.dataset.pset, pi: el.dataset.pi, pk: el.dataset.pk });
+        el.replaceWith(inp);
+        inp.focus();
+        inp.addEventListener("blur", async () => {
+          if (!inp.value || inp.validity.badInput) return void (await drawAliases());
+          const ok = await setPeriodDate(inp.dataset.pd!, Number(inp.dataset.pi), inp.dataset.pk as "from" | "to", inp.value);
+          toast(ok ? (inp.dataset.pk === "to" ? `${inp.dataset.pd}: ${inp.value}까지 직접, 그 뒤는 중개로 표시합니다` : "담당 기간을 저장했습니다") : "시작일이 마지막 날보다 늦을 수 없습니다", !ok);
+          notifyChanged("all");
+          await drawAliases();
+        });
+      }),
+    );
+    // 지난 담당 기간 넣기
+    $$<HTMLButtonElement>("[data-padd]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const n = b.dataset.padd!;
+        const cell = b.closest("tr")!.querySelector(".al-names")!;
+        if (cell.querySelector(".pd-ask")) return;
+        const f = document.createElement("div");
+        f.className = "pd-ask";
+        f.innerHTML = `<b>지난 담당 기간</b><input type="date" class="pd" data-f="from" title="비우면 처음부터" aria-label="시작일" /> ~ <input type="date" class="pd" data-f="to" aria-label="마지막 날" /><button class="mini" data-a="ok">넣기</button><button class="mini" data-a="no">취소</button>`;
+        cell.prepend(f);
+        f.querySelector<HTMLInputElement>("[data-f=from]")!.focus();
+        f.addEventListener("click", async (e) => {
+          const a = (e.target as HTMLElement).dataset.a;
+          if (!a) return;
+          if (a === "ok") {
+            const v = (k: string) => f.querySelector<HTMLInputElement>(`[data-f=${k}]`)!.value;
+            const why = await addPeriod(n, v("from"), v("to"));
+            if (why) return toast(why, true);
+            notifyChanged("all");
+            toast(`${n}: ${v("from") || "처음"} ~ ${v("to")} 접수 건을 직접으로 표시합니다`);
+          }
+          await drawAliases();
+        });
+      }),
+    );
     $$<HTMLButtonElement>("[data-pdel]").forEach((b) =>
       b.addEventListener("click", async () => {
         await deletePeriod(b.dataset.pdel!, Number(b.dataset.pi));
@@ -2829,6 +2875,7 @@ async function renderSettings() {
         if (inp.value === inp.defaultValue || inp.validity.badInput) return;
         const ok = await setPeriodDate(inp.dataset.pd!, Number(inp.dataset.pi), inp.dataset.pk as "from" | "to", inp.value);
         toast(ok ? "담당 기간을 저장했습니다" : "시작일이 마지막 날보다 늦을 수 없습니다", !ok);
+        if (ok) notifyChanged("all");
         await drawAliases();
       }),
     );
