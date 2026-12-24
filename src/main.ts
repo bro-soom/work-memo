@@ -1889,6 +1889,76 @@ async function renderMemos() {
   for (const [k, list] of groups) for (const { note } of list) note.customer_id != null ? custKey.set(note.customer_id, k) : noteKey.set(note.id, k);
   const keyOf = (n: { id: number; customer_id: number | null }) =>
     (n.customer_id != null ? custKey.get(n.customer_id) : undefined) ?? noteKey.get(n.id) ?? "etc";
+  /** 오른쪽 메모 줄: Ctrl+클릭·Shift+클릭으로 여러 개 고르고, 우클릭 메뉴로 띄우기·칸 옮기기·칸에서 빼기·삭제 (12-24 숨형) */
+  const bindMemoMenu = (box: HTMLElement) => {
+    const rows = $$<HTMLElement>("[data-row-note]", box);
+    let anchor = -1;
+    rows.forEach((tr, i) =>
+      tr.addEventListener("click", (e) => {
+        if (!(e.ctrlKey || e.shiftKey || e.metaKey) || (e.target as HTMLElement).closest("button, select")) return;
+        e.preventDefault();
+        getSelection()?.removeAllRanges();
+        if (e.shiftKey && anchor >= 0) {
+          const [a, b] = anchor < i ? [anchor, i] : [i, anchor];
+          rows.forEach((x, j) => x.classList.toggle("picked", j >= a && j <= b));
+        } else {
+          tr.classList.toggle("picked");
+          anchor = i;
+        }
+      }),
+    );
+    rows.forEach((tr) =>
+      tr.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        if (!tr.classList.contains("picked")) {
+          rows.forEach((x) => x.classList.remove("picked"));
+          tr.classList.add("picked");
+        }
+        const ids = rows.filter((x) => x.classList.contains("picked")).map((x) => Number(x.dataset.rowNote));
+        const many = ids.length > 1;
+        const n = many ? ` (${ids.length}개)` : "";
+        const after = async (msg: string) => {
+          notifyChanged("all");
+          toast(msg);
+          const top = $("#m-list .memo-scroll")?.scrollTop ?? 0;
+          await renderMemos();
+          const sc = $("#m-list .memo-scroll");
+          if (sc) sc.scrollTop = top;
+        };
+        rowMenu(e, [
+          { label: `띄우기${n}`, run: () => Promise.all(ids.map((id) => openNoteWindow(id))) },
+          "-",
+          ...boards.map((b) => ({
+            label: `→ ${b.title}${b.on_dash === 0 ? " (목록)" : ""}(으)로 옮기기${n}`,
+            run: async () => {
+              for (const id of ids) await moveNoteTo(id, b.id);
+              await after(`${ids.length}개를 ${b.title}(으)로 옮겼습니다`);
+            },
+          })),
+          {
+            label: `칸에서 빼기${n}`,
+            run: async () => {
+              for (const id of ids) await moveNote(id, null);
+              await after(`${ids.length}개를 칸에서 뺐습니다`);
+            },
+          },
+          "-",
+          {
+            label: `삭제 (휴지통)${n}`,
+            danger: true,
+            sure: many ? `한 번 더 누르면 ${ids.length}개 삭제` : undefined,
+            run: async () => {
+              for (const id of ids) {
+                await deleteNote(id);
+                notifyChanged("note-deleted", id);
+              }
+              await after(`${ids.length}개를 휴지통으로 옮겼습니다 (아래 휴지통에서 되살리기)`);
+            },
+          },
+        ]);
+      }),
+    );
+  };
   /** 검색 결과: 모든 메모 중 검색어가 든 것. 줄마다 지금 칸을 보여 주고 바로 옮김 (12-24 숨형: 배정 정리) */
   const drawSearch = async () => {
     const q = state.memoQ.trim();
@@ -1937,10 +2007,12 @@ async function renderMemos() {
     );
     $$<HTMLElement>("[data-row-note]", box).forEach((tr) =>
       tr.addEventListener("click", (e) => {
+        if (e.ctrlKey || e.shiftKey || e.metaKey) return; // 여러 개 고르기
         if ((e.target as HTMLElement).closest("button, select") || String(getSelection())) return;
         void openNoteWindow(Number(tr.dataset.rowNote));
       }),
     );
+    bindMemoMenu(box);
     $$<HTMLSelectElement>("[data-move-note]", box).forEach((sel) =>
       sel.addEventListener("change", async () => {
         const id = Number(sel.dataset.moveNote);
@@ -1995,6 +2067,7 @@ async function renderMemos() {
     // 제목(줄) 아무 데나 눌러도 메모가 뜸 (12-24 숨형)
     $$<HTMLElement>("[data-row-note]", box).forEach((tr) =>
       tr.addEventListener("click", (e) => {
+        if (e.ctrlKey || e.shiftKey || e.metaKey) return; // 여러 개 고르기
         if ((e.target as HTMLElement).closest("button") || String(getSelection())) return; // 글자를 끌어 고르는 중이면 열지 않음
         void openNoteWindow(Number(tr.dataset.rowNote));
       }),
@@ -2002,6 +2075,7 @@ async function renderMemos() {
     $$<HTMLButtonElement>("[data-cust]", box).forEach((b) =>
       b.addEventListener("click", () => go({ kind: "detail", id: Number(b.dataset.cust) })),
     );
+    bindMemoMenu(box);
     if (state.memoSel === "none") bindSort();
     if (picked) bindBoard(picked, rows.length);
   };
