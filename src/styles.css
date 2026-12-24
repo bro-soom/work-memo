@@ -964,3 +964,6 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .memos .memo-q:focus { outline: 2px solid var(--blue); outline-offset: -1px; background: #fff; }
 .memo-scroll .where { width: 150px; }
 .memo-scroll .memo-move { width: 100%; height: 24px; font-size: 12px; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+
+/* 스티커 메모 탭: Ctrl·Shift+클릭으로 고른 줄 (12-24 숨형) */
+.memo-scroll tr.picked td { background: #dbe7ff; }
