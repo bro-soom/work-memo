@@ -79,6 +79,8 @@ import {
   dashSorted,
   deleteBoard,
   whyKeepStatus,
+  moveCustomer,
+  placeNote,
   type Board,
   syncStatuses,
 } from "./notes-db";
@@ -288,7 +290,7 @@ document.addEventListener("pointermove", (e) => {
 
 /** 지금 화면을 다시 그리면 하던 일이 끊기는지: 끄는 중, 칸에 글을 쓰는 중, 자동 정리 미리보기를 보는 중 */
 function midWork(): boolean {
-  if (holding || document.querySelector("#m-sort-box:not([hidden]), #m-del-box:not([hidden]), #m-add-form:not([hidden])")) return true;
+  if (holding || stageSaving || document.querySelector("#m-sort-box:not([hidden]), #m-del-box:not([hidden]), #m-add-form:not([hidden])")) return true;
   const el = document.activeElement;
   if (!el || !$("#content").contains(el)) return false;
   if (el.matches("[contenteditable='true']")) return true;
@@ -316,6 +318,91 @@ async function refreshView() {
 }
 
 /* ================= 영업 대시보드 ================= */
+
+/** 대시보드에서 옮긴 고객을 아직 저장 중인 수. 여러 명을 빠르게 옮겨도 놓은 순서대로 하나씩 저장하고, 다 끝난 뒤 한 번만 다시 그림 */
+let stageSaving = 0;
+let stageSaves: Promise<unknown> = Promise.resolve();
+function saveStage(cid: number, boardId: number): void {
+  stageSaving++;
+  stageSaves = stageSaves
+    .then(() => moveCustomer(cid, boardId))
+    .catch((err) => toast(`옮기지 못했습니다: ${err instanceof Error ? err.message : String(err)}`, true))
+    .finally(() => {
+      if (!--stageSaving) notifyChanged("all"); // 진행 보드와 이 화면 모두 새로 그림
+    });
+}
+
+/** 진행 중 고객 줄을 끌어 다른 진행 상태로 (12-24 숨형). 관리 창은 브라우저 기본 끌기가 막혀 있어 마우스 움직임으로 직접 처리.
+ *  끄는 동안 화면이 다시 그려져도 되게, 놓을 때 그 자리의 칸을 새로 찾음 */
+function dragStages(root: HTMLElement): void {
+  root.addEventListener("pointerdown", (e) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>(".sit-row");
+    if (!row || e.button !== 0 || e.pointerType === "touch") return;
+    const cid = Number(row.dataset.open);
+    const from = row.closest<HTMLElement>("[data-stage]")!.dataset.stage!;
+    let ghost: HTMLElement | null = null;
+    const over = (ev: PointerEvent) => document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-stage]") ?? null;
+    const mark = (el: HTMLElement | null) => $$<HTMLElement>("[data-stage].drop-on").concat(el ?? []).forEach((s) => s.classList.toggle("drop-on", s === el));
+    const move = (ev: PointerEvent) => {
+      if (!ghost) {
+        if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return; // 그냥 누른 것
+        ghost = document.createElement("div");
+        ghost.className = "stage-ghost";
+        ghost.textContent = row.querySelector("b")!.textContent;
+        document.body.append(ghost);
+        document.body.classList.add("row-dragging");
+        row.classList.add("lifted");
+      }
+      ghost.style.transform = `translate(${ev.clientX + 10}px, ${ev.clientY + 8}px)`;
+      const to = over(ev);
+      mark(to && to.dataset.stage !== from ? to : null);
+    };
+    const stop = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", stop);
+      document.removeEventListener("keydown", esc, true);
+      window.removeEventListener("blur", stop);
+      if (!ghost) return;
+      ghost.remove();
+      document.body.classList.remove("row-dragging");
+      $$<HTMLElement>(".sit-row.lifted").forEach((r) => r.classList.remove("lifted"));
+      mark(null);
+      // 끌고 난 뒤의 누름으로 고객 화면이 열리지 않게
+      const eat = (ev: Event) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+      };
+      window.addEventListener("click", eat, { capture: true, once: true });
+      window.addEventListener("pointerdown", () => window.removeEventListener("click", eat, true), { capture: true, once: true });
+    };
+    const esc = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape" || !ghost) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      stop();
+    };
+    const up = (ev: PointerEvent) => {
+      const to = ghost ? over(ev) : null;
+      stop();
+      if (!to || to.dataset.stage === from) return;
+      // 저장을 기다리지 않고 바로 옮겨 보임 (순서·합계는 저장 뒤 다시 그릴 때 맞춤)
+      const now = $$<HTMLElement>(".sit-row").find((r) => Number(r.dataset.open) === cid);
+      const old = now?.closest<HTMLElement>("[data-stage]");
+      if (now && old && old !== to) {
+        $(".stage-body .empty", to)?.remove();
+        $(".stage-body", to).prepend(now);
+        for (const s of [old, to]) $(".stage-n", s).textContent = String($$(".sit-row", s).length);
+      }
+      saveStage(cid, Number(to.dataset.stage));
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", stop);
+    document.addEventListener("keydown", esc, true);
+    window.addEventListener("blur", stop);
+  });
+}
 
 async function renderDash() {
   const [all, rules, foldRaw, colRaw, boards, custBoard, orderRaw, colorsNow] = await Promise.all([
@@ -673,7 +760,7 @@ async function renderDash() {
           } · 7일 안 일정 ${events.length}건 · ${SD.length ? `${esc(SD[LAST].name)}는 이번 달만` : "진행 보드에 칸(목록)이 없습니다"}</span></div>
           ${isOpen("stages") ? `<div class="stages" style="grid-template-columns:${colTpl(stageCols)}">${stages
             .map(
-              (g, i) => `<div class="stage" style="${segStyle(i, LAST)}">${i < LAST ? `<span class="stage-rz" data-rz="${i}" title="끌어서 칸 너비 조절 · 두 번 누르면 같은 너비로"></span>` : ""}<div class="stage-h"><span class="stage-no">${i + 1}</span><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
+              (g, i) => `<div class="stage" data-stage="${SD[i].id}" style="${segStyle(i, LAST)}">${i < LAST ? `<span class="stage-rz" data-rz="${i}" title="끌어서 칸 너비 조절 · 두 번 누르면 같은 너비로"></span>` : ""}<div class="stage-h"><span class="stage-no">${i + 1}</span><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
               <div class="stage-sum"><span>${i === LAST ? "기표" : "진행"}</span><b>${((n) => (n ? eok(n) : "—"))(g.list.reduce((t, c) => t + amtOf(c), 0))}</b></div>
               <div class="stage-body">${
                 g.list.length
@@ -683,7 +770,7 @@ async function renderDash() {
                         const same = c.sub_status.replace(/\s/g, "") === g.label.replace(/\s/g, "");
                         const sub = [c.wrapper || c.referrer, i === LAST || same ? "" : c.sub_status].filter(Boolean).join(" · ");
                         const ev = evOf.get(c.id) ?? [];
-                        return `<a href="#" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c))).replace(/\(.\)$/, "<i>$&</i>")}</span>` : ""}${ev.map(evTag).join("")}${kindOf(c) === "중개" ? dealTag("중개", c.lender, shortLender(normLender(c.lender, aliases))) : ""}${isOwn(noteColors.get(c.id)) ? dealTag("자건", c.lender, kindOf(c) === "직접" ? "" : shortLender(normLender(c.lender, aliases))) : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
+                        return `<a href="#" draggable="false" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c))).replace(/\(.\)$/, "<i>$&</i>")}</span>` : ""}${ev.map(evTag).join("")}${kindOf(c) === "중개" ? dealTag("중개", c.lender, shortLender(normLender(c.lender, aliases))) : ""}${isOwn(noteColors.get(c.id)) ? dealTag("자건", c.lender, kindOf(c) === "직접" ? "" : shortLender(normLender(c.lender, aliases))) : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${esc(sub)}</span></a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`
@@ -884,6 +971,7 @@ async function renderDash() {
   const content = $("#content");
   // 진행 단계 칸 너비: 경계를 끌면 양옆 두 칸만 바뀜, 놓으면 저장. 두 번 누르면 모두 같은 너비
   const stagesEl = $(".stages", content) as HTMLElement | null;
+  if (stagesEl) dragStages(stagesEl);
   $$<HTMLElement>("[data-rz]", content).forEach((h) => {
     h.addEventListener("dblclick", async () => {
       await setSetting("stage_cols", JSON.stringify(ones));
@@ -942,6 +1030,12 @@ async function renderDash() {
     a.addEventListener("click", (e) => {
       e.preventDefault();
       go({ kind: "detail", id: Number(a.dataset.open) });
+    }),
+  );
+  $$<HTMLElement>("[data-open]", content).forEach((a) =>
+    a.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      void customerMenu(e, Number(a.dataset.open));
     }),
   );
   // 색 확인: 글에 맞는 색으로 바꾸기 / 색 그대로 두기 (같은 조합은 다시 묻지 않음)
@@ -1251,6 +1345,97 @@ function closeOutside(m: HTMLElement): void {
   };
   types.forEach((t) => window.addEventListener(t, close, true));
   window.addEventListener("blur", drop); // 바탕화면·다른 프로그램을 눌렀을 때
+}
+
+type RowMenuItem = "-" | { label: string; run: () => unknown; danger?: boolean; /** 있으면 한 번 더 눌러야 실행 (그때 보일 글) */ sure?: string };
+/** 관리 창의 촘촘한 우클릭 메뉴. color가 있으면 맨 위에 색 한 줄 */
+function rowMenu(e: MouseEvent, items: RowMenuItem[], color?: { now: string; pick: (k: string) => unknown }): void {
+  document.querySelector(".col-menu")?.remove();
+  const m = document.createElement("div");
+  m.className = "col-menu row-menu";
+  m.innerHTML =
+    (color
+      ? `<div class="colors">${Object.entries(COLORS)
+          .map(([k, c]) => `<button class="swatch${k === color.now ? " on" : ""}" data-color="${k}" title="${esc(colorLabel(k))}" aria-label="${esc(colorLabel(k))}" style="background:${c.bar}"></button>`)
+          .join("")}</div>`
+      : "") + items.map((it, i) => (it === "-" ? "<hr>" : `<button data-i="${i}"${it.danger ? ` class="danger"` : ""}>${esc(it.label)}</button>`)).join("");
+  document.body.appendChild(m);
+  m.style.left = Math.max(2, Math.min(e.clientX, window.innerWidth - m.offsetWidth - 2)) + "px";
+  m.style.top = Math.max(2, Math.min(e.clientY, window.innerHeight - m.offsetHeight - 2)) + "px";
+  m.addEventListener("contextmenu", (ev) => ev.preventDefault());
+  closeOutside(m);
+  m.addEventListener("click", async (ev) => {
+    const t = (ev.target as HTMLElement).closest<HTMLButtonElement>("button");
+    if (!t) return;
+    const it = t.dataset.i ? items[Number(t.dataset.i)] : null;
+    if (it && it !== "-" && it.sure && !t.dataset.armed) {
+      t.dataset.armed = "1";
+      t.textContent = it.sure;
+      return;
+    }
+    m.remove();
+    try {
+      if (t.dataset.color) await color!.pick(t.dataset.color);
+      else if (it && it !== "-") await it.run();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), true);
+    }
+  });
+}
+
+/** 대시보드 고객 우클릭 메뉴 (12-24 숨형): 진행 보드의 고객 메뉴와 같은 기능 + 고객 정보·서류 폴더 */
+async function customerMenu(e: MouseEvent, cid: number): Promise<void> {
+  const [c, note, newest, raw, order] = await Promise.all([getCustomer(cid), placeNote(cid), noteOfCustomer(cid), listBoards(), getSetting("dash_order")]);
+  if (!c) return;
+  // 진행 상태 먼저, 그다음 목록
+  const boards = dashSorted(raw, order).sort((a, b) => (b.on_dash !== 0 ? 1 : 0) - (a.on_dash !== 0 ? 1 : 0));
+  const items: RowMenuItem[] = [
+    { label: "고객 정보 열기", run: () => go({ kind: "detail", id: cid }) },
+    ...(note ? [{ label: "스티커로 띄우기", run: () => openNoteWindow(note.id) }] : []),
+    {
+      label: "서류 폴더 열기",
+      run: async () => {
+        const path = (await locateFolder(c)) || (canAutoCreate(c) ? await createFolder(c) : "");
+        if (!path) return toast("연결된 폴더가 없습니다. 고객 정보의 '서류 폴더'에서 새로 만들 수 있습니다", true);
+        await invoke("open_folder", { path });
+      },
+    },
+  ];
+  if (note) {
+    items.push("-", ...boards.filter((b) => b.id !== note.board_id).map((b) => ({ label: `→ ${b.title}(으)로 옮기기`, run: () => saveStage(cid, b.id) })), "-");
+    if (note.board_id != null)
+      items.push({
+        label: "보드에서 빼기",
+        run: async () => {
+          await moveNote(note.id, null);
+          notifyChanged("all");
+        },
+      });
+    items.push({
+      label: "메모 삭제",
+      danger: true,
+      sure: "한 번 더 누르면 삭제 (휴지통 30일)",
+      run: async () => {
+        await deleteNote(note.id);
+        notifyChanged("note-deleted", note.id);
+        notifyChanged("all");
+        toast(`${c.name} 메모를 휴지통으로 옮겼습니다 (고객 정보는 그대로)`);
+      },
+    });
+  }
+  rowMenu(
+    e,
+    items,
+    newest
+      ? {
+          now: newest.color,
+          pick: async (k) => {
+            await updateNote(newest.id, { color: k });
+            notifyChanged("note", newest.id);
+          },
+        }
+      : undefined,
+  );
 }
 
 /** 머리글 우클릭 메뉴: 체크된 칸만 표에 띄움. 여러 칸을 이어서 고를 수 있게 바깥을 누르거나 ESC로 닫음 */
@@ -1696,29 +1881,23 @@ async function renderMemos() {
       const b = boards.find((x) => String(x.id) === tr.dataset.msel);
       if (!b) return; // 상태 없음·일반 메모는 바꿀 것이 없음
       tr.querySelector<HTMLButtonElement>(".memo-pick")!.click(); // 어느 줄의 메뉴인지 보이고, 삭제 안내도 그 줄 것으로
-      document.querySelector(".col-menu")?.remove();
-      const m = document.createElement("div");
-      m.className = "col-menu row-menu";
-      m.innerHTML =
-        `<div class="colors">${Object.entries(COLORS)
-          .map(([k, c]) => `<button class="swatch${k === b.color ? " on" : ""}" data-color="${k}" title="${esc(colorLabel(k))}" aria-label="${esc(colorLabel(k))}" style="background:${c.bar}"></button>`)
-          .join("")}</div>` +
-        `<button data-do="name">이름 바꾸기</button><button data-do="turn">${b.on_dash !== 0 ? "진행 상태와 관계없는 목록으로" : "진행 상태로 바꾸기"}</button><hr><button data-do="del" class="danger">삭제 (메모는 남음)</button>`;
-      document.body.appendChild(m);
-      m.style.left = Math.max(2, Math.min(e.clientX, window.innerWidth - m.offsetWidth - 2)) + "px";
-      m.style.top = Math.max(2, Math.min(e.clientY, window.innerHeight - m.offsetHeight - 2)) + "px";
-      m.addEventListener("contextmenu", (ev) => ev.preventDefault());
-      closeOutside(m);
-      m.addEventListener("click", async (ev) => {
-        const t = (ev.target as HTMLElement).closest<HTMLButtonElement>("button");
-        if (!t) return;
-        m.remove();
-        if (t.dataset.do === "name") return renameRow(tr, b);
-        if (t.dataset.do) return $(t.dataset.do === "turn" ? "#m-turn" : "#m-del").click();
-        await updateBoard(b.id, { color: t.dataset.color! });
-        notifyChanged("board", b.id);
-        await renderMemos();
-      });
+      rowMenu(
+        e,
+        [
+          { label: "이름 바꾸기", run: () => renameRow(tr, b) },
+          { label: b.on_dash !== 0 ? "진행 상태와 관계없는 목록으로" : "진행 상태로 바꾸기", run: () => $("#m-turn").click() },
+          "-",
+          { label: "삭제 (메모는 남음)", danger: true, run: () => $("#m-del").click() },
+        ],
+        {
+          now: b.color,
+          pick: async (k) => {
+            await updateBoard(b.id, { color: k });
+            notifyChanged("board", b.id);
+            await renderMemos();
+          },
+        },
+      );
     }),
   );
   /** 이름을 그 자리에서 고침. Enter·다른 곳 누르기 = 저장, ESC = 그대로 */
