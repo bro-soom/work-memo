@@ -409,6 +409,26 @@ export async function moveNote(noteId: number, boardId: number | null, beforeId?
   await syncNote(noteId);
 }
 
+/** 대시보드가 이 고객의 자리로 보는 메모 (customerBoards와 같은 기준). 보드에 없으면 가장 새 메모 */
+export async function placeNote(cid: number): Promise<Note | null> {
+  const r = await db().select<Note[]>(
+    "SELECT * FROM notes WHERE customer_id = $1 AND board_id IS NOT NULL ORDER BY updated_at DESC, id DESC LIMIT 1",
+    [cid],
+  );
+  return r[0] ?? (await noteOfCustomer(cid));
+}
+
+/** 영업 대시보드에서 고객을 다른 진행 상태·목록으로 옮김 (12-24 숨형). 진행 보드에서 메모를 옮기는 것과 같음 */
+export async function moveCustomer(cid: number, boardId: number): Promise<void> {
+  const n = await placeNote(cid);
+  if (!n) throw new Error("이 고객의 메모가 없습니다");
+  await moveNote(n.id, boardId);
+  // 보드에 없는 더 새 메모가 있는 고객은 syncNote가 상태를 바꾸지 않으므로 여기서 맞춤
+  const [b, c] = [await getBoard(boardId), await getCustomer(cid)];
+  if (b?.status && c && c.status !== b.status)
+    await updateCustomer(cid, { status: b.status, sub_status: b.title, report_text: "", changed_at: today() });
+}
+
 /* ---------- 메모 → 고객 정보 자동 정리 ---------- */
 
 /** 견적: 메모에 견적이 있으면 메모 기준으로 다시 만듦. 돌려주는 값: 바뀌었는지 */
