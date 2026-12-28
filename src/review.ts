@@ -131,9 +131,9 @@ function readKb(lines: string[]): { kb: number; low: number; say: string } {
   for (const raw of lines) {
     const l = raw.trim();
     if (/^KB/i.test(l)) {
-      const lowM = l.match(new RegExp(String.raw`하한가?\s*[:：]?\s*(${AMT})`));
+      const lowM = l.match(new RegExp(String.raw`(?:하한가?|KB\s*(?:시세\s*)?\(?하\)?)\s*[:：]?\s*(${AMT})`, "i"));
       if (lowM && !low) low = toMan(lowM[1]);
-      const m = l.match(new RegExp(String.raw`^KB\s*(?:부동산\s*)?(?:일반가|시세)?\s*[:：]?\s*(${AMT})`, "i"));
+      const m = l.match(new RegExp(String.raw`^KB\s*(?:부동산\s*)?(?:시세\s*)?(?:일반가?|\(?일\)?)?\s*[:：]?\s*(${AMT})`, "i"));
       if (m && !kb) kb = toMan(m[1]);
     }
     if (!say && /하한가/.test(l) && !/테크/.test(l)) say = l;
