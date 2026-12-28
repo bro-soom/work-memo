@@ -5,7 +5,8 @@ import { getCurrentWindow, LogicalSize, LogicalPosition, PhysicalPosition } from
 import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { planDate } from "./report";
+import { isLate, planDate } from "./report";
+import { today } from "./types";
 import { normalizeScheduleText, mdLabel } from "./schedule";
 import { canAutoCreate, createFolder, folderName, locateFolder } from "./folders";
 import { openDb, loadStatuses, getCustomer, getSetting, setSetting, allCustomers, allQuotes } from "./db";
@@ -1148,7 +1149,7 @@ async function kanbanView(only = 0) {
             const amt = cu ? customerAmount(cu, quotes.get(cu.id) ?? [], aliases) : 0;
             const amtText = amt.toLocaleString("ko-KR");
             const right = date
-              ? `<span class="kb-r day" title="${amt ? `진행금액 ${amtText}만원` : ""}">${mdLabel(date)}</span>`
+              ? `<span class="kb-r day${isLate(date, today()) ? " late" : ""}" title="${isLate(date, today()) ? "예정일 지남 · " : ""}${amt ? `진행금액 ${amtText}만원` : ""}">${mdLabel(date)}</span>`
               : amt
                 ? `<span class="kb-r">${amtText}</span>`
                 : "";

@@ -16,6 +16,9 @@ export function planDate(boardTitle: string, n: { body: string; updated_at: stri
   return line || parseNote(n.body).history.map((h) => stepDate(h, kind)).filter(Boolean).sort().pop() || "";
 }
 
+/** 예정일이 오늘보다 앞이면 지난 날짜 (보드·아침 보고에서 빨갛게) */
+export const isLate = (date: string, now: string) => !!date && date < now;
+
 /** 고객 id → 예정일 (자서·기표 예정 칸의 고객만) */
 export type PlanDates = Map<number, string>;
 
