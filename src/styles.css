@@ -967,3 +967,11 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 
 /* 스티커 메모 탭: Ctrl·Shift+클릭으로 고른 줄 (12-24 숨형) */
 .memo-scroll tr.picked td { background: #dbe7ff; }
+
+/* 고객 합치기 (12-28 숨형) */
+.merge-box { margin: 8px 16px 0; background: #fff; border: 1px solid var(--blue); border-radius: 8px; padding: 8px 12px; max-height: 320px; overflow: auto; }
+.merge-box .mh { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.merge-box .mh .grow { flex: 1; }
+.merge-box #merge-q { height: 26px; width: 200px; border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; }
+.merge-box .t { table-layout: fixed; width: 100%; }
+.merge-box .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

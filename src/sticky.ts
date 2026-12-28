@@ -82,6 +82,9 @@ function applyColor(key: string) {
   document.body.style.setProperty("--row", c.row);
 }
 
+/** 바로 줄여 둔 스티커의 원래 높이 (줄여 둔 동안에도 저장은 원래 높이로) */
+let rolledFrom: number | null = null;
+
 /** 창을 옮기거나 크기를 바꾸면 위치를 저장 (다음에 같은 자리에 열림) */
 function rememberGeometry(save: (g: { x: number; y: number; w: number; h: number }) => Promise<void>) {
   let t: number | undefined;
@@ -92,7 +95,7 @@ function rememberGeometry(save: (g: { x: number; y: number; w: number; h: number
       const f = await win.scaleFactor();
       const p = (await win.outerPosition()).toLogical(f);
       const s = (await win.innerSize()).toLogical(f);
-      await save({ x: Math.round(p.x), y: Math.round(p.y), w: Math.round(s.width), h: Math.round(s.height) });
+      await save({ x: Math.round(p.x), y: Math.round(p.y), w: Math.round(s.width), h: Math.round(rolledFrom ?? s.height) });
     }, 400);
   };
   win.onMoved(run);
@@ -454,6 +457,38 @@ async function noteView(id: number) {
     </div>`;
   const ta = document.querySelector<HTMLTextAreaElement>("#body")!;
   const rec = document.querySelector<HTMLSpanElement>("#rec")!;
+  // 제목줄 두 번 누르기 = 제목줄만 남게 '바'로 줄이기 ↔ 원래 크기 (12-28 숨형)
+  const bar = document.querySelector<HTMLElement>(".bar")!;
+  const roll = async () => {
+    const f = await win.scaleFactor();
+    const sz = (await win.innerSize()).toLogical(f);
+    if (rolledFrom == null) {
+      rolledFrom = Math.round(sz.height);
+      document.body.classList.add("rolled");
+      const h = Math.ceil(bar.getBoundingClientRect().height) + 2; // 테두리
+      await win.setMinSize(new LogicalSize(220, h)).catch(() => {});
+      await win.setSize(new LogicalSize(Math.round(sz.width), h)).catch(() => {});
+    } else {
+      const h = rolledFrom;
+      rolledFrom = null;
+      document.body.classList.remove("rolled");
+      await win.setSize(new LogicalSize(Math.round(sz.width), Math.max(140, h))).catch(() => {});
+      await win.setMinSize(new LogicalSize(220, 140)).catch(() => {});
+      ta.focus();
+    }
+  };
+  // 끌기 영역은 창이 마우스를 가져가서 dblclick이 안 올 수 있음 → 두 번째 누르기(detail 2)로 알아봄
+  bar.addEventListener(
+    "mousedown",
+    (e) => {
+      const t = e.target as HTMLElement;
+      if (e.button !== 0 || e.detail !== 2 || !t.hasAttribute("data-tauri-drag-region")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void roll();
+    },
+    true,
+  );
   const dateEl = document.querySelector<HTMLSpanElement>("#date")!;
   const whoEl = document.querySelector<HTMLSpanElement>("#who")!;
   // 제목줄에 고객 이름 (고객 메모가 아니면 비움)

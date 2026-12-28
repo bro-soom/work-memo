@@ -1,7 +1,7 @@
 /* 스티커 메모·목록 메모 저장과, 메모 → 고객 정보 자동 정리 */
-import { trashNote } from "./trash";
+import { trashNote, trashCustomer } from "./trash";
 import { getDb, getSetting, setSetting, loadStatuses, getCustomer, insertCustomer, updateCustomer, listQuotes, listHistory } from "./db";
-import { parseNote, firstLine } from "./parse";
+import { parseNote, firstLine, notLender } from "./parse";
 import type { Parsed } from "./parse";
 import type { Customer } from "./types";
 import { DEFAULT_COLOR_KINDS, colorForKind, colorKind, dealDate, dealKind, loadAliases, normLender, pickLender } from "./lender";
@@ -502,6 +502,32 @@ export async function moveNoteTo(noteId: number, boardId: number): Promise<void>
     await updateCustomer(cid, { status: b.status, sub_status: b.title, report_text: "", changed_at: today() });
 }
 
+/** 같은 고객인데 따로 생긴 두 고객을 하나로 (12-28 숨형). dropId의 메모·이력·서류 기록을 keepId로 옮기고,
+ *  keepId에 비어 있는 칸은 dropId 값으로 채우고, 특이사항은 이어 붙임. dropId는 휴지통으로(30일 되살리기).
+ *  그 뒤 가장 새 메모로 고객 정보를 다시 읽음. 같은 고객으로 묶인 메모는 다시 갈라지지 않음(syncNote는 연결된 고객을 그대로 씀) */
+export async function mergeCustomers(keepId: number, dropId: number): Promise<void> {
+  if (keepId === dropId) throw new Error("같은 고객입니다");
+  const [keep, drop] = [await getCustomer(keepId), await getCustomer(dropId)];
+  if (!keep || !drop) throw new Error("고객을 찾을 수 없습니다");
+  await db().execute("UPDATE notes SET customer_id = $1 WHERE customer_id = $2", [keepId, dropId]);
+  await db().execute("UPDATE history SET customer_id = $1 WHERE customer_id = $2", [keepId, dropId]);
+  await db().execute("UPDATE doc_files SET customer_id = $1 WHERE customer_id = $2", [keepId, dropId]);
+  await db().execute("UPDATE folder_moves SET customer_id = $1 WHERE customer_id = $2", [keepId, dropId]);
+  const patch: Record<string, unknown> = {};
+  const skip = new Set(["id", "created_at", "updated_at", "remark", "manual", "memo"]);
+  for (const [k, v] of Object.entries(drop)) {
+    if (skip.has(k) || typeof v !== "string" || !v.trim()) continue;
+    if (typeof (keep as unknown as Record<string, unknown>)[k] === "string" && !String((keep as unknown as Record<string, unknown>)[k]).trim()) patch[k] = v;
+  }
+  const r1 = (keep.remark || "").trim();
+  const r2 = (drop.remark || "").trim();
+  if (r2 && !r1.includes(r2)) patch.remark = r1 ? `${r1}\n${r2}` : r2;
+  if (Object.keys(patch).length) await updateCustomer(keepId, patch as Partial<Customer>);
+  await trashCustomer(dropId); // 메모·이력을 옮긴 뒤라 고객 칸만 휴지통으로 (견적은 메모에서 다시 만듦)
+  const newest = await db().select<{ id: number }[]>("SELECT MAX(id) AS id FROM notes WHERE customer_id = $1", [keepId]);
+  if (newest[0]?.id != null) await syncNote(newest[0].id);
+}
+
 /** 스티커 메모 검색 (12-24 숨형): 띄어 쓴 낱말이 모두 든 메모. 숫자만 쓴 낱말은 하이픈·띄어쓰기를 빼고 비교(전화번호) */
 export function noteMatches(body: string, q: string): boolean {
   const low = body.toLowerCase();
@@ -794,6 +820,12 @@ export async function refreshLenders(): Promise<number> {
   for (const r of rows) {
     if (manualKeys(r).has("lender")) continue; // 직접 고친 금융사는 그대로
     const l = pickLender(parseNote(r.body), aliases);
+    // 예전에 "변경" 같은 낱말을 금융사로 잘못 읽어 둔 것은 지움 (12-28 숨형)
+    if (!l && r.lender && notLender(r.lender)) {
+      await db().execute("UPDATE customers SET lender = '' WHERE id = $1", [r.cid]);
+      changed++;
+      continue;
+    }
     if (l && l !== r.lender) {
       await db().execute("UPDATE customers SET lender = $1 WHERE id = $2", [l, r.cid]);
       changed++;

@@ -99,6 +99,11 @@ const TODO_MARKS = "□☐";
 /** 견적 줄 모양: "2순위 80% 4,900 …". 앞에 ▣·□ 표시가 있어도 됨 */
 const QUOTE_LINE = new RegExp(`^(?:[${DONE_MARKS}${TODO_MARKS}]\\s*)?(?:선순위|후순위|[1-9]\\s*순위).*\\d\\s*%`);
 /** 금융사까지 한 줄에 쓴 견적: "OK저축 : 4순위 65%이하 9,900 / 7.83%" */
+/** "변경>", "조건 변경 : …%"처럼 금융사가 아닌 낱말은 금융사 묶음으로 읽지 않음 (12-28 숨형) */
+const NOT_LENDER = /변경|조건|참고|메모|특이|확인|요청|결과|상태|진행|서류|주의|비고|기타|내용|문의|안내|정리|예정|완료/;
+export function notLender(name: string): boolean {
+  return NOT_LENDER.test(name.replace(/\s+/g, ""));
+}
 const INLINE_QUOTE = new RegExp(`^(?:[${DONE_MARKS}${TODO_MARKS}]\\s*)?([가-힣A-Za-z][가-힣A-Za-z0-9 ]{0,19}?)\\s*:\\s*((?:선순위|후순위|[1-9]\\s*순위).*\\d\\s*%.*)$`);
 
 function empty(): Parsed {
@@ -295,7 +300,8 @@ export function parseNote(body: string, base = new Date()): Parsed {
     }
 
     // 한 줄에 금융사와 견적을 같이 쓴 줄: "□ OK저축 : 4순위 65%이하 9,900 / 7.83%"
-    const one = red ? null : line.match(INLINE_QUOTE);
+    const oneM = red ? null : line.match(INLINE_QUOTE);
+    const one = oneM && !notLender(oneM[1]) ? oneM : null;
     if (one) {
       lender = lastLender = one[1].trim();
       seenLender = true;
@@ -343,9 +349,10 @@ export function parseNote(body: string, base = new Date()): Parsed {
     }
 
     // 금융사 묶음 시작: "BNK캐피탈>". 뒤에 설명을 붙인 "BNK캐피탈>하한가적용"이나 상품을 붙인 "iM캐피탈 (아파트론)>"은 바로 아래가 견적 줄일 때만
-    const lenderM =
+    const lenderHit =
       line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>\s*$/) ??
       (QUOTE_LINE.test((lines[i + 1] ?? "").trim()) ? line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*(?:\([^)]*\)\s*)?>[^>%]*$/) : null);
+    const lenderM = lenderHit && !notLender(lenderHit[1]) ? lenderHit : null;
     if (lenderM && /^기존?\s*대출$/.test(lenderM[1].trim())) {
       // "기대출>" 묶음은 견적이 아니라 기존 대출
       lender = "";

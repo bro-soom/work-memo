@@ -2,7 +2,7 @@
  * 칸 사이나 칸 아래 빈 곳에 놓아도 가까운 칸으로 붙음 */
 
 const SIDE = 40; // 칸 옆으로 이만큼(px)까지 붙음
-const BELOW = 160; // 칸 아래로 이만큼까지 붙음 (칸 길이가 고객 수만큼이라서)
+const BELOW = 24; // 칸 아래로는 줄 하나만큼 가까이 와야 붙음 (12-28 숨형: 160은 너무 멀리서도 붙음)
 const SLIDE_MS = 110;
 
 export interface Spot {
