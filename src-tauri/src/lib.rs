@@ -450,6 +450,12 @@ fn migrations() -> Vec<Migration> {
         description: "auto_list",
         sql: include_str!("../migrations/015_auto_list.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 16,
+        description: "note_title",
+        sql: include_str!("../migrations/016_note_title.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 

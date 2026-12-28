@@ -1067,7 +1067,7 @@ async function kanbanView(only = 0) {
   // → 그동안과 옮긴 것을 저장하는 동안에는 그리지 않고, 끝난 뒤 한 번에 그림
   let pressed = false; // 줄·칸 머리를 누르고 있거나 끄는 중
   let saving = 0; // 아직 저장 중인 옮기기 수
-  const busy = () => pressed || saving > 0 || !!colsEl.querySelector('.kb-new, .kb-autoin, [contenteditable="true"]');
+  const busy = () => pressed || saving > 0 || !!colsEl.querySelector('.kb-new, .kb-autoin, .kb-titlein, [contenteditable="true"]');
   let drawing = 0;
   async function render() {
     const my = ++drawing;
@@ -1096,7 +1096,7 @@ async function kanbanView(only = 0) {
           .map((n) => {
             const cu = n.customer_id ? custs.get(n.customer_id) : undefined;
             const p = parseNote(n.body);
-            const name = (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
+            const name = (n.title || "").trim() || (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
             const kind = cu ? kindWithColor(cu, n.color) : "";
             // 내 담당이 아닌 금융사면 이름표. 자건(빨강)도 다른 금융사로 진행했으면 표시
             const who = kind || "자건";
@@ -1323,6 +1323,42 @@ async function kanbanView(only = 0) {
     ]);
   }
 
+  /** 보드 줄 제목 정하기 (12-28 숨형): 줄 자리에 입력 칸. Enter·다른 곳 누르기 = 저장, ESC = 그대로, 비우면 자동(고객 이름·첫 줄) */
+  async function editRowTitle(li: HTMLElement, nid: number) {
+    const row = li.querySelector<HTMLElement>(".kb-row");
+    if (!row || li.querySelector(".kb-titlein")) return;
+    const cur = (await getNote(nid))?.title ?? "";
+    const inp = document.createElement("input");
+    inp.className = "kb-titlein";
+    inp.value = cur || (li.querySelector(".kb-name")?.textContent ?? "");
+    inp.placeholder = "보드에 보일 제목 · 비우면 자동(고객 이름·첫 줄)";
+    li.appendChild(inp);
+    inp.focus();
+    inp.select();
+    let done = false;
+    const save = async (ok: boolean) => {
+      if (done) return;
+      done = true;
+      const auto = !cur && inp.value.trim() === (li.querySelector(".kb-name")?.textContent ?? "").trim();
+      const v = auto ? "" : inp.value.trim();
+      inp.remove();
+      if (!ok || v === cur) return rerender();
+      await updateNote(nid, { title: v });
+      notifyChanged("all");
+      toast(v ? "제목을 정했습니다" : "제목을 자동으로 되돌렸습니다");
+    };
+    inp.addEventListener("mousedown", (e) => e.stopPropagation());
+    inp.addEventListener("click", (e) => e.stopPropagation());
+    inp.addEventListener("dblclick", (e) => e.stopPropagation());
+    inp.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      e.stopPropagation();
+      if (e.key === "Enter") void save(true);
+      if (e.key === "Escape") void save(false);
+    });
+    inp.addEventListener("blur", () => void save(true));
+  }
+
   /** 자동 모으기 글자 정하기: 칸 제목 자리에 입력 칸. 비우면 끔 */
   function editAutoKw(col: HTMLElement, cur: string) {
     const bid = Number(col.dataset.bid);
@@ -1490,6 +1526,7 @@ async function kanbanView(only = 0) {
           },
         },
       ],
+      { label: "제목 정하기…", run: () => editRowTitle(li, nid) },
       ...(boards.length ? (["-"] as const) : []),
       ...boards.map((b) => ({
         label: `→ ${b.title}(으)로 옮기기`,

@@ -550,3 +550,7 @@ body.sticky.kanban > #app > .bar { display: none; }
 
 /* 스티커 창을 진행 보드 칸 위로 끄는 동안 반투명 (창 바탕이 투명이라 뒤의 보드가 보임) */
 body.sticky.drag-over-board { opacity: 0.5; }
+
+/* 보드 줄 제목 정하기 (12-28 숨형) */
+.kb-list li { position: relative; }
+.kb-list li .kb-titlein { position: absolute; inset: 0; width: 100%; box-sizing: border-box; font-size: 12px; padding: 0 6px; border: 1px solid #2448b8; border-radius: 3px; z-index: 2; background: #fff; }
