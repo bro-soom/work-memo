@@ -17,6 +17,9 @@ mod juso;
 /// 같은 메모 창이 두 번 만들어지지 않도록 창 열기를 한 번에 하나씩 처리
 struct OpenLock(Mutex<()>);
 
+/// 미리 숨겨 둘 빈 스티커 창 수 (연달아 열 때도 준비된 창을 쓰게)
+const SPARE_N: usize = 3;
+
 /// 미리 숨겨 만들어 둔 빈 스티커 창 (12-28 숨형: 두 번 눌러 여는 속도).
 /// 창을 새로 만드는 데 시간이 가장 많이 걸려서, 준비된 창에 메모만 넣어 띄움.
 /// 이 잠금을 쥔 채로 창을 건드리지 말 것 (트레이 메뉴와 서로 기다리다 멈출 수 있음)
@@ -26,8 +29,8 @@ struct Spares(Mutex<SpareState>);
 struct SpareState {
     /// 지금까지 만든 수 (창 이름이 겹치지 않게)
     made: u32,
-    /// 아직 메모를 넣지 않은 창 이름과, 화면이 준비됐는지
-    idle: Option<(String, bool)>,
+    /// 아직 메모를 넣지 않은 창 이름과, 화면이 준비됐는지 (12-28 숨형: 연달아 열어도 빠르게 여러 개)
+    idle: Vec<(String, bool)>,
     /// 메모 창 이름(note-12) → 실제로 쓰는 창 이름(note-s1)
     used: HashMap<String, String>,
 }
@@ -105,12 +108,9 @@ fn use_spare(app: &AppHandle, opts: &StickyOpts) -> bool {
     let label = {
         let spares = app.state::<Spares>();
         let Ok(mut s) = spares.0.lock() else { return false };
-        match s.idle.take() {
-            Some((l, true)) => l,
-            other => {
-                s.idle = other;
-                return false;
-            }
+        match s.idle.iter().position(|(_, ready)| *ready) {
+            Some(i) => s.idle.remove(i).0,
+            None => return false,
         }
     };
     let Some(w) = app.get_webview_window(&label) else {
@@ -134,24 +134,26 @@ fn use_spare(app: &AppHandle, opts: &StickyOpts) -> bool {
     true
 }
 
-/// 빈 스티커 창을 하나 숨겨 만들어 둠 (이미 있으면 그대로)
+/// 빈 스티커 창을 하나 더 숨겨 만들어 둠 (SPARE_N개가 되면 그대로). 돌려주는 값: 아직 더 만들어야 하는지.
+/// 메모 여는 잠금(OpenLock)은 쥐지 않음: 빈 창을 만드는 동안에도 다른 메모가 기다리지 않고 바로 뜨게 (이름이 겹치지 않음)
 #[tauri::command]
-async fn prepare_spare(app: AppHandle, lock: State<'_, OpenLock>) -> Result<(), String> {
-    let _guard = lock.0.lock().map_err(|e| e.to_string())?;
-    let idle = app.state::<Spares>().0.lock().map_err(|e| e.to_string())?.idle.clone();
-    if idle.is_some_and(|(l, _)| app.get_webview_window(&l).is_some()) {
-        return Ok(());
-    }
+async fn prepare_spare(app: AppHandle) -> Result<bool, String> {
+    let alive: Vec<String> = app.webview_windows().into_keys().collect();
     let label = {
         let spares = app.state::<Spares>();
         let mut s = spares.0.lock().map_err(|e| e.to_string())?;
+        // 아직 만드는 중(준비 전)인 창은 목록에 없을 수 있어 남겨 둠
+        s.idle.retain(|(l, ready)| !*ready || alive.contains(l));
+        if s.idle.len() >= SPARE_N {
+            return Ok(false);
+        }
         s.made += 1;
         let l = format!("note-s{}", s.made);
-        s.idle = Some((l.clone(), false));
+        s.idle.push((l.clone(), false));
         l
     };
     let opts = StickyOpts {
-        label,
+        label: label.clone(),
         url: "index.html?spare=1".into(),
         title: "메모".into(),
         x: Some(0.0),
@@ -166,17 +168,21 @@ async fn prepare_spare(app: AppHandle, lock: State<'_, OpenLock>) -> Result<(), 
         on_top: false,
         visible: false,
     };
-    build_sticky(&app, opts)
+    if let Err(e) = build_sticky(&app, opts) {
+        if let Ok(mut s) = app.state::<Spares>().0.lock() {
+            s.idle.retain(|(l, _)| l != &label);
+        }
+        return Err(e);
+    }
+    Ok(app.state::<Spares>().0.lock().map(|s| s.idle.len() < SPARE_N).unwrap_or(false))
 }
 
 /// 빈 스티커 창의 화면이 메모를 받을 준비가 됐다고 알림 (그 창이 스스로 부름)
 #[tauri::command]
 fn spare_ready(window: tauri::WebviewWindow, spares: State<'_, Spares>) {
     if let Ok(mut s) = spares.0.lock() {
-        if let Some((l, ready)) = s.idle.as_mut() {
-            if l == window.label() {
-                *ready = true;
-            }
+        if let Some((_, ready)) = s.idle.iter_mut().find(|(l, _)| l == window.label()) {
+            *ready = true;
         }
     }
 }
@@ -272,10 +278,10 @@ fn no_window_animation(_w: &tauri::WebviewWindow) {}
 #[tauri::command]
 fn show_all_stickies(app: AppHandle) -> usize {
     let mut n = 0;
-    let spare = app.state::<Spares>().0.lock().ok().and_then(|s| s.idle.clone()).map(|(l, _)| l);
+    let spare: Vec<String> = app.state::<Spares>().0.lock().map(|s| s.idle.iter().map(|(l, _)| l.clone()).collect()).unwrap_or_default();
     for (label, w) in app.webview_windows() {
         // 미리 숨겨 둔 빈 스티커 창도 꺼내지 않음
-        if spare.as_deref() == Some(label.as_str()) {
+        if spare.contains(&label) {
             continue;
         }
         // 내용 보기 팝업(peek)과 우클릭 메뉴(menu)는 메모가 아니므로 꺼내지 않음 (꺼내면 빈 노란 창으로 보임)

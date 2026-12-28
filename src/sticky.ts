@@ -524,8 +524,8 @@ async function noteView(id: number, ready?: () => Promise<void>) {
       `<option value="">목록 없음</option>` +
       boards.map((b) => `<option value="${b.id}" ${b.id === note.board_id ? "selected" : ""}>${esc(b.title)}</option>`).join("");
   }
-  await Promise.all([fillBoards(), refreshRecognized()]);
-  await ready?.();
+  // 글이 들어가면 바로 보여 주고, 제목줄 이름·목록 고르기는 보이는 동안 채움 (12-28 숨형: 연달아 열 때 느림)
+  await Promise.all([ready?.(), fillBoards(), refreshRecognized()]);
 
   // 메모 색(노랑=직접, 보라=중개)과 메모에 적힌 진행 금융사가 다르면 위에 띄워 물어봄. 색이 우선
   /** 한도 안내 문구: 직접 담당 금융사의 한도가 있을 때만 단추가 보임 */
