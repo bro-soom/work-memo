@@ -16,6 +16,7 @@ import {
   listQuotes,
   listHistory,
   addHistoryOnce,
+  removeHistory,
   markContacted,
   getDb,
 } from "./db";
@@ -221,6 +222,11 @@ const birthdayPick = new Map<number, number>();
 /** 사후관리 문구 고르기 (키: "고객id:6개월" 또는 "hol") */
 const afterPick = new Map<string, number>();
 let holListOpen = false;
+/** 생일·사후관리 (12-28 숨형 시안): 이름 줄을 눌러 연 고객별 문구 칸, 고객별로 고친 문구, 사후관리 골라 보기, 명절 문구 펼침 */
+let careOpen: string | null = null;
+const careEdit = new Map<string, string>();
+let afterFilter: "" | "6개월" | "1년" = "";
+let holMsgOpen = false;
 /** 지우기처럼 되돌리기 어려운 버튼: 첫 번째 누름은 글자만 바꾸고(3초), 한 번 더 누르면 true */
 function armTwice(btn: HTMLButtonElement, armedText: string): boolean {
   if (btn.dataset.armed === "1") return true;
@@ -570,28 +576,53 @@ async function renderDash() {
   const finalOf = (c: Customer, last: boolean) => (last ? gpOf(c) : lastHist.get(c.id) || (c.changed_at || c.updated_at || "").slice(0, 10));
 
   // 사후관리: 기표한 날(메모 접수 이력의 "기표" 줄 → 없으면 기표로 바뀐 날)에서 6개월·1년
-  const doneRows = await getDb().select<{ customer_id: number; text: string }[]>("SELECT customer_id, text FROM history WHERE text LIKE '사후관리%'");
+  const doneRows = await getDb().select<{ customer_id: number; text: string; date: string }[]>("SELECT customer_id, text, date FROM history WHERE text LIKE '사후관리%' OR (text = '생일 연락' AND date = $1)", [now]);
   const contacted = new Set(doneRows.map((r) => `${r.customer_id}|${r.text}`));
+  // 오늘 연락함으로 표시한 것은 오늘 하루 흐리게 남겨 둠 (잘못 누르면 취소)
+  const doneToday = new Set(doneRows.filter((r) => r.date.slice(0, 10) === now).map((r) => `${r.customer_id}|${r.text}`));
   const gpDate = await fundedDates(all);
   const executed = all.filter((c) => isDone(c.status));
-  const afters: { c: Customer; label: string; gp: string; ann: string }[] = [];
+  const afters: { c: Customer; label: string; gp: string; ann: string; done: boolean }[] = [];
   for (const c of executed) {
     const gp = gpDate.get(c.id) || (c.changed_at || "").slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(gp)) continue;
     for (const [label, m] of [["6개월", 6], ["1년", 12]] as const) {
       const ann = addMonths(gp, m);
-      if (ann >= addDays(now, -14) && ann <= addDays(now, 3) && !contacted.has(`${c.id}|사후관리 ${label} 연락`)) afters.push({ c, label, gp, ann });
+      const k = `${c.id}|사후관리 ${label} 연락`;
+      if (ann >= addDays(now, -14) && ann <= addDays(now, 3) && (!contacted.has(k) || doneToday.has(k))) afters.push({ c, label, gp, ann, done: doneToday.has(k) });
     }
   }
-  afters.sort((a, b) => a.ann.localeCompare(b.ann));
+  afters.sort((a, b) => Number(a.done) - Number(b.done) || a.ann.localeCompare(b.ann)); // 급한 순, 연락한 것은 아래
   const hol = upcomingHoliday(now, 14);
   const holLeft = hol ? (daysSince(hol.date) ?? 0) * -1 : 0;
   const afterN = afters.length + (hol && executed.length ? 1 : 0);
+  const afterTodo = afters.filter((a) => !a.done);
+  const afterShown = afters.filter((a) => !afterFilter || a.label === afterFilter);
+  const bdayDone = (c: Customer) => doneToday.has(`${c.id}|생일 연락`);
   const pickMsg = (key: string, list: string[], seed: number) => list[(afterPick.get(key) ?? seed) % list.length];
   const annTag = (ann: string) => {
     const dd = daysSince(ann) ?? 0;
     return dd === 0 ? "오늘" : dd === -1 ? "내일" : dd < 0 ? `${-dd}일 뒤` : `${dd}일 지남`;
   };
+  // 생일·사후관리: 문구는 카드 위에 한 번만, 고객 줄은 한 줄 (12-28 숨형 시안)
+  const bdayTpl = BIRTHDAY_MSGS[(birthdayPick.get(-1) ?? 0) % BIRTHDAY_MSGS.length];
+  const tplHtml = (t: string) => esc(t).replace(/\{이름\}/g, `<i>{이름}</i>`);
+  /** 고객 한 사람에게 보낼 문구: 따로 고친 것이 있으면 그것, 없으면 카드 문구에 이름 */
+  const careText = (key: string, c: Customer) => {
+    if (careEdit.has(key)) return careEdit.get(key)!;
+    const tpl = key.startsWith("b:") ? bdayTpl : pickMsg(`tpl:${key.split(":")[2]}`, AFTER_MSGS[key.split(":")[2]], 0);
+    return tpl.replace(/\{이름\}/g, c.name);
+  };
+  const careRow = (key: string, c: Customer, tags: string, info: string, done: boolean, phoneBtn: boolean) =>
+    `<tr class="care-r${done ? " done" : ""}${careOpen === key ? " open" : ""}" data-ckey="${key}"><td class="n"><a href="#" data-open="${c.id}"><b>${esc(c.name)}</b></a>${tags}</td><td class="muted info">${info}</td><td class="act">${
+      done
+        ? `<span class="chk">✓ 오늘 연락함</span><button class="b xs" data-cundo="${key}">취소</button>`
+        : `${phoneBtn && c.phone ? `<button class="b xs" data-cphone="${esc(c.phone)}">번호</button>` : ""}<button class="b xs p" data-ccopy="${key}" data-cid="${c.id}">복사</button><button class="b xs" data-cdone="${key}">오늘 연락함</button>`
+    }</td></tr>${
+      careOpen === key && !done
+        ? `<tr class="care-edit"><td colspan="3"><textarea data-cedit="${key}" spellcheck="false" aria-label="${esc(c.name)} 문자">${esc(careText(key, c))}</textarea></td></tr>`
+        : ""
+    }`;
 
   // 금액 (만원): 진행 금융사의 견적 금액 = 진행금액 (없으면 메모에서 가장 먼저 나온 견적 금액). 기표 고객은 이 금액을 기표금액으로 봄
   const qRows = await getDb().select<{ customer_id: number; lender: string; limit_amt: string }[]>("SELECT customer_id, lender, limit_amt FROM quotes ORDER BY id");
@@ -872,25 +903,29 @@ async function renderDash() {
           </div></div></div>`
             : ""
         }</section>
-      <section class="box"><div class="bh">${foldBtn("bday", "오늘 생일")} <span class="muted thin">${birthdays.length}명</span></div>
+      <div class="care-row">
+      <section class="box care"><div class="bh">${foldBtn("bday", "오늘 생일")} <span class="muted thin">${birthdays.length}명</span>${
+        birthdays.length ? `<span class="prog">${birthdays.filter(bdayDone).length}/${birthdays.length} 연락함</span>` : ""
+      }${isOpen("bday") && birthdays.length ? `<span class="grow"></span><button class="b xs" data-tplnext="bday">다른 문구</button>` : ""}</div>
         ${
           !isOpen("bday")
             ? ""
             : birthdays.length
-            ? birthdays
-                .map((c) => {
-                  const i = birthdayPick.get(c.id) ?? c.id % BIRTHDAY_MSGS.length;
-                  const text = BIRTHDAY_MSGS[i % BIRTHDAY_MSGS.length].replace("{이름}", c.name);
-                  return `<div class="bday"><div class="bday-who"><a href="#" data-open="${c.id}"><b>${esc(c.name)}</b></a><span class="muted">${esc(c.phone)}</span></div>
-                  <textarea data-btext="${c.id}" spellcheck="false" aria-label="${esc(c.name)} 생일 문자">${esc(text)}</textarea>
-                  <div class="bday-btn"><button class="b" data-bmsg="${c.id}">다른 문구</button><button class="b p" data-bcopy="${c.id}">복사</button></div></div>`;
-                })
-                .join("")
+            ? `<div class="tpl"><span class="lab">문구</span><div class="txt">${tplHtml(bdayTpl)}</div></div><table class="care-t">${[...birthdays]
+                .sort((a, b) => Number(bdayDone(a)) - Number(bdayDone(b)))
+                .map((c) => careRow(`b:${c.id}`, c, `<span class="tag">${esc([kindOf(c) === "중개" ? "중개" : "", c.lender].filter(Boolean).join(" · ") || "고객")}</span>`, esc(c.phone), bdayDone(c), true))
+                .join("")}</table>`
             : `<div class="empty small" style="padding:8px">오늘 생일인 고객이 없습니다</div>`
         }
       </section>
-      <section class="box after"><div class="bh">${foldBtn("after", "사후관리")} <span class="muted thin">${afterN}건</span>${
-        isOpen("after") && afters.length ? `<span class="grow"></span><button class="b xs" id="after-all" title="아래 6개월·1년 고객을 모두 연락함으로 표시">모두 연락함</button>` : ""
+      <section class="box care after"><div class="bh">${foldBtn("after", "사후관리")} <span class="muted thin">${afterN}건</span>${
+        afters.length ? `<span class="prog">${afters.length - afterTodo.length}/${afters.length} 연락함</span>` : ""
+      }${
+        isOpen("after") && afters.length
+          ? `<span class="grow"></span><div class="seg">${(["", "6개월", "1년"] as const).map((f) => `<button data-afilter="${f}"${afterFilter === f ? ` class="on"` : ""}>${f || "전체"}</button>`).join("")}</div>${
+              afterTodo.length ? `<button class="b xs" id="after-all" title="보이는 6개월·1년 고객을 모두 오늘 연락함으로 표시">모두 연락함</button>` : ""
+            }`
+          : ""
       }</div>
         ${
           !isOpen("after")
@@ -898,31 +933,43 @@ async function renderDash() {
             : afterN
             ? `${
                 hol && executed.length
-                  ? `<div class="bday hol"><div class="bday-who col"><span><b>${hol.kind} 인사</b><span class="tag warm">${mdLabel(hol.date)}${holLeft ? ` · ${holLeft}일 남음` : " · 오늘"}</span></span>
-                    <span class="muted tiny">기표 고객 ${executed.length}명</span></div>
-                  <textarea data-atext="hol" spellcheck="false" aria-label="${hol.kind} 인사 문자">${esc(pickMsg("hol", AFTER_MSGS[hol.kind], 0))}</textarea>
-                  <div class="bday-btn"><button class="b" data-amsg="hol" data-akind="${hol.kind}">다른 문구</button><button class="b p" data-acopy="hol">복사</button><button class="b" id="hol-list" aria-expanded="${holListOpen}">명단</button></div></div>
+                  ? `<div class="hol"><b>${hol.kind} 인사</b><span class="tag warm">${mdLabel(hol.date)}${holLeft ? ` · ${holLeft}일 남음` : " · 오늘"}</span><span class="muted">기표 고객 ${executed.length}명</span><span class="grow"></span>
+                    <button class="b xs" id="hol-msg" aria-expanded="${holMsgOpen}">문구 ${holMsgOpen ? "접기" : "보기"}</button><button class="b xs" id="hol-list" aria-expanded="${holListOpen}">명단</button><button class="b xs" id="hol-phones">전화번호 복사</button></div>
                   ${
+                    holMsgOpen
+                      ? `<div class="hol-msg"><textarea data-atext="hol" spellcheck="false" aria-label="${hol.kind} 인사 문자">${esc(pickMsg("hol", AFTER_MSGS[hol.kind], 0))}</textarea><div class="bday-btn"><button class="b xs" data-amsg="hol" data-akind="${hol.kind}">다른 문구</button><button class="b xs p" data-acopy="hol">복사</button></div></div>`
+                      : ""
+                  }${
                     holListOpen
                       ? `<div class="hol-list">${executed
                           .map((c) => `<a href="#" data-open="${c.id}"><b>${esc(c.name)}</b> <span class="muted">${esc(c.phone)}</span></a>`)
-                          .join("")}<button class="b xs" id="hol-phones">전화번호 복사</button></div>`
+                          .join("")}</div>`
                       : ""
                   }`
                   : ""
-              }${afters
-                .map((a) => {
-                  const key = `${a.c.id}:${a.label}`;
-                  const text = pickMsg(key, AFTER_MSGS[a.label], a.c.id).replace(/\{이름\}/g, a.c.name);
-                  return `<div class="bday"><div class="bday-who col"><span><a href="#" data-open="${a.c.id}"><b>${esc(a.c.name)}</b></a><span class="tag">${a.label} · ${annTag(a.ann)}</span></span>
-                  <span class="muted tiny">${esc([dateDow(a.gp) + " 기표", a.c.lender, a.c.phone].filter(Boolean).join(" · "))}</span></div>
-                  <textarea data-atext="${key}" spellcheck="false" aria-label="${esc(a.c.name)} 사후관리 문자">${esc(text)}</textarea>
-                  <div class="bday-btn"><button class="b" data-amsg="${key}" data-akind="${a.label}">다른 문구</button><button class="b p" data-acopy="${key}">복사</button><button class="b" data-adone="${key}">연락함</button></div></div>`;
-                })
-                .join("")}`
+              }${(["6개월", "1년"] as const)
+                .filter((l) => afterShown.some((a) => a.label === l && !a.done))
+                .map((l) => `<div class="tpl"><span class="lab">${l}</span><div class="txt">${tplHtml(pickMsg(`tpl:${l}`, AFTER_MSGS[l], 0))}</div><button class="b xs" data-amsg="tpl:${l}" data-akind="${l}">다른 문구</button></div>`)
+                .join("")}${
+                afterShown.length
+                  ? `<table class="care-t">${afterShown
+                      .map((a) =>
+                        careRow(
+                          `a:${a.c.id}:${a.label}`,
+                          a.c,
+                          `<span class="tag">${a.label}</span>${a.done ? "" : `<span class="tag ${(daysSince(a.ann) ?? 0) > 0 ? "red" : (daysSince(a.ann) ?? 0) === 0 ? "warm" : ""}">${annTag(a.ann)}</span>`}`,
+                          esc([dateDow(a.gp) + " 기표", a.c.lender].filter(Boolean).join(" · ")),
+                          a.done,
+                          false,
+                        ),
+                      )
+                      .join("")}</table>`
+                  : ""
+              }`
             : `<div class="empty small" style="padding:8px">지금 연락할 사후관리 고객이 없습니다</div>`
         }
       </section>
+      </div>
       <section class="box"><div class="bh">${foldBtn("docs", "받은 서류 자동 정리")}
           <span class="muted thin">${ds.on ? `오늘 옮긴 서류 ${docs.moved.length}개 · 확인 필요 ${docs.pending.length}개` : "꺼짐"}${fMoves.length ? ` · 옮긴 폴더 ${fMoves.length}개` : ""}${fBad.length ? ` · <b class="bad">못 옮긴 폴더 ${fBad.length}개</b>` : ""}</span><span class="grow"></span>
           ${ds.on ? `<button class="b xs" id="doc-open">다운로드 폴더 열기</button>` : `<button class="b xs p" id="doc-on">켜기</button>`}</div>
@@ -1146,12 +1193,17 @@ async function renderDash() {
       setTimeout(() => (b.textContent = "카톡 복사"), 1500);
     }),
   );
-  // 사후관리: 다른 문구 / 복사 / 연락함 / 명단
+  // 사후관리·생일 (12-28 숨형 시안): 카드 문구 바꾸기 / 고객 줄 복사·번호·오늘 연락함·취소 / 줄 눌러 그 고객 문구 고치기
   $$<HTMLButtonElement>("[data-amsg]", content).forEach((b) =>
     b.addEventListener("click", () => {
       const k = b.dataset.amsg!;
-      const seed = k === "hol" ? 0 : Number(k.split(":")[0]);
-      afterPick.set(k, (afterPick.get(k) ?? seed) + 1);
+      afterPick.set(k, (afterPick.get(k) ?? 0) + 1);
+      renderDash();
+    }),
+  );
+  $$<HTMLButtonElement>("[data-tplnext]", content).forEach((b) =>
+    b.addEventListener("click", () => {
+      birthdayPick.set(-1, (birthdayPick.get(-1) ?? 0) + 1);
       renderDash();
     }),
   );
@@ -1162,19 +1214,72 @@ async function renderDash() {
       setTimeout(() => (b.textContent = "복사"), 1500);
     }),
   );
-  $$<HTMLButtonElement>("[data-adone]", content).forEach((b) =>
-    b.addEventListener("click", async () => {
-      const [id, label] = b.dataset.adone!.split(":");
-      await addHistoryOnce(Number(id), now, `사후관리 ${label} 연락`);
-      await updateCustomer(Number(id), { last_contact: now });
+  const custOf = (id: number) => all.find((c) => c.id === id)!;
+  $$<HTMLButtonElement>("[data-ccopy]", content).forEach((b) =>
+    b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const key = b.dataset.ccopy!;
+      const ta = $<HTMLTextAreaElement>(`[data-cedit="${key}"]`, content);
+      await copyText(ta ? ta.value : careText(key, custOf(Number(b.dataset.cid))));
+      b.textContent = "복사됨";
+      setTimeout(() => (b.textContent = "복사"), 1500);
+    }),
+  );
+  $$<HTMLButtonElement>("[data-cphone]", content).forEach((b) =>
+    b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      await copyText(b.dataset.cphone!);
+      b.textContent = "복사됨";
+      setTimeout(() => (b.textContent = "번호"), 1500);
+    }),
+  );
+  const careHist = (key: string) => {
+    const [kind, id, label] = key.split(":");
+    return { id: Number(id), text: kind === "b" ? "생일 연락" : `사후관리 ${label} 연락` };
+  };
+  $$<HTMLButtonElement>("[data-cdone]", content).forEach((b) =>
+    b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const { id, text } = careHist(b.dataset.cdone!);
+      await addHistoryOnce(id, now, text);
+      await updateCustomer(id, { last_contact: now });
+      if (careOpen === b.dataset.cdone) careOpen = null;
       renderDash();
     }),
   );
-  // 모두 연락함: 6개월·1년 고객 (한 번 더 눌러야 표시). 명절 인사에는 두지 않음 (12-22 숨형)
+  $$<HTMLButtonElement>("[data-cundo]", content).forEach((b) =>
+    b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const { id, text } = careHist(b.dataset.cundo!);
+      await removeHistory(id, now, text);
+      renderDash();
+    }),
+  );
+  $$<HTMLElement>("tr.care-r", content).forEach((tr) =>
+    tr.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement).closest("a, button") || tr.classList.contains("done")) return;
+      careOpen = careOpen === tr.dataset.ckey ? null : tr.dataset.ckey!;
+      renderDash();
+      $<HTMLTextAreaElement>(`[data-cedit="${careOpen}"]`, content)?.focus();
+    }),
+  );
+  $$<HTMLTextAreaElement>("[data-cedit]", content).forEach((ta) => ta.addEventListener("input", () => careEdit.set(ta.dataset.cedit!, ta.value)));
+  $$<HTMLButtonElement>("[data-afilter]", content).forEach((b) =>
+    b.addEventListener("click", () => {
+      afterFilter = b.dataset.afilter as typeof afterFilter;
+      renderDash();
+    }),
+  );
+  // 모두 연락함: 보이는 6개월·1년 고객 (한 번 더 눌러야 표시). 명절 인사에는 두지 않음 (12-22 숨형)
   $<HTMLButtonElement>("#after-all")?.addEventListener("click", async (e) => {
-    if (!armTwice(e.currentTarget as HTMLButtonElement, `${afters.length}건 모두 — 한 번 더 누르세요`)) return;
-    for (const label of ["6개월", "1년"]) await markContacted(afters.filter((a) => a.label === label).map((a) => a.c.id), now, `사후관리 ${label} 연락`);
-    toast(`${afters.length}건을 연락함으로 표시했습니다`);
+    const todo = afterShown.filter((a) => !a.done);
+    if (!armTwice(e.currentTarget as HTMLButtonElement, `${todo.length}건 모두 — 한 번 더 누르세요`)) return;
+    for (const label of ["6개월", "1년"]) await markContacted(todo.filter((a) => a.label === label).map((a) => a.c.id), now, `사후관리 ${label} 연락`);
+    toast(`${todo.length}건을 연락함으로 표시했습니다`);
+    renderDash();
+  });
+  $<HTMLButtonElement>("#hol-msg")?.addEventListener("click", () => {
+    holMsgOpen = !holMsgOpen;
     renderDash();
   });
   $<HTMLButtonElement>("#hol-list")?.addEventListener("click", () => {
@@ -1210,21 +1315,6 @@ async function renderDash() {
         if (!(await moveDocManual(Number(b.dataset.dmove), cid, cid === Number(b.dataset.nodir))))
           toast("이 고객은 연결된 폴더가 없습니다. [번호 붙은 새 폴더 만들기]를 누르면 만들어 옮깁니다", true);
       });
-    }),
-  );
-  // 생일 안부 문구: 다른 문구로 바꾸기 / 복사
-  $$<HTMLButtonElement>("[data-bmsg]", content).forEach((b) =>
-    b.addEventListener("click", () => {
-      const id = Number(b.dataset.bmsg);
-      birthdayPick.set(id, ((birthdayPick.get(id) ?? id) + 1) % BIRTHDAY_MSGS.length);
-      renderDash();
-    }),
-  );
-  $$<HTMLButtonElement>("[data-bcopy]", content).forEach((b) =>
-    b.addEventListener("click", async () => {
-      await copyText($<HTMLTextAreaElement>(`[data-btext="${b.dataset.bcopy}"]`, content).value);
-      b.textContent = "복사됨";
-      setTimeout(() => (b.textContent = "복사"), 1500);
     }),
   );
   $<HTMLAnchorElement>("#to-settings")?.addEventListener("click", (e) => {

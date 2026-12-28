@@ -211,6 +211,11 @@ export async function addHistoryOnce(customerId: number, date: string, text: str
   if (!r[0].n) await addHistory(customerId, date, text);
 }
 
+/** 그날 남긴 같은 글 지우기 (연락함 취소) */
+export async function removeHistory(customerId: number, date: string, text: string): Promise<void> {
+  await db.execute("DELETE FROM history WHERE customer_id = $1 AND date = $2 AND text = $3", [customerId, date, text]);
+}
+
 /** 여러 고객에게 한 번에 "연락함" 기록 (같은 날 같은 글이 있으면 건너뜀) + 최근 연락일 */
 export async function markContacted(ids: number[], date: string, text: string): Promise<void> {
   const list = ids.filter(Number.isInteger).join(",");
