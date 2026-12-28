@@ -2107,6 +2107,17 @@ async function renderMemos() {
       );
     }),
   );
+  // 이름을 두 번 누르면 바로 이름 고치기 (12-28 숨형: 우클릭 말고도)
+  $$<HTMLElement>("#m-status [data-msel]").forEach((tr) => {
+    const b = boards.find((x) => String(x.id) === tr.dataset.msel);
+    const btn = tr.querySelector<HTMLButtonElement>(".memo-pick");
+    if (!b || !btn) return;
+    btn.title = "두 번 누르면 이름 고치기 · 우클릭하면 메뉴";
+    btn.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      renameRow(tr, b);
+    });
+  });
   /** 목록 하나를 따로 창으로 띄움 (12-24 숨형). 보드에서 떼어 낸 칸과 같은 창, 이미 떼어 냈으면 그 창을 앞으로 */
   const popList = async (b: Board) => {
     if (!b.detached) {
