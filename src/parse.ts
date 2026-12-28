@@ -81,14 +81,18 @@ const reducedPart = (line: string): string => line.match(/감액(?!\s*(?:등기|
 
 /** 견적 줄 읽기: "후순위 82% 36,900 / 가용 5,100 / 8.88%", "후순위 88%이하 15,000 / 8.86%" */
 function readQuote(line: string, lender: string, at?: number): ParsedQuote {
-  const pct = [...line.matchAll(/([\d.]+)\s*%/g)].map((m) => m[1]);
+  const pcts = [...line.matchAll(/([\d.]+)\s*%/g)];
+  const pct = pcts.map((m) => m[1]);
+  // LTV % 없이 "후순위 5,000 / 12.20%"처럼 금액부터 쓰기도 함 → 첫 금액이 % 보다 앞이면 LTV 없음 (12-28 숨형)
+  const amt = line.match(/(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d{4,})(?![\d.,]|\s*%)/);
+  const noLtv = !!amt && (!pcts.length || (amt.index ?? 0) < (pcts[0].index ?? 0));
   return {
     lender,
     rank: line.match(/(선순위|후순위|[1-9]\s*순위)/)?.[1] ?? "",
-    ltv: pct.length ? pct[0] + "%" : "",
-    limit_amt: line.match(/%\s*(?:이하|이내|미만|까지)?\s*([\d,]+)/)?.[1] ?? "",
+    ltv: !noLtv && pct.length ? pct[0] + "%" : "",
+    limit_amt: noLtv ? amt![1] : line.match(/%\s*(?:이하|이내|미만|까지)?\s*([\d,]+)/)?.[1] ?? "",
     available: line.match(/가용\s*([\d,]+)/)?.[1] ?? "",
-    rate: pct.length > 1 ? pct[pct.length - 1] + "%" : "",
+    rate: pct.length > (noLtv ? 0 : 1) ? pct[pct.length - 1] + "%" : "",
     raw: line.replace(/^[▣■☑✔✅□☐]\s*/, "").trim(),
     line: at,
   };
