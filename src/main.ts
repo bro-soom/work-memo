@@ -50,7 +50,7 @@ import { deletePeriod, aliasKey, normLender,
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
 import { guideText } from "./guide";
-import { appVersion, autoUpdate, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
+import { appVersion, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
   customerBoards,
@@ -97,7 +97,7 @@ import { parseNote } from "./parse";
 import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDays, addMonths, upcomingHoliday, AFTER_MSGS } from "./schedule";
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc, NO_FOLDER } from "./docs";
-import { PLACE_LABEL, canAutoCreate, createFolder, folderDirs, folderMovesToday, folderProblems, locateFolder, setFolderDir, syncFolders, undoFolderMove } from "./folders";
+import { PLACE_LABEL, canAutoCreate, createFolder, folderDirs, folderMovesToday, folderProblems, folderRetryDue, locateFolder, setFolderDir, syncFolders, undoFolderMove } from "./folders";
 import type { Place } from "./folders";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
 import { importSmemo, importedCount as smemoImported, pyoDate, scanSmemo, smemoDir, undoSmemo } from "./smemo";
@@ -3257,7 +3257,7 @@ async function renderSettings() {
           <h2>프로그램</h2>
           <div class="row"><span class="lbl">지금 버전</span><b id="app-ver"></b><button id="check-up" class="btn-primary small">업데이트 확인</button><span id="up-msg" class="muted"></span></div>
           <div class="row"><span class="lbl"></span><label class="sw"><input type="checkbox" id="autostart" /> 윈도우를 켜면 이 프로그램도 같이 켜기</label></div>
-          <details class="more"><summary>자세히</summary><p>새 버전은 누르지 않아도 알아서 설치하고 다시 켜집니다. 켤 때 바로, 켜 둔 동안에는 1시간마다 확인해 2분 동안 키보드·마우스를 안 쓸 때 설치합니다. 고객 자료는 그대로 남습니다.</p>
+          <details class="more"><summary>자세히</summary><p>새 버전은 저절로 확인하지 않습니다. [업데이트 확인]을 누르면 새 버전이 있는지 보고, [지금 설치]를 누르면 설치한 뒤 다시 켜집니다. 고객 자료는 그대로 남습니다.</p>
           <div class="row"><span class="lbl">업데이트 열쇠</span><input id="up-token" type="password" autocomplete="off" placeholder="지금은 비워 두세요 (저장소를 비공개로 바꿀 때만 필요)" /><button id="save-token" class="btn-primary">저장</button></div></details>
         </div>
       </div>
@@ -3300,7 +3300,7 @@ async function renderSettings() {
           <div class="row"><span class="lbl"></span><button id="bk-now" class="btn-primary small">지금 백업</button><span id="bk-msg" class="muted"></span></div>
           <h3>해당기록으로 돌아가기 · 삭제</h3>
           <div id="bk-list" class="bk-list"></div>
-          <details class="more"><summary>자세히</summary><p>하루 한 번 고객 자료 전체를 복사해 최근 ${KEEP}개를 남깁니다. PC 고장에 대비해 USB나 다른 드라이브를 권합니다.</p><p>되돌리면 고른 시점으로 모든 고객·메모 자료가 돌아가고 프로그램이 다시 켜집니다. 지금 자료도 먼저 백업해 두므로 다시 되돌릴 수 있습니다. 삭제한 백업은 되돌릴 수 없습니다.</p></details>
+          <details class="more"><summary>자세히</summary><p>일주일에 한 번 고객 자료 전체를 복사해 최근 ${KEEP}개를 남깁니다. PC 고장에 대비해 USB나 다른 드라이브를 권합니다.</p><p>되돌리면 고른 시점으로 모든 고객·메모 자료가 돌아가고 프로그램이 다시 켜집니다. 지금 자료도 먼저 백업해 두므로 다시 되돌릴 수 있습니다. 삭제한 백업은 되돌릴 수 없습니다.</p></details>
         </div>
         <div class="card">
           <h2>단축키</h2>
@@ -4286,15 +4286,17 @@ window.addEventListener("beforeunload", () => {
       },
       error: (m) => toast(m, true),
     });
-    // 자동 백업: 켠 뒤 15초 뒤, 그 뒤 1시간마다 "오늘 백업했는지" 확인 (하루 한 번만 실제로 복사)
+    // 자동 백업: 켠 뒤 15초 뒤, 그 뒤 1시간마다 "이번 주에 백업했는지" 확인 (12-28 숨형: 일주일에 한 번만 실제로 복사)
     const backupTick = () => void backupIfNeeded((m) => toast(m, true));
     window.setTimeout(backupTick, 15000);
     window.setInterval(backupTick, 60 * 60 * 1000);
-    // 자동 업데이트: 켠 뒤 5초 뒤 확인해 있으면 바로 설치, 그 뒤 1시간마다 확인해 2분 쉬는 동안 설치
-    window.setTimeout(() => void autoUpdate(true, () => flushCurrent?.()), 5000);
-    window.setInterval(() => void autoUpdate(false, () => flushCurrent?.()), 60 * 60 * 1000);
+    // 업데이트는 설정의 [업데이트 확인]을 눌렀을 때만 (12-28 숨형: 저절로 확인하지 않게)
     // 상태가 바뀐 고객의 서류 폴더 옮기기. 돌려주는 값: 옮겼거나 새로 막힌 폴더 수
-    const folderTick = async () => {
+    // 10초마다 묻는 곳에서는 다시 해 볼 폴더가 있거나 5분이 지났을 때만 (칸을 옮기면 아래 CHANGED에서 바로 함, 12-28)
+    let lastFolders = 0;
+    const folderTick = async (force: boolean) => {
+      if (!force && !folderRetryDue() && Date.now() - lastFolders < 5 * 60 * 1000) return 0;
+      lastFolders = Date.now();
       const r = await syncFolders().catch(() => ({ moved: [] as string[], problems: [] as string[] }));
       for (const m of [r.moved.length > 1 ? `서류 폴더 ${r.moved.length}개를 옮겼습니다` : r.moved[0], ...r.problems]) {
         if (!m) continue;
@@ -4305,7 +4307,7 @@ window.addEventListener("beforeunload", () => {
     };
     // 받은 서류 자동 정리: 10초마다 다운로드 폴더 확인. 새로 옮긴 게 있으면 대시보드 새로 그림 (입력 중이면 그대로)
     const fileTick = async (docs = true) => {
-      const n = (docs ? await scanDownloads().catch(() => 0) : 0) + (await folderTick());
+      const n = (docs ? await scanDownloads().catch(() => 0) : 0) + (await folderTick(!docs));
       const typing = document.activeElement && $("#content").contains(document.activeElement) && document.activeElement.matches("textarea,input,select,[contenteditable]");
       if (n && state.view.kind === "dash" && !typing) renderDash();
     };

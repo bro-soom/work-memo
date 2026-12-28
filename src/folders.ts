@@ -3,7 +3,7 @@
 //  - 기표 완료 칸으로 가면 기표 고객 폴더로, 보류·취소 칸으로 가면 부결·보류 폴더로, 다시 진행하면 D:\SCAN으로 옮김 (되돌리기 있음)
 //  - 그전부터 있던 고객(folder_num 0)의 옛 폴더는 찾거나 옮기지 않음
 import { invoke } from "@tauri-apps/api/core";
-import { getDb, getSetting, setSetting, loadStatuses } from "./db";
+import { getDb, getSetting, setSetting, loadStatuses, allCustomers } from "./db";
 import { customerBoards, listBoards } from "./notes-db";
 import { customerNo, statusFor } from "./types";
 import type { Customer } from "./types";
@@ -22,6 +22,7 @@ export async function folderDirs(): Promise<Record<Place, string>> {
 export async function setFolderDir(p: Place, dir: string): Promise<void> {
   await setSetting("dir_" + p, dir.trim());
   waiting.clear(); // 자리를 새로 정했으면 못 옮긴 폴더를 바로 다시
+  retryNow = true;
 }
 
 /** 폴더 이름: "차주, 담보제공자 (접수자) C-0012". 담보제공자·접수자가 없으면 그 부분은 뺌 */
@@ -47,6 +48,7 @@ async function setPath(c: Customer, to: string): Promise<void> {
       [to, c.folder_path],
     );
   await saveFolder(c, { folder_path: to });
+  wakeDocRetry();
 }
 
 /** 위 폴더. 드라이브 맨 위(D:\)면 "" */
@@ -75,6 +77,7 @@ export async function createFolder(c: Customer): Promise<string> {
   const at: Place = d[want] ? want : "work";
   const path = await invoke<string>("ensure_customer_folder", { base: d[at], name: folderName(c) });
   await saveFolder(c, { folder_path: path, folder_at: at, folder_num: 1 });
+  wakeDocRetry();
   return path;
 }
 
@@ -111,6 +114,26 @@ export interface FolderProblem {
 }
 /** 못 옮긴 폴더: 고객 id → 까닭과 다시 해 볼 때 */
 const waiting = new Map<number, FolderProblem & { place: Place; next: number }>();
+/** 못 옮겨 기다리는 폴더 중 다시 해 볼 때가 된 것이 있는지 (10초마다 묻는 곳에서 씀) */
+let retryNow = false; // 폴더 자리를 새로 정함 → 다음 확인 때 바로
+export function folderRetryDue(): boolean {
+  if (retryNow) return true;
+  const now = Date.now();
+  for (const w of waiting.values()) if (now >= w.next) return true;
+  return false;
+}
+
+/* 폴더가 없어 기다리는 서류(docs.ts)를 다시 찾아볼 때: 폴더를 새로 만들었거나 다른 창이 고친 뒤 바로, 아니면 1분마다
+   (12-28 숨형: 바뀐 게 없는데 10초마다 디스크에서 폴더를 다시 찾지 않게) */
+let docRetryAt = 0;
+export function docRetryDue(): boolean {
+  if (Date.now() < docRetryAt) return false;
+  docRetryAt = Date.now() + 60000;
+  return true;
+}
+export function wakeDocRetry(): void {
+  docRetryAt = 0;
+}
 export function folderProblems(): FolderProblem[] {
   return [...waiting.values()];
 }
@@ -134,10 +157,12 @@ export function inTurn<T>(fn: () => Promise<T>): Promise<T> {
 
 /** 상태가 바뀐 고객의 폴더를 옮김. 못 옮긴 것은 30초마다 다시. 돌려주는 값: 옮긴 안내, 새로 생긴 문제 */
 export function syncFolders(): Promise<{ moved: string[]; problems: string[] }> {
+  retryNow = false;
   return inTurn(async () => {
     const moved: string[] = [];
     const problems: string[] = [];
-    const custs = await db().select<Customer[]>("SELECT * FROM customers WHERE folder_num = 1 AND folder_path <> ''");
+    // 고객 전체 읽기는 다른 화면과 같이 쓰는 저장본으로 (바뀐 게 없으면 다시 읽지 않음, 12-28)
+    const custs = (await allCustomers()).filter((c) => c.folder_num === 1 && !!c.folder_path);
     if (!custs.length) {
       waiting.clear();
       return { moved, problems };

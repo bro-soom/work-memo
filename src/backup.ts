@@ -1,9 +1,11 @@
-/* 자동 백업: 하루 한 번(그날 처음 켤 때와, 켜 둔 채 날짜가 바뀌었을 때) 고객 자료 전체의 복사본을 백업 폴더에 만듭니다.
+/* 자동 백업: 일주일에 한 번(마지막 백업에서 7일이 지난 뒤 켤 때와, 켜 둔 채 7일이 지났을 때) 고객 자료 전체의 복사본을 백업 폴더에 만듭니다.
    최근 30개를 남기고 오래된 것은 정리합니다. 복사는 SQLite "VACUUM INTO"로 해서, 메모를 쓰는 중이어도 깨지지 않습니다. */
 import { invoke } from "@tauri-apps/api/core";
 import { getDb, getSetting, setSetting } from "./db";
 
 export const KEEP = 30;
+/** 자동 백업 간격(일) */
+export const BACKUP_DAYS = 7;
 
 export interface BackupFile {
   name: string;
@@ -57,10 +59,12 @@ export async function runBackup(): Promise<string> {
   return path;
 }
 
-/** 오늘 아직 백업하지 않았으면 백업. 실패하면 onError로 알림 */
+/** 마지막 백업에서 7일이 지났으면 백업. 실패하면 onError로 알림 */
 export async function backupIfNeeded(onError?: (msg: string) => void): Promise<void> {
   const last = await lastBackup();
-  if (last.startsWith(localStamp().day)) return;
+  // 12-28 숨형: 일주일에 한 번만. 마지막 백업 날짜에서 7일이 지났을 때 (날짜를 못 읽으면 백업)
+  const d = /^(\d{4})-(\d{2})-(\d{2})/.exec(last);
+  if (d && (Date.now() - new Date(+d[1], +d[2] - 1, +d[3]).getTime()) / 86400000 < BACKUP_DAYS) return;
   try {
     await runBackup();
   } catch (e) {
