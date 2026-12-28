@@ -14,7 +14,7 @@ export function setStatusList(raw: string | null): void {
   }
 }
 /** 처음 단계 이름(DEFAULT_STATUSES) → 지금 칸 이름 (12-22 숨형: 진행 상태 = 대시보드에 보이는 보드 칸).
- *  칸 이름을 바꿔도 "서류준비중부터 아침 보고" 같은 규칙이 따라가도록 설정 status_canon에 둠 */
+ *  칸 이름을 바꿔도 Smemo 가져오기의 칸 배정 같은 규칙이 따라가도록 설정 status_canon에 둠 */
 let canon: Record<string, string> = {};
 export function setStatusCanon(raw: string | null): void {
   try {
