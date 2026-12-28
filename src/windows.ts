@@ -47,7 +47,12 @@ export async function openNoteWindow(id: number, at?: { x: number; y: number; f?
 
 /** 빈 스티커 창을 숨긴 채 미리 만들어 둠 (이미 있으면 아무 일도 안 함) */
 export function prepareSpare(): void {
-  invoke("prepare_spare").catch(() => {});
+  // 여러 개(lib.rs SPARE_N)가 될 때까지 하나씩 조금 간격을 두고 (12-28 숨형: 연달아 열 때도 빠르게)
+  invoke<boolean>("prepare_spare")
+    .then((more) => {
+      if (more) window.setTimeout(prepareSpare, 400);
+    })
+    .catch(() => {});
 }
 
 export async function openBoardWindow(id: number): Promise<void> {
