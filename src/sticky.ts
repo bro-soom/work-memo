@@ -46,7 +46,7 @@ import { parseNote } from "./parse";
 import { guideText } from "./guide";
 import { copyText } from "./clip";
 import { magnet } from "./magnet";
-import { openNoteWindow, preparePeekWindow, prepareMenuWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
+import { openNoteWindow, prepareSpare, preparePeekWindow, prepareMenuWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
 
 const win = getCurrentWindow();
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -434,10 +434,12 @@ function dropOnBoard(id: number) {
 
 /* ======================= 고객 메모 창 ======================= */
 
-async function noteView(id: number) {
+/** ready: 내용을 다 넣어 창을 보여도 될 때 부름 (미리 만들어 둔 빈 창) */
+async function noteView(id: number, ready?: () => Promise<void>) {
   let note = (await getNote(id)) as Note;
   if (!note) {
     app.innerHTML = `<p class="s-empty">메모를 찾을 수 없습니다.</p>`;
+    await ready?.();
     return;
   }
   applyColor(note.color);
@@ -522,8 +524,8 @@ async function noteView(id: number) {
       `<option value="">목록 없음</option>` +
       boards.map((b) => `<option value="${b.id}" ${b.id === note.board_id ? "selected" : ""}>${esc(b.title)}</option>`).join("");
   }
-  await fillBoards();
-  await refreshRecognized();
+  await Promise.all([fillBoards(), refreshRecognized()]);
+  await ready?.();
 
   // 메모 색(노랑=직접, 보라=중개)과 메모에 적힌 진행 금융사가 다르면 위에 띄워 물어봄. 색이 우선
   /** 한도 안내 문구: 직접 담당 금융사의 한도가 있을 때만 단추가 보임 */
@@ -1102,6 +1104,7 @@ async function kanbanView(only = 0) {
     if (peekShown === peekClosed.id) peekShown = 0;
   });
   void preparePeekWindow().catch(() => {});
+  window.setTimeout(prepareSpare, 1500); // 두 번 누르면 바로 뜨게 빈 스티커 창도 미리
 
   // 끌거나 이름을 쓰는 중에 보드를 다시 그리면 잡고 있던 줄이 없어져 옮기기가 취소됨 (12-23 숨형: 여러 명을 빠르게 옮기면 되돌아감)
   // → 그동안과 옮긴 것을 저장하는 동안에는 그리지 않고, 끝난 뒤 한 번에 그림
@@ -1228,17 +1231,16 @@ async function kanbanView(only = 0) {
   /** 두 번 누른 줄 바로 아래(화면 좌표)에 스티커를 줄 오른쪽 끝에 맞춰 왼쪽으로 펼침. 화면 밖으로 나가지 않게 맞춤 */
   async function openAtRow(li: HTMLElement) {
     const nid = Number(li.dataset.id);
-    const n = await getNote(nid);
+    const [n, f, pos] = await Promise.all([getNote(nid), win.scaleFactor(), win.innerPosition()]);
     if (!n) return;
-    const f = await win.scaleFactor();
-    const p = (await win.innerPosition()).toLogical(f);
+    const p = pos.toLogical(f);
     const r = li.getBoundingClientRect();
     const s = window.screen as Screen & { availLeft?: number; availTop?: number };
     const L = s.availLeft ?? 0;
     const T = s.availTop ?? 0;
     const x = Math.round(Math.max(L, Math.min(p.x + r.right - n.w, L + s.availWidth - n.w)));
     const y = Math.round(besideRow(p.y + r.top, p.y + r.bottom, n.h, T, T + s.availHeight).y);
-    await openNoteWindow(nid, { x, y });
+    await openNoteWindow(nid, { x, y, f });
   }
 
   // 한 번 누르면 줄 바로 아래에 내용 보기 팝업(고칠 수 있음, 다시 누르면 접기), 두 번 누르면 스티커로 열기.
@@ -1597,7 +1599,7 @@ async function kanbanView(only = 0) {
     const tell = (over: boolean) => {
       if ((overSticky === p.id) === over) return;
       overSticky = over ? p.id : 0;
-      void emitTo(`note-${p.id}`, "wm-sticky-over", { id: p.id, over, from: me }).catch(() => {});
+      void emit("wm-sticky-over", { id: p.id, over, from: me }).catch(() => {});
     };
     if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) {
       tell(false);
@@ -1610,7 +1612,7 @@ async function kanbanView(only = 0) {
     const title = spot.col.querySelector(".kb-t")?.textContent ?? "";
     mag.land();
     if (!(await saveInOrder(() => moveNote(p.id, spot.boardId, spot.beforeId)))) return;
-    await emitTo(`note-${p.id}`, "wm-sticky-dropped", { id: p.id, title }).catch(() => {});
+    await emit("wm-sticky-dropped", { id: p.id, title }).catch(() => {});
   });
   let dragKind: "note" | "col" | "" = "";
   let dragNote: number | null = null;
@@ -1849,6 +1851,29 @@ function escToClose(closeWin: boolean) {
   });
 }
 
+/** 미리 숨겨 둔 빈 스티커 창: 메모 번호를 받으면 그 메모 창이 되어 보임 (lib.rs use_spare) */
+async function spareView() {
+  let used = false;
+  await listen("wm-spare-use", async (e) => {
+    const p = e.payload as { label: string; id: number };
+    if (used || p.label !== win.label) return;
+    used = true;
+    const show = async () => {
+      await win.show().catch(() => {});
+      await win.setFocus().catch(() => {});
+    };
+    try {
+      await loadStatuses(); // 기다리는 사이 설정에서 바뀌었을 수 있음
+      await noteView(p.id, show);
+      escToClose(true);
+    } catch (err) {
+      app.innerHTML = `<p class="s-empty">열지 못했습니다: ${esc(err)}</p>`;
+      await show();
+    }
+  });
+  await invoke("spare_ready");
+}
+
 export async function startSticky(params: URLSearchParams) {
   try {
     await openDb(true);
@@ -1860,6 +1885,7 @@ export async function startSticky(params: URLSearchParams) {
     if (params.get("menu")) return void (await menuView());
     if (params.get("peek")) return void (await peekView());
     await menuCaller();
+    if (params.get("spare")) return void (await spareView());
     if (params.get("note")) await noteView(Number(params.get("note")));
     else if (params.get("board")) await boardView(Number(params.get("board")));
     else if (params.get("kanban")) await kanbanView(Number(params.get("only")) || 0);

@@ -13,15 +13,17 @@ export function notifyChanged(kind: "note" | "board" | "all" | "font" | "note-de
 }
 
 /** at: 이 자리(화면 좌표)에 펼침. 이미 열려 있어도 그 자리로 옮김 (진행 보드에서 두 번 누를 때) */
-export async function openNoteWindow(id: number, at?: { x: number; y: number }): Promise<void> {
+export async function openNoteWindow(id: number, at?: { x: number; y: number; f?: number }): Promise<void> {
   const n = await getNote(id);
   if (!n) return;
+  // 저장이 끝나기를 기다리지 않고 창부터 띄움
+  let saved: Promise<unknown> | undefined;
   if (at) {
     n.x = at.x;
     n.y = at.y;
-    await updateNote(id, { x: at.x, y: at.y, is_open: 1 });
-  } else if (!n.is_open) await updateNote(id, { is_open: 1 });
-  await invoke("open_sticky", {
+    saved = updateNote(id, { x: at.x, y: at.y, is_open: 1 });
+  } else if (!n.is_open) saved = updateNote(id, { is_open: 1 });
+  const opened = invoke("open_sticky", {
     opts: {
       label: `note-${id}`,
       url: `index.html?note=${id}`,
@@ -33,10 +35,19 @@ export async function openNoteWindow(id: number, at?: { x: number; y: number }):
       min_w: 220,
       min_h: 140,
       reposition: !!at,
+      scale: at?.f ?? null,
       // 진행 보드 위로 끌 때 반투명하게 보이려고 창 바탕을 투명하게(메모 바탕은 화면이 칠함, 12-24 숨형)
       transparent: true,
     },
   });
+  await Promise.all([opened, saved]);
+  // 다음 메모도 바로 뜨게 빈 창을 다시 준비 (방금 연 창이 뜨는 데 방해되지 않게 조금 뒤)
+  window.setTimeout(prepareSpare, 1000);
+}
+
+/** 빈 스티커 창을 숨긴 채 미리 만들어 둠 (이미 있으면 아무 일도 안 함) */
+export function prepareSpare(): void {
+  invoke("prepare_spare").catch(() => {});
 }
 
 export async function openBoardWindow(id: number): Promise<void> {

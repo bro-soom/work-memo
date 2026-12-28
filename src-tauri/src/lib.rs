@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_sql::{Migration, MigrationKind};
 
 mod folders;
@@ -15,6 +16,21 @@ mod juso;
 
 /// 같은 메모 창이 두 번 만들어지지 않도록 창 열기를 한 번에 하나씩 처리
 struct OpenLock(Mutex<()>);
+
+/// 미리 숨겨 만들어 둔 빈 스티커 창 (12-28 숨형: 두 번 눌러 여는 속도).
+/// 창을 새로 만드는 데 시간이 가장 많이 걸려서, 준비된 창에 메모만 넣어 띄움.
+/// 이 잠금을 쥔 채로 창을 건드리지 말 것 (트레이 메뉴와 서로 기다리다 멈출 수 있음)
+#[derive(Default)]
+struct Spares(Mutex<SpareState>);
+#[derive(Default)]
+struct SpareState {
+    /// 지금까지 만든 수 (창 이름이 겹치지 않게)
+    made: u32,
+    /// 아직 메모를 넣지 않은 창 이름과, 화면이 준비됐는지
+    idle: Option<(String, bool)>,
+    /// 메모 창 이름(note-12) → 실제로 쓰는 창 이름(note-s1)
+    used: HashMap<String, String>,
+}
 
 #[derive(serde::Deserialize)]
 struct StickyOpts {
@@ -30,6 +46,9 @@ struct StickyOpts {
     /// 이미 열려 있어도 x, y 자리로 옮김 (진행 보드에서 두 번 눌러 열 때)
     #[serde(default)]
     reposition: bool,
+    /// x, y를 잰 화면의 배율 (진행 보드가 알려 줌)
+    #[serde(default)]
+    scale: Option<f64>,
     /// 배경 투명 창 (진행 보드)
     #[serde(default)]
     transparent: bool,
@@ -49,7 +68,7 @@ fn yes() -> bool {
 #[tauri::command]
 async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts) -> Result<bool, String> {
     let _guard = lock.0.lock().map_err(|e| e.to_string())?;
-    if let Some(w) = app.get_webview_window(&opts.label) {
+    if let Some(w) = sticky_window(&app, &opts.label) {
         if let (true, Some(x), Some(y)) = (opts.reposition, opts.x, opts.y) {
             let _ = w.set_position(tauri::LogicalPosition::new(x, y));
         }
@@ -62,7 +81,108 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
         let _ = w.set_focus();
         return Ok(false);
     }
-    let mut b = WebviewWindowBuilder::new(&app, &opts.label, WebviewUrl::App(opts.url.into()))
+    if use_spare(&app, &opts) {
+        return Ok(true);
+    }
+    build_sticky(&app, opts)?;
+    Ok(true)
+}
+
+/// 메모 창 찾기. 미리 만들어 둔 창을 쓴 메모는 창 이름이 다름
+fn sticky_window(app: &AppHandle, label: &str) -> Option<tauri::WebviewWindow> {
+    let real = app.state::<Spares>().0.lock().ok().and_then(|s| s.used.get(label).cloned());
+    real.and_then(|r| app.get_webview_window(&r)).or_else(|| app.get_webview_window(label))
+}
+
+/// 준비된 빈 창이 있으면 이 메모를 넣으라고 알림. 자리·크기를 맞춰 두고, 내용을 넣은 창이 스스로 보임
+fn use_spare(app: &AppHandle, opts: &StickyOpts) -> bool {
+    let Some(id) = opts.label.strip_prefix("note-").and_then(|s| s.parse::<i64>().ok()) else {
+        return false;
+    };
+    let (Some(x), Some(y)) = (opts.x, opts.y) else {
+        return false; // 자리가 정해지지 않은 새 메모는 가운데에 새로 만듦
+    };
+    let label = {
+        let spares = app.state::<Spares>();
+        let Ok(mut s) = spares.0.lock() else { return false };
+        match s.idle.take() {
+            Some((l, true)) => l,
+            other => {
+                s.idle = other;
+                return false;
+            }
+        }
+    };
+    let Some(w) = app.get_webview_window(&label) else {
+        return false;
+    };
+    // 화면마다 배율이 다를 수 있어, 배율을 알면 실제 픽셀 자리로 먼저 옮긴 뒤 크기를 맞춤
+    let _ = match opts.scale {
+        Some(f) => w.set_position(tauri::PhysicalPosition::new((x * f).round() as i32, (y * f).round() as i32)),
+        None => w.set_position(tauri::LogicalPosition::new(x, y)),
+    };
+    let _ = w.set_size(tauri::LogicalSize::new(opts.w, opts.h));
+    let _ = w.set_title(&opts.title);
+    if app.emit_to(&label, "wm-spare-use", serde_json::json!({ "label": label, "id": id })).is_err() {
+        let _ = w.destroy();
+        return false;
+    }
+    if let Ok(mut s) = app.state::<Spares>().0.lock() {
+        s.used.retain(|_, v| app.get_webview_window(v).is_some());
+        s.used.insert(opts.label.clone(), label);
+    }
+    true
+}
+
+/// 빈 스티커 창을 하나 숨겨 만들어 둠 (이미 있으면 그대로)
+#[tauri::command]
+async fn prepare_spare(app: AppHandle, lock: State<'_, OpenLock>) -> Result<(), String> {
+    let _guard = lock.0.lock().map_err(|e| e.to_string())?;
+    let idle = app.state::<Spares>().0.lock().map_err(|e| e.to_string())?.idle.clone();
+    if idle.is_some_and(|(l, _)| app.get_webview_window(&l).is_some()) {
+        return Ok(());
+    }
+    let label = {
+        let spares = app.state::<Spares>();
+        let mut s = spares.0.lock().map_err(|e| e.to_string())?;
+        s.made += 1;
+        let l = format!("note-s{}", s.made);
+        s.idle = Some((l.clone(), false));
+        l
+    };
+    let opts = StickyOpts {
+        label,
+        url: "index.html?spare=1".into(),
+        title: "메모".into(),
+        x: Some(0.0),
+        y: Some(0.0),
+        w: 300.0,
+        h: 300.0,
+        min_w: 220.0,
+        min_h: 140.0,
+        reposition: false,
+        scale: None,
+        transparent: true,
+        on_top: false,
+        visible: false,
+    };
+    build_sticky(&app, opts)
+}
+
+/// 빈 스티커 창의 화면이 메모를 받을 준비가 됐다고 알림 (그 창이 스스로 부름)
+#[tauri::command]
+fn spare_ready(window: tauri::WebviewWindow, spares: State<'_, Spares>) {
+    if let Ok(mut s) = spares.0.lock() {
+        if let Some((l, ready)) = s.idle.as_mut() {
+            if l == window.label() {
+                *ready = true;
+            }
+        }
+    }
+}
+
+fn build_sticky(app: &AppHandle, opts: StickyOpts) -> Result<(), String> {
+    let mut b = WebviewWindowBuilder::new(app, &opts.label, WebviewUrl::App(opts.url.into()))
         .title(&opts.title)
         .inner_size(opts.w, opts.h)
         .min_inner_size(opts.min_w, opts.min_h)
@@ -93,7 +213,7 @@ async fn open_sticky(app: AppHandle, lock: State<'_, OpenLock>, opts: StickyOpts
         // 켤 때 끄는 버튼 없는 빈 노란 창이 뜨던 문제 (내용 보기 팝업)
         put_away(&w);
     }
-    Ok(true)
+    Ok(())
 }
 
 /// 내용 보기 팝업을 확실히 치움: 숨기고, 화면 밖으로도 옮김.
@@ -152,7 +272,12 @@ fn no_window_animation(_w: &tauri::WebviewWindow) {}
 #[tauri::command]
 fn show_all_stickies(app: AppHandle) -> usize {
     let mut n = 0;
+    let spare = app.state::<Spares>().0.lock().ok().and_then(|s| s.idle.clone()).map(|(l, _)| l);
     for (label, w) in app.webview_windows() {
+        // 미리 숨겨 둔 빈 스티커 창도 꺼내지 않음
+        if spare.as_deref() == Some(label.as_str()) {
+            continue;
+        }
         // 내용 보기 팝업(peek)과 우클릭 메뉴(menu)는 메모가 아니므로 꺼내지 않음 (꺼내면 빈 노란 창으로 보임)
         if label == "main" || label == "peek" || label == "menu" {
             continue;
@@ -511,6 +636,7 @@ pub fn run() {
         // 두 번 실행 막기: 이미 켜져 있으면 새로 켜지 않고 켜져 있는 관리 창을 앞으로 (가장 먼저 등록해야 함)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .manage(OpenLock(Mutex::new(())))
+        .manage(Spares::default())
         .manage(extras::HitRects::default())
         .plugin(
             tauri_plugin_sql::Builder::default()
@@ -551,6 +677,8 @@ pub fn run() {
             folder_exists,
             open_folder,
             open_sticky,
+            prepare_spare,
+            spare_ready,
             show_all_stickies,
             hide_peek,
             list_fonts,
