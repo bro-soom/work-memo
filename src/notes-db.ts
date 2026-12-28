@@ -1,6 +1,6 @@
 /* 스티커 메모·목록 메모 저장과, 메모 → 고객 정보 자동 정리 */
 import { trashNote, trashCustomer } from "./trash";
-import { getDb, getSetting, setSetting, loadStatuses, getCustomer, insertCustomer, updateCustomer, listQuotes, listHistory } from "./db";
+import { getDb, cachedSelect, getSetting, setSetting, loadStatuses, getCustomer, insertCustomer, updateCustomer, listQuotes, listHistory } from "./db";
 import { parseNote, firstLine, notLender } from "./parse";
 import type { Parsed } from "./parse";
 import type { Customer } from "./types";
@@ -67,7 +67,7 @@ export const colorLabel = (k: string) => colorOf(k).name + (colorKind(k) ? ` (${
 
 /** 고객마다 가장 새 메모(id가 가장 큰 것)의 색 */
 export async function customerColors(): Promise<Map<number, string>> {
-  const r = await db().select<{ customer_id: number; color: string }[]>(
+  const r = await cachedSelect<{ customer_id: number; color: string }>(
     "SELECT customer_id, color FROM notes WHERE id IN (SELECT MAX(id) FROM notes WHERE customer_id IS NOT NULL GROUP BY customer_id)",
   );
   return new Map(r.map((x) => [x.customer_id, x.color]));
@@ -129,7 +129,7 @@ export async function listBoards(): Promise<Board[]> {
 
 /** 고객마다 진행 보드의 어느 칸(목록)에 있는지: 고객 id → 칸 id (메모가 여럿이면 가장 최근에 고친 메모 기준) */
 export async function customerBoards(): Promise<Map<number, number>> {
-  const r = await db().select<{ customer_id: number; board_id: number }[]>(
+  const r = await cachedSelect<{ customer_id: number; board_id: number }>(
     "SELECT customer_id, board_id FROM notes WHERE customer_id IS NOT NULL AND board_id IS NOT NULL ORDER BY updated_at, id",
   );
   return new Map(r.map((x) => [x.customer_id, x.board_id]));
