@@ -975,3 +975,6 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .merge-box #merge-q { height: 26px; width: 200px; border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; }
 .merge-box .t { table-layout: fixed; width: 100%; }
 .merge-box .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 월 정산: 기표 완료 칸에 없는 고객 표시 (12-28 숨형: 진행 칸 합계와 달라 찾기 쉽게) */
+.out-col { font-size: 10.5px; color: #b42318; background: #fde8e7; border-radius: 3px; padding: 0 4px; margin-left: 4px; white-space: nowrap; }

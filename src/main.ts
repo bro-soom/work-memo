@@ -856,7 +856,7 @@ async function renderDash() {
               smList.length
                 ? smList
                     .map(
-                      (c) => `<tr><td>${esc(mdLabel(gpOf(c)))}</td><td><a href="#" data-open="${c.id}">${esc(c.name)}</a></td><td>${dealTag(kindOf(c), c.lender)}${ownTag(c)}</td><td>${esc(c.lender)}</td><td>${esc(c.partner)}</td><td>${esc(c.wrapper || c.referrer)}</td><td class="r">${amtOf(c) ? won(amtOf(c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
+                      (c) => `<tr><td>${esc(mdLabel(gpOf(c)))}</td><td><a href="#" data-open="${c.id}">${esc(c.name)}</a>${sm === month && stageOf(c) !== LAST ? ` <span class="out-col" title="진행 보드 기표 완료 칸에 이 고객 메모가 없어, 위 진행 칸의 기표 완료 합계에는 빠져 있습니다">칸 밖</span>` : ""}</td><td>${dealTag(kindOf(c), c.lender)}${ownTag(c)}</td><td>${esc(c.lender)}</td><td>${esc(c.partner)}</td><td>${esc(c.wrapper || c.referrer)}</td><td class="r">${amtOf(c) ? won(amtOf(c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
                     )
                     .join("")
                 : `<tr><td colspan="7" class="muted">이 달 기표 고객이 없습니다</td></tr>`
