@@ -556,3 +556,7 @@ body.sticky.drag-over-board { opacity: 0.5; }
 .kb-list li .kb-titlein { position: absolute; inset: 0; width: 100%; box-sizing: border-box; font-size: 12px; padding: 0 6px; border: 1px solid #2448b8; border-radius: 3px; z-index: 2; background: #fff; }
 /* 제목줄 두 번 누르기로 바처럼 줄인 스티커 (12-28 숨형) */
 body.sticky.rolled .bar ~ * { display: none !important; }
+/* 바로 줄였을 때는 보드 줄처럼: 18px 한 줄에 이름만 (12-28 숨형) */
+body.sticky.rolled .bar { height: 18px; padding: 0 6px; }
+body.sticky.rolled .bar > * { display: none !important; }
+body.sticky.rolled .bar::before { content: attr(data-roll); font-size: calc(1em - 1px); line-height: 18px; font-weight: 700; color: #222; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
