@@ -550,3 +550,6 @@ body.sticky.kanban > #app > .bar { display: none; }
 
 /* 스티커 창을 진행 보드 칸 위로 끄는 동안 반투명 (창 바탕이 투명이라 뒤의 보드가 보임) */
 body.sticky.drag-over-board { opacity: 0.5; }
+
+/* 제목줄 두 번 누르기로 바처럼 줄인 스티커 (12-28 숨형) */
+body.sticky.rolled .bar ~ * { display: none !important; }
