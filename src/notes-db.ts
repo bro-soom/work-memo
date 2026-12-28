@@ -1,7 +1,7 @@
 /* 스티커 메모·목록 메모 저장과, 메모 → 고객 정보 자동 정리 */
 import { trashNote } from "./trash";
 import { getDb, getSetting, setSetting, loadStatuses, getCustomer, insertCustomer, updateCustomer, listQuotes, listHistory } from "./db";
-import { parseNote, firstLine } from "./parse";
+import { parseNote, firstLine, notLender } from "./parse";
 import type { Parsed } from "./parse";
 import type { Customer } from "./types";
 import { DEFAULT_COLOR_KINDS, colorForKind, colorKind, dealDate, dealKind, loadAliases, normLender, pickLender } from "./lender";
@@ -792,6 +792,12 @@ export async function refreshLenders(): Promise<number> {
   for (const r of rows) {
     if (manualKeys(r).has("lender")) continue; // 직접 고친 금융사는 그대로
     const l = pickLender(parseNote(r.body), aliases);
+    // 예전에 "변경" 같은 낱말을 금융사로 잘못 읽어 둔 것은 지움 (12-28 숨형)
+    if (!l && r.lender && notLender(r.lender)) {
+      await db().execute("UPDATE customers SET lender = '' WHERE id = $1", [r.cid]);
+      changed++;
+      continue;
+    }
     if (l && l !== r.lender) {
       await db().execute("UPDATE customers SET lender = $1 WHERE id = $2", [l, r.cid]);
       changed++;
