@@ -464,6 +464,8 @@ async function noteView(id: number) {
     const sz = (await win.innerSize()).toLogical(f);
     if (rolledFrom == null) {
       rolledFrom = Math.round(sz.height);
+      // 바에는 보드 줄처럼 이름(고객이 아니면 첫 줄)만
+      bar.dataset.roll = whoEl.textContent?.trim() || firstLine(ta.value) || "(빈 메모)";
       document.body.classList.add("rolled");
       const h = Math.ceil(bar.getBoundingClientRect().height) + 2; // 테두리
       await win.setMinSize(new LogicalSize(220, h)).catch(() => {});
