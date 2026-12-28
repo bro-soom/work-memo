@@ -1,10 +1,49 @@
 import Database from "@tauri-apps/plugin-sql";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { Customer, Quote, HistoryItem } from "./types";
 import { setStatusList, setStatusCanon } from "./types";
 import { FAKE_CUSTOMERS } from "./seed";
 
 let db: Database;
+
+/* 큰 자료 읽기 저장해 두기 (12-28 숨형: 대시보드·고객 목록 탭이 느림)
+ * 탭을 옮길 때마다 고객 전체·메모 전체를 다시 읽던 것을, 바뀐 것이 없으면 저장해 둔 것을 씀.
+ * 이 창에서 무엇이든 쓰거나(execute) 다른 창이 바꿨다고 알리면(markChanged) 모두 버림 */
+const readCache = new Map<string, Promise<unknown[]>>();
+/** 바뀐 것이 있음: 저장해 둔 읽기를 모두 버림 */
+export function markChanged(): void {
+  readCache.clear();
+}
+/** 같은 글의 읽기는 바뀐 것이 없으면 저장해 둔 것으로. 받은 줄은 복사본이라 고쳐도 됨 */
+export async function cachedSelect<T extends object>(sql: string, args: unknown[] = []): Promise<T[]> {
+  const k = sql + "\u0000" + JSON.stringify(args);
+  let p = readCache.get(k) as Promise<T[]> | undefined;
+  if (!p) {
+    p = db.select<T[]>(sql, args);
+    readCache.set(k, p);
+    p.catch(() => readCache.delete(k));
+  }
+  return (await p).map((r) => ({ ...r }));
+}
+let heard = false;
+/** 쓰기가 일어나면 저장해 둔 읽기를 버리게 (창마다 연결을 열 때 한 번). 다른 창의 바뀜 알림(windows.ts CHANGED)도 */
+function watchWrites(d: Database): Database {
+  if (!heard) {
+    heard = true;
+    void listen("wm-changed", () => readCache.clear()).catch(() => {});
+  }
+  const orig = d.execute.bind(d);
+  d.execute = (async (sql: string, args?: unknown[]) => {
+    readCache.clear();
+    try {
+      return await orig(sql, args);
+    } finally {
+      readCache.clear();
+    }
+  }) as typeof d.execute;
+  return d;
+}
 
 /** 다른 파일(스티커 메모)에서 같은 데이터베이스를 쓰기 위해 */
 export function getDb(): Database {
@@ -39,7 +78,7 @@ export async function renameStatus(oldName: string, newName: string): Promise<vo
 export async function openDb(reuse = false): Promise<void> {
   if (reuse) {
     try {
-      db = Database.get("sqlite:work-memo.db");
+      db = watchWrites(Database.get("sqlite:work-memo.db"));
       await db.select("SELECT 1");
       await loadStatuses();
       return;
@@ -47,7 +86,7 @@ export async function openDb(reuse = false): Promise<void> {
       /* 원래 방식으로 */
     }
   }
-  db = await Database.load("sqlite:work-memo.db");
+  db = watchWrites(await Database.load("sqlite:work-memo.db"));
   // 저장 속도: 연결을 WAL 저장 방식으로 바꿔 끼움 (fastdb.rs). 실패해도 원래 방식으로 계속
   await invoke("db_tune").catch(() => {});
   await db.execute("PRAGMA foreign_keys = ON");
@@ -95,7 +134,7 @@ export async function setSetting(key: string, value: string): Promise<void> {
 /* ---------- 고객 ---------- */
 
 export async function allCustomers(): Promise<Customer[]> {
-  return db.select<Customer[]>("SELECT * FROM customers ORDER BY id");
+  return cachedSelect<Customer>("SELECT * FROM customers ORDER BY id");
 }
 
 /** 검색어: 이름·담보제공자·전화(숫자만 비교)·주소·거래처·래퍼·소개자·상태·메모·고객번호 어디서나.

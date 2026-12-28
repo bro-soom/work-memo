@@ -17,6 +17,8 @@ import {
   listHistory,
   addHistoryOnce,
   removeHistory,
+  cachedSelect,
+  markChanged,
   markContacted,
   getDb,
 } from "./db";
@@ -417,6 +419,9 @@ function dragStages(root: HTMLElement): void {
   });
 }
 
+/** 숫자 1,234 꼴 (한 번 만들어 계속 씀) */
+const KR_NUM = new Intl.NumberFormat("ko-KR");
+
 async function renderDash() {
   // 자료는 한꺼번에 읽음. 하나씩 기다리면 읽는 횟수만큼 화면이 늦게 뜸 (12-28 숨형)
   const [
@@ -434,15 +439,15 @@ async function renderDash() {
     getSetting("dash_sort"),
     getSetting("dash_stage_h"),
     loadAliases(),
-    getDb().select<{ customer_id: number; body: string; updated_at: string }[]>(
+    cachedSelect<{ customer_id: number; body: string; updated_at: string }>(
       "SELECT customer_id, body, updated_at FROM notes WHERE customer_id IS NOT NULL ORDER BY board_id IS NULL, id DESC",
     ),
-    getDb().select<{ customer_id: number; d: string }[]>(
+    cachedSelect<{ customer_id: number; d: string }>(
       "SELECT customer_id, MAX(date) AS d FROM history WHERE date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' AND text NOT LIKE '사후관리%' GROUP BY customer_id",
     ),
     getDb().select<{ customer_id: number; text: string; date: string }[]>("SELECT customer_id, text, date FROM history WHERE text LIKE '사후관리%' OR (text = '생일 연락' AND date = $1)", [today()]),
     fundedRows(),
-    getDb().select<{ customer_id: number; lender: string; limit_amt: string }[]>("SELECT customer_id, lender, limit_amt FROM quotes ORDER BY id"),
+    cachedSelect<{ customer_id: number; lender: string; limit_amt: string }>("SELECT customer_id, lender, limit_amt FROM quotes ORDER BY id"),
     colorAcks(),
     docSettings(),
     docLists(),
@@ -663,7 +668,7 @@ async function renderDash() {
   }
   // 중개 보고: 진행 중(대시보드 진행 칸에 있는) 중개 건을 접수자별로 (12-23 숨형)
   const brokerGroups = groupReports(staged.filter((x) => x.st < LAST).map((x) => x.c).filter((c) => kindOf(c) === "중개"));
-  const won = (n: number) => n.toLocaleString("ko-KR");
+  const won = (n: number) => KR_NUM.format(n); // toLocaleString은 부를 때마다 느림
   // 만원 → "1억 4,000만" / "2억" / "9,800만" (딱 떨어지는 억은 "만"을 붙이지 않음)
   const eok = (n: number) => (n >= 10000 ? `${Math.floor(n / 10000)}억${n % 10000 ? ` ${won(n % 10000)}만` : ""}` : `${won(n)}만`);
   // 월 정산: 기표일(접수 이력 '기표' 줄 → 없으면 기표로 바뀐 날)로 달을 나눔
@@ -1380,7 +1385,7 @@ async function renderDash() {
  *  "26.12.02 접수> … > 18(금) 기표"는 줄 맨 앞 접수일이 아니라 기표 단계의 날짜(12-18)가 기표일 */
 type FundedRow = { customer_id: number; date: string; text: string };
 const fundedRows = () =>
-  getDb().select<FundedRow[]>(
+  cachedSelect<FundedRow>(
     "SELECT customer_id, date, text FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '중개 보고%' AND text NOT LIKE '사후관리%'",
   );
 function fundedDates(list: Customer[], rows: FundedRow[]): Map<number, string> {
@@ -4267,11 +4272,27 @@ window.addEventListener("beforeunload", () => {
     let ft: number | undefined;
     // 메모가 바뀌면 지금 보고 있는 화면을 새로 그림 (고객 화면은 그대로, 하던 일이 있으면 끝난 뒤에)
     let rt: number | undefined;
+    // 관리 창이 숨었거나 내려가 있으면 다시 그리지 않고, 다시 보일 때 한 번만 (12-28 숨형: 스티커를 쓰는 동안 뒤에서 대시보드를 계속 다시 그려 버벅임)
+    let stale = false;
+    const mainWin = getCurrentWindow();
+    const unseen = async () => document.visibilityState === "hidden" || !(await mainWin.isVisible().catch(() => true)) || (await mainWin.isMinimized().catch(() => false));
     const refreshSoon = () => {
       clearTimeout(rt);
-      rt = window.setTimeout(() => (midWork() ? refreshSoon() : void refreshView()), 300);
+      rt = window.setTimeout(async () => {
+        if (await unseen()) return void (stale = true);
+        if (midWork()) return refreshSoon();
+        void refreshView();
+      }, 300);
     };
+    const catchUp = () => {
+      if (!stale) return;
+      stale = false;
+      refreshSoon();
+    };
+    document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && catchUp());
+    await mainWin.onFocusChanged(({ payload }) => payload && catchUp()).catch(() => {});
     await listen<{ kind: string; id: number }>(CHANGED, (e) => {
+      markChanged(); // 다른 창이 바꿈 → 저장해 둔 읽기 버림
       detailNoteChanged?.(e.payload.kind, e.payload.id);
       refreshSoon();
       clearTimeout(ft);

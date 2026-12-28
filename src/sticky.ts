@@ -1083,6 +1083,8 @@ function besideRow(rowTop: number, rowBottom: number, h: number, top: number, bo
 const PEEK_W = 340;
 /** 같은 줄을 이 시간(ms) 안에 다시 누르면 두 번 누르기로 봄 (12-22 숨형: 0.45초는 너무 빨라서 힘듦) */
 const DOUBLE_MS = 1000;
+/** 숫자 1,234 꼴 (한 번 만들어 계속 씀: toLocaleString은 부를 때마다 느림) */
+const KR_NUM = new Intl.NumberFormat("ko-KR");
 
 /** 진행 보드. only가 있으면 보드에서 떼어 낸 그 칸 하나만 보여 주는 창 (라벨 col-칸번호) */
 async function kanbanView(only = 0) {
@@ -1157,7 +1159,7 @@ async function kanbanView(only = 0) {
             // 이름 오른쪽 빈 자리: 자서·기표 예정 칸은 날짜, 나머지는 진행금액 (12-22 숨형 2안)
             const date = planDate(b.title, n, cu?.funded_at ?? "");
             const amt = cu ? customerAmount(cu, quotes.get(cu.id) ?? [], aliases) : 0;
-            const amtText = amt.toLocaleString("ko-KR");
+            const amtText = KR_NUM.format(amt);
             const right = date
               ? `<span class="kb-r day${isLate(date, today()) ? " late" : ""}" title="${isLate(date, today()) ? "예정일 지남 · " : ""}${amt ? `진행금액 ${amtText}만원` : ""}">${mdLabel(date)}</span>`
               : amt
