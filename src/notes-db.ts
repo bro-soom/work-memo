@@ -43,6 +43,8 @@ export interface Note {
   is_open: number;
   created_at: string;
   updated_at: string;
+  /** 보드 줄에 보일 제목 (숨형이 정함). 비면 고객 이름·첫 줄 */
+  title: string;
 }
 
 /** 메모 색: [위 띠, 본문, 목록 줄] */
@@ -438,7 +440,7 @@ export async function createNote(o: { board_id?: number | null; body?: string; c
   return Number(r.lastInsertId);
 }
 
-const NOTE_COLS = ["body", "color", "x", "y", "w", "h", "is_open", "board_id", "board_sort", "customer_id"];
+const NOTE_COLS = ["body", "color", "x", "y", "w", "h", "is_open", "board_id", "board_sort", "customer_id", "title"];
 export async function updateNote(id: number, patch: Partial<Note>, touch = false): Promise<void> {
   const keys = Object.keys(patch).filter((k) => NOTE_COLS.includes(k));
   if (!keys.length) return;
