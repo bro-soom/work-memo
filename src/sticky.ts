@@ -1,6 +1,6 @@
 /* 바탕화면에 띄우는 스티커 메모 창과 목록 메모 창 */
 import { toggleMark, addBox, setTextKeepCaret } from "./marks";
-import { withRoadAddr } from "./roadaddr";
+import { withRoadAddr, roadAddrFailed } from "./roadaddr";
 import { getCurrentWindow, LogicalSize, LogicalPosition, PhysicalPosition } from "@tauri-apps/api/window";
 import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
@@ -608,6 +608,8 @@ async function noteView(id: number, ready?: () => Promise<void>) {
   async function fillRoad() {
     const before = ta.value;
     const nb = await withRoadAddr(before);
+    const err = roadAddrFailed();
+    if (err) rec.textContent = `도로명 주소 못 넣음: ${err}`;
     if (!nb || ta.value !== before) return; // 찾는 동안 글을 더 썼으면 다음에
     setTextKeepCaret(ta, nb);
     fixedBody = normalizeScheduleText(nb, fixedBody);
