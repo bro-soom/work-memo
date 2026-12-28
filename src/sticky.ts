@@ -9,7 +9,7 @@ import { isLate, planDate } from "./report";
 import { today } from "./types";
 import { normalizeScheduleText, mdLabel } from "./schedule";
 import { canAutoCreate, createFolder, folderName, locateFolder } from "./folders";
-import { openDb, loadStatuses, getCustomer, getSetting, setSetting, allCustomers, allQuotes } from "./db";
+import { openDb, loadStatuses, getCustomer, getSetting, setSetting, allCustomers, allQuotes, listQuotes } from "./db";
 import { colorForKind, loadAliases, customerAmount, shortLender } from "./lender";
 import {
   whyKeepStatus,
@@ -42,6 +42,8 @@ import {
   noteOfCustomer,
 } from "./notes-db";
 import type { Note, Board } from "./notes-db";
+import type { Customer, Quote } from "./types";
+import type { AliasMap } from "./lender";
 import { parseNote } from "./parse";
 import { guideText } from "./guide";
 import { copyText } from "./clip";
@@ -508,6 +510,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
 
   const showDate = (s: string) => (dateEl.textContent = s.slice(0, 16));
   showDate(note.updated_at);
+  let lastRec = ""; // 고객 인식 줄에 마지막으로 보인 글 (본문만 저장한 뒤 다시 보여 줌)
 
   async function refreshRecognized() {
     const p = parseNote(ta.value);
@@ -515,6 +518,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
     showWho(p);
     rec.textContent = recognizedText(p, c);
     rec.title = rec.textContent;
+    lastRec = rec.textContent;
     await win.setTitle(firstLine(ta.value).slice(0, 40) || "메모").catch(() => {});
   }
 
@@ -573,15 +577,30 @@ async function noteView(id: number, ready?: () => Promise<void>) {
   // 자동 저장: 글을 멈추고 0.6초 뒤
   let t: number | undefined;
   let dirty = false;
-  async function save() {
+  // 저장을 둘로 나눔 (12-28 숨형: 쓰다 멈출 때마다 버벅임)
+  //  - 0.6초 쉬면 본문만 저장(가벼움)
+  //  - 고객 정보 다시 읽기·다른 창 알림(무거움)은 2초 넘게 쉬거나, 메모에서 나가거나, Ctrl+S·닫기 때 한 번
+  let needSync = false;
+  let t2: number | undefined;
+  async function quickSave() {
     if (!dirty) return;
     dirty = false;
+    needSync = true;
     await updateNote(id, { body: ta.value }, true);
+    if (!dirty && lastRec) rec.textContent = lastRec;
+  }
+  async function save() {
+    clearTimeout(t);
+    clearTimeout(t2);
+    await quickSave();
+    if (!needSync) return;
+    needSync = false;
     const r = await syncNote(id);
     note = (await getNote(id)) as Note;
     showDate(note.updated_at);
     rec.textContent = recognizedText(r.parsed, r.customer);
     rec.title = rec.textContent;
+    lastRec = rec.textContent;
     showWho(r.parsed);
     await win.setTitle(firstLine(ta.value).slice(0, 40) || "메모").catch(() => {});
     notifyChanged("note", id);
@@ -591,7 +610,9 @@ async function noteView(id: number, ready?: () => Promise<void>) {
     dirty = true;
     rec.textContent = "저장 중…";
     clearTimeout(t);
-    t = window.setTimeout(save, 600);
+    clearTimeout(t2);
+    t = window.setTimeout(() => void quickSave(), 600);
+    t2 = window.setTimeout(() => void save(), 2000);
   });
   // 일정 줄 글자 고치기 (예: "18(수) 자서 1400 출" → "18일(금) 자서 1400 출", "20 기표" → "20일(일) 기표")
   // 쓰는 도중에는 바꾸지 않고, 메모에서 나가거나 Ctrl+S 할 때만. 이번에 새로 쓰거나 고친 줄만 고침
@@ -783,7 +804,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
       await fillBoards();
     }
     // 관리 창(고객 상세)에서 이 메모를 고쳤으면 내용·색을 다시 불러옴
-    if (p.kind === "note" && p.id === id && !dirty) {
+    if (p.kind === "note" && p.id === id && !dirty && !needSync) {
       const fresh = await getNote(id);
       if (!fresh) return;
       note = fresh;
@@ -1120,6 +1141,63 @@ async function kanbanView(only = 0) {
   let pressed = false; // 줄·칸 머리를 누르고 있거나 끄는 중
   let saving = 0; // 아직 저장 중인 옮기기 수
   const busy = () => pressed || saving > 0 || !!colsEl.querySelector('.kb-new, .kb-autoin, .kb-titlein, [contenteditable="true"]');
+  /** 보드 줄 하나 그리기 (그리기 전체와, 메모 하나만 바뀌었을 때 비교에 같이 씀) */
+  function rowHtml(n: Note & { auto?: boolean; done?: boolean }, b: Board, cu: Customer | undefined, qs: Quote[], aliases: AliasMap, boardName: Map<number, string>): string {
+    const p = parseNote(n.body);
+    const name = (n.title || "").trim() || (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
+    const kind = cu ? kindWithColor(cu, n.color) : "";
+    // 내 담당이 아닌 금융사면 이름표. 자건(빨강)도 다른 금융사로 진행했으면 표시
+    const who = kind || "자건";
+    const tag = cu && kind !== "직접" && (kind || cu.lender) ? `<span class="kb-tag" title="${who}${cu.lender ? ` · ${esc(cu.lender)}` : ""}"><span>${esc(shortLender(cu.lender) || who)}</span></span>` : "";
+    // 칸 이름과 같은 상태 글은 겹치는 정보라 뺌
+    const same = cu?.sub_status.replace(/\s/g, "") === b.title.replace(/\s/g, "");
+    const sub = cu?.sub_status && !same ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
+    // 이름 오른쪽 빈 자리: 자서·기표 예정 칸은 날짜, 나머지는 진행금액 (12-22 숨형 2안)
+    const date = planDate(b.title, n, cu?.funded_at ?? "");
+    const amt = cu ? customerAmount(cu, qs, aliases) : 0;
+    const amtText = KR_NUM.format(amt);
+    const right = date
+      ? `<span class="kb-r day${isLate(date, today()) ? " late" : ""}" title="${isLate(date, today()) ? "예정일 지남 · " : ""}${amt ? `진행금액 ${amtText}만원` : ""}">${mdLabel(date)}</span>`
+      : amt
+        ? `<span class="kb-r">${amtText}</span>`
+        : "";
+    // 줄 색 = 그 스티커 메모의 제목줄 색 (보드 칸 색과 관계없이)
+    // 자동으로 보이는 줄: 끌어 옮기지 않음. 원래 있는 칸 이름을 오른쪽에
+    if (n.auto) {
+      const home = n.board_id ? boardName.get(n.board_id) ?? "" : "보드 밖";
+      return `<li class="kb-auto${n.done ? " done" : ""}" draggable="false" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="${n.done ? "▣ 마침 · 우클릭 '끝남'으로 빼기" : "메모에 □ 표시가 있어 자동으로 보입니다"} · 한 번: 내용 보기 · 두 번: 스티커"><div class="kb-row">${n.done ? `<span class="kb-done">▣</span>` : ""}<b class="kb-name">${esc(name)}</b>${tag}${sub}<span class="kb-r kb-home">${esc(home)}</span></div></li>`;
+    }
+    return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}${right}</div></li>`;
+  }
+  // 마지막으로 그린 줄: 메모 id → 그 줄 (메모 하나만 바뀐 알림이면 이것과 비교해 같으면 다시 그리지 않음)
+  let shown = new Map<number, { bid: number; html: string; cid: number | null }>();
+  let autoShown = new Set<number>();
+  let lastAliases: AliasMap = new Map();
+  let lastBoards: Board[] = [];
+  /** 메모 하나가 바뀐 알림: 이 창에 보이는 줄이 실제로 달라지는지 (12-28 숨형: 쓰다 멈출 때마다 보드 전체를 다시 그려 버벅임).
+   *  돌려주는 값: 다시 그려야 하면 true. 모르면 true (안전하게 다시 그림) */
+  async function rowChanged(id: number): Promise<boolean> {
+    const before = shown.get(id);
+    if (autoShown.has(id)) return true;
+    const n = await getNote(id);
+    if (!n) return !!before;
+    // 자동으로 모으는 칸 글자(□ 용증 등)가 들어 있으면 그 칸 줄이 생기거나 없어질 수 있음
+    for (const b of lastBoards) if (b.auto_kw && autoWords(b.auto_kw).some((w) => n.body.includes(w))) return true;
+    const mine = lastBoards.find((b) => b.id === n.board_id);
+    if (!mine && !before) return false; // 이 창에 없는 메모
+    if (!mine || !before || before.bid !== mine.id || before.cid !== n.customer_id) return true;
+    const names = new Map(lastBoards.map((b) => [b.id, b.title]));
+    if (n.customer_id == null) return rowHtml(n, mine, undefined, [], lastAliases, names) !== before.html;
+    // 고객 정보(금액·이름표)가 바뀌면 같은 고객의 다른 줄도 달라지므로 그 줄들도 같이 비교
+    const [cu, qs] = await Promise.all([getCustomer(n.customer_id), listQuotes(n.customer_id)]);
+    for (const [nid, r] of shown) {
+      if (r.cid !== n.customer_id) continue;
+      const m = nid === id ? n : await getNote(nid);
+      const mb = m && lastBoards.find((b) => b.id === m.board_id);
+      if (!m || !mb || mb.id !== r.bid || rowHtml(m, mb, cu ?? undefined, qs, lastAliases, names) !== r.html) return true;
+    }
+    return false;
+  }
   let drawing = 0;
   async function render() {
     const my = ++drawing;
@@ -1137,6 +1215,10 @@ async function kanbanView(only = 0) {
     const boardName = new Map(all.map((b) => [b.id, b.title]));
     if (my !== drawing) return; // 더 나중에 시작한 그리기가 있으면 옛 내용으로 덮지 않음
     if (busy()) return rerender();
+    shown = new Map();
+    autoShown = new Set();
+    lastAliases = aliases;
+    lastBoards = boards;
     const total = lists.reduce((n, l) => n + l.filter((x) => !x.auto).length, 0);
     titleEl.textContent = `진행 보드 · ${total}명`;
     const keepScroll = new Map([...colsEl.querySelectorAll<HTMLElement>(".kb-col")].map((c) => [c.dataset.bid, c.querySelector(".kb-list")!.scrollTop]));
@@ -1146,32 +1228,10 @@ async function kanbanView(only = 0) {
         const c = colorOf(b.color);
         const rows = lists[i]
           .map((n) => {
-            const cu = n.customer_id ? custs.get(n.customer_id) : undefined;
-            const p = parseNote(n.body);
-            const name = (n.title || "").trim() || (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
-            const kind = cu ? kindWithColor(cu, n.color) : "";
-            // 내 담당이 아닌 금융사면 이름표. 자건(빨강)도 다른 금융사로 진행했으면 표시
-            const who = kind || "자건";
-            const tag = cu && kind !== "직접" && (kind || cu.lender) ? `<span class="kb-tag" title="${who}${cu.lender ? ` · ${esc(cu.lender)}` : ""}"><span>${esc(shortLender(cu.lender) || who)}</span></span>` : "";
-            // 칸 이름과 같은 상태 글은 겹치는 정보라 뺌
-            const same = cu?.sub_status.replace(/\s/g, "") === b.title.replace(/\s/g, "");
-            const sub = cu?.sub_status && !same ? `<span class="kb-sub">${esc(cu.sub_status)}</span>` : "";
-            // 이름 오른쪽 빈 자리: 자서·기표 예정 칸은 날짜, 나머지는 진행금액 (12-22 숨형 2안)
-            const date = planDate(b.title, n, cu?.funded_at ?? "");
-            const amt = cu ? customerAmount(cu, quotes.get(cu.id) ?? [], aliases) : 0;
-            const amtText = KR_NUM.format(amt);
-            const right = date
-              ? `<span class="kb-r day${isLate(date, today()) ? " late" : ""}" title="${isLate(date, today()) ? "예정일 지남 · " : ""}${amt ? `진행금액 ${amtText}만원` : ""}">${mdLabel(date)}</span>`
-              : amt
-                ? `<span class="kb-r">${amtText}</span>`
-                : "";
-            // 줄 색 = 그 스티커 메모의 제목줄 색 (보드 칸 색과 관계없이)
-            // 자동으로 보이는 줄: 끌어 옮기지 않음. 원래 있는 칸 이름을 오른쪽에
-            if (n.auto) {
-              const home = n.board_id ? boardName.get(n.board_id) ?? "" : "보드 밖";
-              return `<li class="kb-auto${n.done ? " done" : ""}" draggable="false" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="${n.done ? "▣ 마침 · 우클릭 '끝남'으로 빼기" : "메모에 □ 표시가 있어 자동으로 보입니다"} · 한 번: 내용 보기 · 두 번: 스티커"><div class="kb-row">${n.done ? `<span class="kb-done">▣</span>` : ""}<b class="kb-name">${esc(name)}</b>${tag}${sub}<span class="kb-r kb-home">${esc(home)}</span></div></li>`;
-            }
-            return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}${right}</div></li>`;
+            const html = rowHtml(n, b, n.customer_id ? custs.get(n.customer_id) : undefined, n.customer_id ? (quotes.get(n.customer_id) ?? []) : [], aliases, boardName);
+            if (!n.auto) shown.set(n.id, { bid: b.id, html, cid: n.customer_id });
+            else autoShown.add(n.id);
+            return html;
           })
           .join("");
         return `<section class="kb-col" data-bid="${b.id}"${b.auto_kw ? ` data-auto="1"` : ""} style="--bar:${c.bar};--body:${c.body};--row:${c.row}">
@@ -1754,8 +1814,12 @@ async function kanbanView(only = 0) {
   });
 
   rememberGeometry((g) => (only ? updateBoard(only, g) : setSetting("kanban_geo", JSON.stringify(g))));
-  await listen(CHANGED, (e) => {
-    if ((e.payload as { kind: string }).kind !== "font") rerender();
+  await listen(CHANGED, async (e) => {
+    const p = e.payload as { kind: string; id?: number };
+    if (p.kind === "font") return;
+    // 메모 하나의 글만 바뀌었으면, 보드에 보이는 줄이 달라질 때만 다시 그림
+    if (p.kind === "note" && p.id != null && !(await rowChanged(p.id).catch(() => true))) return;
+    rerender();
   });
 }
 
@@ -1777,18 +1841,30 @@ async function peekView() {
   let showing = false; // 띄우는 중 (이때는 숨기지 않음)
   let t: number | undefined;
   let dirty = false;
-  const save = async () => {
-    clearTimeout(t);
+  // 스티커와 같이: 0.6초 쉬면 본문만, 2초 쉬거나 닫을 때 고객 정보·알림 (12-28)
+  let needSync = false;
+  let t2: number | undefined;
+  const quickSave = async () => {
     if (!dirty || !id) return;
     dirty = false;
+    needSync = true;
     await updateNote(id, { body: ta.value }, true);
+  };
+  const save = async () => {
+    clearTimeout(t);
+    clearTimeout(t2);
+    await quickSave();
+    if (!needSync || !id) return;
+    needSync = false;
     await syncNote(id);
     notifyChanged("note", id);
   };
   ta.addEventListener("input", () => {
     dirty = true;
     clearTimeout(t);
-    t = window.setTimeout(save, 600);
+    clearTimeout(t2);
+    t = window.setTimeout(() => void quickSave(), 600);
+    t2 = window.setTimeout(() => void save(), 2000);
   });
   // 띄우기와 치우기가 겹치면 띄운 창이 화면 밖으로 갈 수 있어 온 순서대로 하나씩 함
   let queue: Promise<unknown> = Promise.resolve();

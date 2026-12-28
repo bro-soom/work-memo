@@ -2,7 +2,7 @@
 // 파일 이름 예: "김수민 부가세.pdf", "김수민 소금원.pdf", "김수민 사업자.pdf"
 import { invoke } from "@tauri-apps/api/core";
 import { getDb, getSetting, setSetting, getCustomer } from "./db";
-import { canAutoCreate, createFolder, inTurn, locateFolder } from "./folders";
+import { canAutoCreate, createFolder, docRetryDue, inTurn, locateFolder } from "./folders";
 import type { Customer } from "./types";
 
 const db = () => getDb();
@@ -117,6 +117,7 @@ export async function scanDownloads(): Promise<number> {
       }
     }
     // 폴더가 없어 기다리던 서류: 그 고객 폴더가 생겼으면(같은 고객의 다른 서류로 [번호 붙은 새 폴더 만들기]를 눌렀을 때 등) 이어서 옮김 (12-28 숨형)
+    if (!docRetryDue()) return n;
     const waiting = await db().select<DocFile[]>(`SELECT * FROM doc_files WHERE state='pending' AND reason LIKE '${NO_FOLDER}%'`);
     for (const r of waiting) {
       const c = await getCustomer(Number(r.reason.slice(NO_FOLDER.length)));
