@@ -26,6 +26,7 @@ export function jibunKeyword(line: string): string {
 
 /** 메모에 도로명 줄을 넣은 새 글. 넣을 것이 없거나(이미 있음·지번 없음·승인키 없음·못 찾음) 실패하면 null */
 export async function withRoadAddr(body: string): Promise<string | null> {
+  fresh = "";
   const p = parseNote(body);
   if (!p.addr_jibun || p.addr_road) return null;
   const key = ((await getSetting("juso_key")) || "").trim();
@@ -40,6 +41,7 @@ export async function withRoadAddr(body: string): Promise<string | null> {
       lastError = "";
     } catch (e) {
       lastError = String(e);
+      fresh = lastError;
       return null; // 인터넷·승인키 문제는 다음에 다시
     }
   }
@@ -51,6 +53,12 @@ export async function withRoadAddr(body: string): Promise<string | null> {
   if ((lines[at + 1] ?? "").replace(/\s/g, "") === road.replace(/\s/g, "")) return null;
   lines.splice(at + 1, 0, road);
   return lines.join("\n");
+}
+
+/** 바로 전 withRoadAddr에서 난 오류 (없으면 ""). 메모 아래 줄에 보여 줌 (12-28 숨형: 자동으로 안 들어감) */
+let fresh = "";
+export function roadAddrFailed(): string {
+  return fresh;
 }
 
 /** 마지막 검색 오류 (설정 화면 시험 단추용) */

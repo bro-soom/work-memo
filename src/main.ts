@@ -1,4 +1,4 @@
-import { withRoadAddr, testRoadAddr } from "./roadaddr";
+import { withRoadAddr, testRoadAddr, roadAddrFailed } from "./roadaddr";
 import { toggleMark, addBox, setTextKeepCaret } from "./marks";
 import {
   openDb,
@@ -2909,6 +2909,8 @@ async function renderDetail(id: number) {
     const fillRoad = async () => {
       const before = ta.value;
       const nb = await withRoadAddr(before);
+      const err = roadAddrFailed();
+      if (err) foot.textContent = `도로명 주소 못 넣음: ${err}`;
       if (!nb || ta.value !== before) return;
       setTextKeepCaret(ta, nb);
       fixedBody = normalizeScheduleText(nb, fixedBody);
