@@ -37,12 +37,12 @@ export function reportStatus(c: Customer, rules: Rule[], dates: PlanDates): stri
   return c.report_text.trim() || autoReport(c.status, rules, dates.get(c.id));
 }
 
-/** 아침 보고 대상: 직접 진행건(kind)이고 진행 상태가 "서류준비중"부터 기표 완료 앞까지인 고객 (기표 완료는 일이 끝난 것이라 보고 안 함, 12-22 숨형).
- *  진행 상태 목록에 "서류준비중"이 없으면 맨 앞(접수) 상태만 빼고 모두 */
+/** 아침 보고 대상: 직접 진행건(kind)이고 진행 상태가 "신용조회완료"부터 기표 완료 앞까지인 고객 (기표 완료는 일이 끝난 것이라 보고 안 함, 12-22 숨형. 신용조회완료도 보고, 12-28 숨형).
+ *  진행 상태 목록에 "신용조회완료"가 없으면 맨 앞(접수) 상태만 빼고 모두 */
 export function isReportTarget(c: Customer, kind: DealKind): boolean {
   const list = statuses();
   const i = list.indexOf(c.status);
-  const from = Math.max(1, list.indexOf(statusFor("서류준비중")));
+  const from = Math.max(1, list.indexOf(statusFor("신용조회완료")));
   return kind === "직접" && i >= from && !isDone(c.status);
 }
 
