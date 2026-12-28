@@ -998,13 +998,16 @@ function clickThrough() {
   let dragging = false;
   let raf = 0;
   let last = "";
+  /** 보이는 곳의 사각형. 끄는 중(pad)에는 칸마다 자석이 붙는 거리만큼 넓힘(magnet.ts SIDE·BELOW) */
+  const rectsOf = (pad: boolean) =>
+    [...document.querySelectorAll<HTMLElement>(".bar, .kb-col, .s-empty, body > *:not(#app):not(script)")]
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.height > 0)
+      .map((r) => (pad ? [r.left - 40, r.top - 40, r.width + 80, r.height + 40 + 24] : [r.left, r.top, r.width, r.height]).map((v) => Math.round(v)));
   const send = () => {
     raf = 0;
     if (dragging) return;
-    const rects = [...document.querySelectorAll<HTMLElement>(".bar, .kb-col, .s-empty, body > *:not(#app):not(script)")]
-      .map((el) => el.getBoundingClientRect())
-      .filter((r) => r.width > 0 && r.height > 0)
-      .map((r) => [r.left, r.top, r.width, r.height].map((v) => Math.round(v)));
+    const rects = rectsOf(false);
     const key = JSON.stringify(rects);
     if (key === last) return;
     last = key;
@@ -1017,10 +1020,12 @@ function clickThrough() {
   new MutationObserver(later).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
   document.addEventListener("scroll", later, true);
   window.addEventListener("resize", later);
+  // 끄는 동안: 전에는 창 전체가 받게 해서, 떼어 낸 칸 창의 투명한 아래쪽이 그 밑에 있는 다른 칸 창을 가려
+  // 위 칸에서 아래 칸으로 옮길 수 없었음 (12-28 숨형). 이제 칸 둘레(자석 거리)만 받고 나머지는 밑의 창으로 지나가게
   document.addEventListener("dragstart", () => {
     dragging = true;
     last = "";
-    void invoke("set_hit_rects", { rects: null }).catch(() => {});
+    void invoke("set_hit_rects", { rects: rectsOf(true) }).catch(() => {});
   }, true);
   const end = () => {
     if (!dragging) return;
