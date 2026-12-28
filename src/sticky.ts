@@ -82,8 +82,10 @@ function applyColor(key: string) {
   document.body.style.setProperty("--row", c.row);
 }
 
-/** 바로 줄여 둔 스티커의 원래 높이 (줄여 둔 동안에도 저장은 원래 높이로) */
-let rolledFrom: number | null = null;
+/** 바로 줄여 둔 스티커의 원래 크기 (줄여 둔 동안에도 저장은 원래 크기로) */
+let rolledFrom: { w: number; h: number } | null = null;
+/** 줄인 바의 너비 = 보드 칸 너비(.kb-col 130px)와 같게 (12-28 숨형) */
+const ROLL_W = 130;
 
 /** 창을 옮기거나 크기를 바꾸면 위치를 저장 (다음에 같은 자리에 열림) */
 function rememberGeometry(save: (g: { x: number; y: number; w: number; h: number }) => Promise<void>) {
@@ -95,7 +97,7 @@ function rememberGeometry(save: (g: { x: number; y: number; w: number; h: number
       const f = await win.scaleFactor();
       const p = (await win.outerPosition()).toLogical(f);
       const s = (await win.innerSize()).toLogical(f);
-      await save({ x: Math.round(p.x), y: Math.round(p.y), w: Math.round(s.width), h: Math.round(rolledFrom ?? s.height) });
+      await save({ x: Math.round(p.x), y: Math.round(p.y), w: Math.round(rolledFrom?.w ?? s.width), h: Math.round(rolledFrom?.h ?? s.height) });
     }, 400);
   };
   win.onMoved(run);
@@ -463,18 +465,18 @@ async function noteView(id: number) {
     const f = await win.scaleFactor();
     const sz = (await win.innerSize()).toLogical(f);
     if (rolledFrom == null) {
-      rolledFrom = Math.round(sz.height);
+      rolledFrom = { w: Math.round(sz.width), h: Math.round(sz.height) };
       // 바에는 보드 줄처럼 이름(고객이 아니면 첫 줄)만
       bar.dataset.roll = whoEl.textContent?.trim() || firstLine(ta.value) || "(빈 메모)";
       document.body.classList.add("rolled");
       const h = Math.ceil(bar.getBoundingClientRect().height) + 2; // 테두리
-      await win.setMinSize(new LogicalSize(220, h)).catch(() => {});
-      await win.setSize(new LogicalSize(Math.round(sz.width), h)).catch(() => {});
+      await win.setMinSize(new LogicalSize(ROLL_W, h)).catch(() => {});
+      await win.setSize(new LogicalSize(ROLL_W, h)).catch(() => {});
     } else {
-      const h = rolledFrom;
+      const { w, h } = rolledFrom;
       rolledFrom = null;
       document.body.classList.remove("rolled");
-      await win.setSize(new LogicalSize(Math.round(sz.width), Math.max(140, h))).catch(() => {});
+      await win.setSize(new LogicalSize(Math.max(220, w), Math.max(140, h))).catch(() => {});
       await win.setMinSize(new LogicalSize(220, 140)).catch(() => {});
       ta.focus();
     }
