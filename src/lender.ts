@@ -133,10 +133,12 @@ export const aliasKey = (s: string) => s.toLowerCase().replace(/\s+/g, "");
 
 /** 통일표 읽기 (작은 표라 매번 새로 읽음: 다른 창에서 고친 것도 바로 반영) */
 export async function loadAliases(): Promise<AliasMap> {
-  await loadDirect();
-  await loadShorts();
-  await loadColorKinds();
-  const rows = await getDb().select<{ alias: string; name: string }[]>("SELECT alias, name FROM lender_aliases");
+  const [rows] = await Promise.all([
+    getDb().select<{ alias: string; name: string }[]>("SELECT alias, name FROM lender_aliases"),
+    loadDirect(),
+    loadShorts(),
+    loadColorKinds(),
+  ]);
   return new Map(rows.map((r) => [r.alias, r.name]));
 }
 

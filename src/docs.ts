@@ -135,8 +135,10 @@ export async function scanDownloads(): Promise<number> {
 
 /** 대시보드용: 오늘 옮긴 서류 + 확인이 필요한 서류 */
 export async function docLists(): Promise<{ moved: DocFile[]; pending: DocFile[] }> {
-  const moved = await db().select<DocFile[]>("SELECT * FROM doc_files WHERE state='moved' AND date(at) = date('now','localtime') ORDER BY id DESC");
-  const pending = await db().select<DocFile[]>("SELECT * FROM doc_files WHERE state='pending' ORDER BY id DESC");
+  const [moved, pending] = await Promise.all([
+    db().select<DocFile[]>("SELECT * FROM doc_files WHERE state='moved' AND date(at) = date('now','localtime') ORDER BY id DESC"),
+    db().select<DocFile[]>("SELECT * FROM doc_files WHERE state='pending' ORDER BY id DESC"),
+  ]);
   return { moved, pending };
 }
 
