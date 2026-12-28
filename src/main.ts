@@ -2598,6 +2598,7 @@ async function renderDetail(id: number) {
     <div class="grow"></div>
     <button class="b p" id="open-note">메모 열기</button>
     <button class="b" id="folder" title="${esc(c.folder_path)}">서류 폴더</button>
+    <button class="b" id="review" title="메모 내용으로 BNK 심사의뢰서 엑셀 만들기">심사의뢰서</button>
     <button class="b" id="called">오늘 연락함</button>
     <button class="b" id="merge" title="같은 고객인데 따로 생긴 고객을 이 고객으로 합치기">합치기</button>
     <button class="b danger" id="del" aria-label="고객 삭제">삭제</button>`,
@@ -3059,6 +3060,34 @@ async function renderDetail(id: number) {
     }
   });
 
+  // BNK 심사의뢰서 (12-28 숨형): 메모에서 읽은 값을 확인하고 고객 서류 폴더에 엑셀로 저장
+  $("#review").addEventListener("click", async () => {
+    try {
+      await flushCustomer();
+      const cur = (await getCustomer(c.id))!;
+      const { openReview } = await import("./review-ui");
+      const now = await locateFolder(cur);
+      await openReview({
+        customer: cur,
+        body: content.querySelector<HTMLTextAreaElement>("[data-nbody]")?.value ?? "",
+        aliases: await loadAliases(),
+        folderNow: now,
+        askFolder: !now && !canAutoCreate(cur),
+        folder: async () => {
+          const f = (await getCustomer(c.id))!;
+          const path = (await locateFolder(f)) || (await createFolder(f));
+          c.folder_path = path;
+          const dd = content.querySelector<HTMLElement>("#folder-path");
+          if (dd) dd.textContent = dd.title = path;
+          return path;
+        },
+        toast,
+      });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), true);
+    }
+  });
+
   // 같은 고객 합치기 (12-28 숨형): 다른 고객을 골라 이 고객으로 합침
   $("#merge").addEventListener("click", () => {
     const old = document.querySelector("#merge-box");
@@ -3260,6 +3289,7 @@ async function renderSettings() {
             .join("")}
           <div class="row"><span class="lbl">지켜볼 폴더</span><input id="doc-dir" value="${esc(ds.dir)}" /><button class="mini" data-pick="doc-dir">폴더 고르기</button><button id="save-doc-dir" class="btn-primary">저장</button></div>
           <div class="row"><span class="lbl"></span><label class="sw"><input type="checkbox" id="doc-auto" ${ds.on ? "checked" : ""} /> 지켜볼 폴더에 받은 서류 자동 정리</label></div>
+          <div class="row"><span class="lbl">심사의뢰서 양식</span><input id="rv-form" readonly value="${esc((await getSetting("review_form")) ?? "")}" placeholder="BNK 심사의뢰서 엑셀(.xlsx)을 골라 주세요" /><button class="mini" id="rv-pick">파일 고르기</button></div>
           <details class="more"><summary>자세히</summary><p>새 고객은 [서류 폴더]를 처음 누르거나 첫 서류를 받을 때 <code>차주, 담보제공자 (접수자) C-0012</code> 폴더가 만들어집니다. 끝의 고객번호만 그대로 두면 폴더를 옮겨도 다시 찾습니다.</p>
           <p>기표 완료 칸으로 옮기면 "기표 고객"으로, 이름에 보류·취소·부결이 든 칸으로 옮기면 "부결·보류"로 폴더도 옮깁니다. 다시 진행 칸에 넣으면 "새 고객 폴더"로 돌아옵니다. 되돌리기는 대시보드의 받은 서류 칸에 있습니다. 전부터 있던 고객의 옛 폴더는 건드리지 않습니다.</p>
           <p>받은 서류는 파일 이름 맨 앞의 고객 이름(예: 김수민 부가세)으로 찾아 옮깁니다. 켠 뒤에 받은 PDF·사진만 옮깁니다.</p></details>
@@ -3852,6 +3882,16 @@ async function renderSettings() {
       toast("저장했습니다");
     }),
   );
+  $("#rv-pick").addEventListener("click", async () => {
+    try {
+      const p = await (await import("./review-ui")).pickForm();
+      if (!p) return;
+      $<HTMLInputElement>("#rv-form").value = p;
+      toast("심사의뢰서 양식을 저장했습니다");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), true);
+    }
+  });
   // [폴더 고르기]: 윈도우 폴더 선택 창에서 고르면 칸에 넣고 바로 저장
   const pickSave: Record<string, (v: string) => Promise<unknown>> = {
     "dir-work": (v) => setFolderDir("work", v),
@@ -4178,6 +4218,8 @@ document.addEventListener("keydown", async (e) => {
 // 마우스 뒤로 가기(4번) 버튼·키보드 뒤로 가기 키: 고객 화면에서 들어오기 전 화면으로.
 // 마우스 프로그램에 따라 버튼(3)·키(BrowserBack, Alt+←)·웹 화면의 뒤로 가기(popstate) 중 하나로 들어와서 모두 받음
 const goBack = () => {
+  const rv = document.querySelector<HTMLElement>(".rv-shade [data-close]"); // 심사의뢰서 확인 창이 떠 있으면 그 창만 닫음
+  if (rv) return rv.click();
   if (state.view.kind === "detail") void go(backView);
 };
 for (const type of ["mousedown", "mouseup"] as const)
