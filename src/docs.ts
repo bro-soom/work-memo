@@ -116,6 +116,19 @@ export async function scanDownloads(): Promise<number> {
         await db().execute("INSERT INTO doc_files (name, src_path, file_key, state, reason) VALUES ($1,$2,$3,'pending',$4)", [f.name, f.path, key, reason]);
       }
     }
+    // 폴더가 없어 기다리던 서류: 그 고객 폴더가 생겼으면(같은 고객의 다른 서류로 [번호 붙은 새 폴더 만들기]를 눌렀을 때 등) 이어서 옮김 (12-28 숨형)
+    const waiting = await db().select<DocFile[]>(`SELECT * FROM doc_files WHERE state='pending' AND reason LIKE '${NO_FOLDER}%'`);
+    for (const r of waiting) {
+      const c = await getCustomer(Number(r.reason.slice(NO_FOLDER.length)));
+      if (!c) continue;
+      try {
+        if (!(await locateFolder(c))) continue;
+        await moveDocTo(r.src_path, r.name, r.file_key, c, r.id);
+        n++;
+      } catch {
+        /* 파일이 없어졌거나 옮기지 못하면 그대로 둠 */
+      }
+    }
     return n;
   }).finally(() => (busy = false));
 }
