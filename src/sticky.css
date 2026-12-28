@@ -484,6 +484,9 @@ body.sticky.kanban > #app > .bar {
   color: #17317f;
   font-weight: 700;
 }
+.kb-r.day.late {
+  color: #c0271b;
+}
 .kb-sub {
   min-width: 0;
   overflow: hidden;

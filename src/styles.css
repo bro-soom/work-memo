@@ -1011,3 +1011,7 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .care .hol-msg { display: flex; gap: 6px; padding: 6px 10px; background: #fffaf0; border-bottom: 1px solid #f3ead6; }
 .care .hol-msg textarea { flex: 1; height: 44px; font: inherit; font-size: 12px; border: 1px solid #ecdcb8; border-radius: 5px; padding: 4px 7px; resize: vertical; }
 .care .hol-msg .bday-btn { flex-direction: column; }
+
+/* 지난 자서·기표 예정일 (12-28 숨형) */
+.late { color: #c0271b; font-weight: 700; }
+.late-tag { flex: none; font-size: 10.5px; color: #b42318; background: #fde8e7; border-radius: 3px; padding: 0 4px; white-space: nowrap; }

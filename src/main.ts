@@ -22,7 +22,7 @@ import {
 } from "./db";
 import type { Rule } from "./db";
 import type { DealKind } from "./lender";
-import { reportStatus, boardReport, autoReport, planDate, isReportTarget, groupByPartner, headName, kakaoText, brokerText, summaryText } from "./report";
+import { reportStatus, boardReport, autoReport, planDate, isLate, isReportTarget, groupByPartner, headName, kakaoText, brokerText, summaryText } from "./report";
 import {
   statuses,
   statusOptions,
@@ -483,12 +483,16 @@ async function renderDash() {
   const now = today();
 
   const month = now.slice(0, 7);
-  // 진행 중 = 맨 끝 칸 앞까지. 기표 완료(맨 끝 칸)는 이번 달 것만 보여 줌
+  // 기표일: 접수 이력 '기표' 줄 → 내 메모 상태의 "18(금) 기표" → 기표로 바뀐 날
+  const gpDate = fundedDates(all, pyoRows);
+  const gpOf = (c: Customer) => fundedOf(c, gpDate) || (c.changed_at || c.updated_at || "").slice(0, 10);
+  // 진행 중 = 맨 끝 칸 앞까지. 기표 완료(맨 끝 칸)는 이번 달 것만 보여 줌.
+  // 이번 달인지는 월 정산과 똑같이 기표일로 (칸을 옮긴 날이 아님, 12-28 숨형)
   const staged = all
     .map((c) => ({ c, st: stageOf(c) }))
-    .filter((x) => x.st >= 0 && (x.st < LAST || (x.c.changed_at || x.c.updated_at).startsWith(month)));
+    .filter((x) => x.st >= 0 && (x.st < LAST || gpOf(x.c).startsWith(month)));
   const active = staged.filter((x) => x.st < LAST).length;
-  const monthDone = all.filter((c) => isDone(c.status) && (c.changed_at || c.updated_at).startsWith(month)).length;
+  const monthDone = all.filter((c) => isDone(c.status) && gpOf(c).startsWith(month)).length;
 
   // 아침 보고
   // 정렬: 대출 절차 역순(기표 예정 → 접수·신용조회). 같은 단계는 이름순
@@ -528,19 +532,21 @@ async function renderDash() {
       .join(", ") || "칸 이름 그대로";
 
   // 아침 보고·중개 보고 카드: 접수자마다 한 장. 왼쪽→오른쪽으로 차례로 놓고, 각 줄은 위에서 아래로 빈틈없이
+  // 자서·기표 예정일이 지났는데 아직 그 칸에 있는 고객: 날짜를 빨갛게 (12-28 숨형). 복사하는 글은 그대로
+  const lateC = (c: Customer) => !c.report_text.trim() && isLate(planDates.get(c.id) ?? "", now);
   const repText = (kind: DealKind, cs: Customer[]) => (kind === "직접" ? kakaoText(cs, rules, planDates) : brokerText(cs, rules, planDates));
   const repGrid = (kind: DealKind, gs: [string, Customer[]][]) => {
     const card = ([w, cs]: [string, Customer[]]) => {
       const key = `${kind}|${w}`;
       const open = reportOpenCard.has(key);
       return `<div class="rg ${open ? "open" : ""}">
-              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b><span class="muted thin">${cs.length}</span>
+              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b><span class="muted thin">${cs.length}</span>${cs.some(lateC) ? `<span class="late-tag">날짜 지남 ${cs.filter(lateC).length}</span>` : ""}
                 <button class="b xs" data-rtoggle="${esc(key)}" title="보낼 카톡 문구 보기" aria-expanded="${open}"><span class="chev sm${open ? " on" : ""}" aria-hidden="true"></span></button>
                 <button class="b xs p" data-rcopy="${esc(key)}">카톡 복사</button></div>
               ${cs
                 .map(
                   (c) => `<div class="rg-row"><a href="#" data-open="${c.id}">${esc(c.name)}</a>
-                <span class="memo-edit" contenteditable="plaintext-only" spellcheck="false" data-memo="${c.id}" title="눌러서 이 고객의 보고 문구만 고치기 (지우면 자동 문구로)">${esc(reportStatus(c, rules, planDates))}</span>${
+                <span class="memo-edit" contenteditable="plaintext-only" spellcheck="false" data-memo="${c.id}" title="눌러서 이 고객의 보고 문구만 고치기 (지우면 자동 문구로)">${lateC(c) ? esc(reportStatus(c, rules, planDates)).replace(/\S+$/, `<b class="late">$&</b>`) : esc(reportStatus(c, rules, planDates))}</span>${lateC(c) ? `<span class="late-tag">지남</span>` : ""}${
                     kind === "중개" && c.lender ? `<span class="muted tiny">${esc(headName(c.lender))}</span>` : ""
                   }${c.changed_at === now ? `<span class="dot-new" title="오늘 바뀜">●</span>` : ""}</div>`,
                 )
@@ -593,7 +599,6 @@ async function renderDash() {
   const contacted = new Set(doneRows.map((r) => `${r.customer_id}|${r.text}`));
   // 오늘 연락함으로 표시한 것은 오늘 하루 흐리게 남겨 둠 (잘못 누르면 취소)
   const doneToday = new Set(doneRows.filter((r) => r.date.slice(0, 10) === now).map((r) => `${r.customer_id}|${r.text}`));
-  const gpDate = fundedDates(all, pyoRows);
   const executed = all.filter((c) => isDone(c.status));
   const afters: { c: Customer; label: string; gp: string; ann: string; done: boolean }[] = [];
   for (const c of executed) {
@@ -663,8 +668,6 @@ async function renderDash() {
   const eok = (n: number) => (n >= 10000 ? `${Math.floor(n / 10000)}억${n % 10000 ? ` ${won(n % 10000)}만` : ""}` : `${won(n)}만`);
   // 월 정산: 기표일(접수 이력 '기표' 줄 → 없으면 기표로 바뀐 날)로 달을 나눔
   const sm = settleMonth || month;
-  // 기표일: 접수 이력 '기표' 줄 → 내 메모 상태의 "18(금) 기표" → 기표로 바뀐 날
-  const gpOf = (c: Customer) => fundedOf(c, gpDate) || (c.changed_at || c.updated_at || "").slice(0, 10);
   const stages = stagesOf(finalOf);
   const months: string[] = [];
   for (let k = 3; k >= 0; k--) months.push(addMonths(sm + "-01", -k).slice(0, 7));
@@ -676,22 +679,40 @@ async function renderDash() {
   });
   const smList = executed.filter((c) => gpOf(c).startsWith(sm)).sort((a, b) => gpOf(a).localeCompare(gpOf(b)));
   const smSum = smList.reduce((t, c) => t + amtOf(c), 0);
-  // 이 달 기표: 직접 / 중개 따로, 금융사별 건수·금액
+  // 기표 예정(이번 달·다음 달): 아직 기표 안 된 진행 중 고객 중 메모 속 기표일이 보고 있는 달인 고객 (기표일이 여러 개면 가장 늦은 날)
+  const future = sm > month; // 다음 달을 미리 보는 중 (12-28 숨형)
+  const planned: { c: Customer; date: string }[] = [];
+  if (sm >= month) {
+    const planIds = new Set(staged.filter((x) => x.st < LAST && !isDone(x.c.status)).map((x) => x.c.id));
+    const lastGp = new Map<number, string>();
+    for (const n of noteRows) {
+      if (!planIds.has(n.customer_id)) continue;
+      for (const e of parseSchedule(n.body, baseOf(n.updated_at)))
+        if (e.kind === "기표" && (lastGp.get(n.customer_id) ?? "") < e.date) lastGp.set(n.customer_id, e.date);
+    }
+    for (const id of planIds) {
+      const date = byId.get(id)!.funded_at || lastGp.get(id) || ""; // 기표일을 직접 적은 고객은 그 날짜로
+      if (date.startsWith(sm)) planned.push({ c: byId.get(id)!, date });
+    }
+    planned.sort((a, b) => a.date.localeCompare(b.date) || a.c.name.localeCompare(b.c.name, "ko"));
+  }
+  // 이 달 기표(다음 달이면 기표 예정): 직접 / 중개 따로, 금융사별 건수·금액
+  const smShown = future ? planned.map((x) => x.c) : smList;
   const smPart = (k: string) => {
-    const l = smList.filter((c) => kindOf(c) === k);
+    const l = smShown.filter((c) => kindOf(c) === k);
     return { n: l.length, sum: l.reduce((t, c) => t + amtOf(c), 0) };
   };
   const smDirect = smPart("직접");
   const smBroker = smPart("중개");
   // 자건·반자건(빨강): 중개에는 안 들어감. 직접 담당 건만 직접과 겹침
-  const smOwnL = smList.filter((c) => isOwn(noteColors.get(c.id)));
+  const smOwnL = smShown.filter((c) => isOwn(noteColors.get(c.id)));
   const smOwnBnk = smOwnL.filter((c) => kindOf(c) === "직접").length;
   const smOwn = { n: smOwnL.length, sum: smOwnL.reduce((t, c) => t + amtOf(c), 0) };
   const smOwnOnly = smOwnL.filter((c) => kindOf(c) !== "직접").reduce((t, c) => t + amtOf(c), 0);
   const kindRow = (k: string, v: { n: number; sum: number }, tip = "") =>
     `<tr${tip ? ` title="${tip}"` : ""}><td>${dealTag(k)}</td><td class="r">${v.n}건</td><td class="r amt">${v.sum ? eok(v.sum) : "0"}</td></tr>`;
   const byLender = new Map<string, { n: number; sum: number }>();
-  for (const c of smList) {
+  for (const c of smShown) {
     const k = normLender(c.lender, aliases) || "금융사 없음";
     const v = byLender.get(k) ?? { n: 0, sum: 0 };
     v.n++;
@@ -700,26 +721,6 @@ async function renderDash() {
   }
   const lenderRows = [...byLender.entries()].sort((a, b) => b[1].sum - a[1].sum || b[1].n - a[1].n);
   const activeSum = staged.filter((x) => x.st < LAST).reduce((t, x) => t + amtOf(x.c), 0);
-  // 이번 달 기표 예정: 아직 기표 안 된 진행 중 고객 중 메모 속 기표일이 이번 달인 고객 (기표일이 여러 개면 가장 늦은 날)
-  const planned: { c: Customer; date: string }[] = [];
-  if (sm === month) {
-    const planIds = new Set(staged.filter((x) => x.st < LAST && !isDone(x.c.status)).map((x) => x.c.id));
-    const planDate = new Map<number, string>();
-    for (const n of noteRows) {
-      if (!planIds.has(n.customer_id)) continue;
-      for (const e of parseSchedule(n.body, baseOf(n.updated_at))) {
-        if (e.kind !== "기표" || !e.date.startsWith(month) || byId.get(n.customer_id)?.funded_at) continue;
-        if ((planDate.get(n.customer_id) ?? "") < e.date) planDate.set(n.customer_id, e.date);
-      }
-    }
-    // 기표일을 직접 적은 고객은 그 날짜로
-    for (const id of planIds) {
-      const d = byId.get(id)?.funded_at ?? "";
-      if (d.startsWith(month)) planDate.set(id, d);
-    }
-    for (const [id, date] of planDate) planned.push({ c: byId.get(id)!, date });
-    planned.sort((a, b) => a.date.localeCompare(b.date) || a.c.name.localeCompare(b.c.name, "ko"));
-  }
   // 정렬: 빈 칸은 늘 맨 아래, 같은 값끼리는 기표일순 유지. 완료·예정은 섞지 않고 각각 정렬
   const settleVal = (c: Customer, date: string): string | number => {
     switch (settleSort?.k) {
@@ -841,21 +842,24 @@ async function renderDash() {
               : ""
           }` : ""}</section>
       <section class="box"><div class="bh">${foldBtn("settle", "월 정산 · 기표 금액")} <span class="muted thin">단위 만원 · 진행 중 합계 ${eok(activeSum)}</span>
-        <span class="settle-nav"><button class="b" data-sm="-1" aria-label="이전 달">‹</button><b>${Number(sm.slice(0, 4))}년 ${Number(sm.slice(5))}월</b><button class="b" data-sm="1" aria-label="다음 달"${sm >= month ? " disabled" : ""}>›</button></span></div>
+        <span class="settle-nav"><button class="b" data-sm="-1" aria-label="이전 달">‹</button><b>${Number(sm.slice(0, 4))}년 ${Number(sm.slice(5))}월</b><button class="b" data-sm="1" aria-label="다음 달"${future ? " disabled" : ""}>›</button></span></div>
         ${
           isOpen("settle")
             ? `<div class="settle">
           <div class="settle-left">
             <div class="st-total">
-              <small>${Number(sm.slice(5))}월 기표 금액</small>
-              <div class="st-sum"><b>${eok(smSum)}</b><span>${smList.length}건</span></div>
+              <small>${Number(sm.slice(5))}월 기표 ${future ? "예정 " : ""}금액</small>
+              <div class="st-sum"><b>${eok(future ? planSum : smSum)}</b><span>${smShown.length}건${future && planNoAmt ? ` (금액 없음 ${planNoAmt})` : ""}</span></div>
               <div class="st-split" aria-hidden="true">${[["d", smDirect.sum], ["j", smBroker.sum], ["z", smOwnOnly]].map(([k, v]) => (v ? `<i class="${k}" style="flex:${v}"></i>` : "")).join("")}</div>
               <table class="st-kinds"><tbody>${kindRow("직접", smDirect)}${kindRow("중개", smBroker)}${
                 smOwn.n ? kindRow("자건", smOwn, "자건·반자건은 중개에 넣지 않습니다. 직접 담당 건은 직접에도 들어 있습니다") : ""
               }</tbody></table>
               ${smOwnBnk ? `<div class="st-note">자건 ${smOwnBnk}건은 직접에 포함</div>` : ""}
             </div>
-            <div class="pace" role="img" aria-label="${paceDay}일까지 쌓인 기표 금액. ${mon(paceP.m)} ${eok(paceP.cum[paceDay])}, ${mon(sm)} ${eok(paceC.cum[paceDay])}">
+            ${
+              future
+                ? ""
+                : `<div class="pace" role="img" aria-label="${paceDay}일까지 쌓인 기표 금액. ${mon(paceP.m)} ${eok(paceP.cum[paceDay])}, ${mon(sm)} ${eok(paceC.cum[paceDay])}">
               <div class="pace-h">${paceDay}일까지 <span>${mon(paceP.m)} <b>${eokShort(paceP.cum[paceDay])}</b></span> <span class="now">${mon(sm)} <b>${eokShort(paceC.cum[paceDay])}</b></span></div>
               <div class="pace-plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path class="fill" d="${pacePath(paceC.cum, paceDay)}V100Z"/><path class="prev" d="${pacePath(paceP.cum, daysIn(paceP.m))}"/><path class="cur" d="${pacePath(paceC.cum, paceDay)}"/></svg>
                 <i class="dot prev" style="left:${px(paceDay)}%;top:${py(paceP.cum[paceDay])}%"></i><i class="dot cur" style="left:${px(paceDay)}%;top:${py(paceC.cum[paceDay])}%"></i>
@@ -864,15 +868,18 @@ async function renderDash() {
                   .map((d) => `<span title="${d}일까지\n${mon(paceP.m)} ${eok(paceP.cum[d])}${d <= paceDay ? `\n${mon(sm)} ${eok(paceC.cum[d])}` : ""}"></span>`)
                   .join("")}</div></div>
               <div class="pace-x">${[1, 10, 20, 30].map((d) => `<span style="left:${px(d)}%">${d}일</span>`).join("")}</div>
-            </div>
+            </div>`
+            }
             ${
-              planned.length
+              planned.length && !future
                 ? `<div class="st-plan"><div><span>이번 달 기표 예정</span><b>${planSum ? eok(planSum) : "0"}</b><span>${planned.length}건${planNoAmt ? ` (금액 없음 ${planNoAmt})` : ""}</span></div><div><span>마감 예상</span><b>${eok(smSum + planSum)}</b><span>${smList.length + planned.length}건</span></div></div>`
                 : ""
             }
             <div class="mrows">${byMonth
               .slice(1)
               .map((b, i) => {
+                if (b.m > month)
+                  return `<div class="mrow on"><div><span class="mn">${mon(b.m)}</span><b>${eok(planSum)}</b><span>${planned.length}건</span><span class="md">예정</span></div><div class="mbar">${planSum ? `<i class="mplan" style="width:${((planSum / maxM) * 100).toFixed(1)}%"></i>` : ""}</div></div>`;
                 const live = b.m === month; // 아직 안 끝난 달은 지난달 같은 날까지와 비교
                 const prev = live ? byMonth[i].cum[Number(now.slice(8, 10))] : byMonth[i].sum;
                 return `<div class="mrow${b.m === sm ? " on" : ""}"><div><span class="mn">${mon(b.m)}</span><b>${eok(b.sum)}</b><span>${b.n}건</span><span class="md">${live ? "전달 같은 날보다" : "전달보다"} ${signed(b.sum - prev)}</span></div><div class="mbar"><i style="width:${((b.sum / maxM) * 100).toFixed(1)}%"></i>${planOf(b.m) ? `<i class="mplan" title="기표 예정 ${eok(planSum)}" style="width:${((planOf(b.m) / maxM) * 100).toFixed(1)}%"></i>` : ""}</div></div>`;
@@ -897,14 +904,16 @@ async function renderDash() {
                       (c) => `<tr><td>${esc(mdLabel(gpOf(c)))}</td><td><a href="#" data-open="${c.id}">${esc(c.name)}</a>${sm === month && stageOf(c) !== LAST ? ` <span class="out-col" title="진행 보드 기표 완료 칸에 이 고객 메모가 없어, 위 진행 칸의 기표 완료 합계에는 빠져 있습니다">칸 밖</span>` : ""}</td><td>${dealTag(kindOf(c), c.lender)}${ownTag(c)}</td><td>${esc(c.lender)}</td><td>${esc(c.partner)}</td><td>${esc(c.wrapper || c.referrer)}</td><td class="r">${amtOf(c) ? won(amtOf(c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
                     )
                     .join("")
-                : `<tr><td colspan="7" class="muted">이 달 기표 고객이 없습니다</td></tr>`
+                : future && planned.length
+                  ? ""
+                  : `<tr><td colspan="7" class="muted">이 달 기표 ${future ? "예정 " : ""}고객이 없습니다</td></tr>`
             }</tbody>${smList.length ? `<tbody class="sum"><tr><td colspan="6">${planned.length ? "완료 합계" : "합계"} ${smList.length}건</td><td class="r">${won(smSum)}</td></tr></tbody>` : ""}${
               planned.length
                 ? `<tbody class="plan">${planned
                     .map(
                       (x) => `<tr><td>${esc(mdLabel(x.date))} ${x.date < now ? `<span class="muted">지남</span>` : "예정"}</td><td><a href="#" data-open="${x.c.id}">${esc(x.c.name)}</a></td><td>${dealTag(kindOf(x.c), x.c.lender)}${ownTag(x.c)}</td><td>${esc(x.c.lender)}</td><td>${esc(x.c.partner)}</td><td>${esc(x.c.wrapper || x.c.referrer)}</td><td class="r">${amtOf(x.c) ? won(amtOf(x.c)) : `<span class="muted">금액 없음</span>`}</td></tr>`,
                     )
-                    .join("")}</tbody><tbody class="sum plan"><tr><td colspan="6">마감 예상 ${smList.length + planned.length}건 <span class="muted thin">예정 ${planned.length}건 ${won(planSum)} 포함</span></td><td class="r">${won(smSum + planSum)}</td></tr></tbody>`
+                    .join("")}</tbody><tbody class="sum plan"><tr><td colspan="6">${future ? `예정 합계 ${planned.length}건` : `마감 예상 ${smList.length + planned.length}건 <span class="muted thin">예정 ${planned.length}건 ${won(planSum)} 포함</span>`}</td><td class="r">${won(smSum + planSum)}</td></tr></tbody>`
                 : ""
             }</table>
           </div></div></div>`
@@ -1119,7 +1128,7 @@ async function renderDash() {
   $$<HTMLButtonElement>("[data-sm]", content).forEach((b) =>
     b.addEventListener("click", () => {
       settleMonth = addMonths((settleMonth || today().slice(0, 7)) + "-01", Number(b.dataset.sm)).slice(0, 7);
-      if (settleMonth >= today().slice(0, 7)) settleMonth = "";
+      if (settleMonth === today().slice(0, 7)) settleMonth = "";
       renderDash();
     }),
   );
