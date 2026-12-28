@@ -412,7 +412,11 @@ function dragStages(root: HTMLElement): void {
 }
 
 async function renderDash() {
-  const [all, rules, foldRaw, colRaw, boards, custBoard, orderRaw, colorsNow] = await Promise.all([
+  // 자료는 한꺼번에 읽음. 하나씩 기다리면 읽는 횟수만큼 화면이 늦게 뜸 (12-28 숨형)
+  const [
+    all, rules, foldRaw, colRaw, boards, custBoard, orderRaw, colorsNow, sortRaw, stageHRaw, aliases,
+    noteRows, histRows, doneRows, pyoRows, qRows, acks, ds, docs, fMoves,
+  ] = await Promise.all([
     allCustomers(),
     listRules(),
     getSetting("dash_fold"),
@@ -421,9 +425,26 @@ async function renderDash() {
     customerBoards(),
     getSetting("dash_order"),
     customerColors(),
+    getSetting("dash_sort"),
+    getSetting("dash_stage_h"),
+    loadAliases(),
+    getDb().select<{ customer_id: number; body: string; updated_at: string }[]>(
+      "SELECT customer_id, body, updated_at FROM notes WHERE customer_id IS NOT NULL ORDER BY board_id IS NULL, id DESC",
+    ),
+    getDb().select<{ customer_id: number; d: string }[]>(
+      "SELECT customer_id, MAX(date) AS d FROM history WHERE date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' AND text NOT LIKE '사후관리%' GROUP BY customer_id",
+    ),
+    getDb().select<{ customer_id: number; text: string }[]>("SELECT customer_id, text FROM history WHERE text LIKE '사후관리%'"),
+    fundedRows(),
+    getDb().select<{ customer_id: number; lender: string; limit_amt: string }[]>("SELECT customer_id, lender, limit_amt FROM quotes ORDER BY id"),
+    colorAcks(),
+    docSettings(),
+    docLists(),
+    folderMovesToday(),
   ]);
-  const dashAsc = (await getSetting("dash_sort")) === "asc";
-  const stageH = Number(await getSetting("dash_stage_h")) || 0;
+  if (state.view.kind !== "dash") return; // 읽는 사이 다른 탭으로 넘어갔으면 그 화면을 덮지 않음
+  const dashAsc = sortRaw === "asc";
+  const stageH = Number(stageHRaw) || 0;
   noteColors = colorsNow;
   // 진행 칸 = 진행 보드의 칸(목록) 순서 그대로. 고객은 메모가 들어 있는 칸에 (보드에서 옮기면 여기도 바뀜)
   // 숨형이 '대시보드에 보이기'로 고른 칸만 (스티커 메모 화면 표 / 보드 칸 메뉴에서)
@@ -462,8 +483,6 @@ async function renderDash() {
     .filter((x) => x.st >= 0 && (x.st < LAST || (x.c.changed_at || x.c.updated_at).startsWith(month)));
   const active = staged.filter((x) => x.st < LAST).length;
   const monthDone = all.filter((c) => isDone(c.status) && (c.changed_at || c.updated_at).startsWith(month)).length;
-
-  const aliases = await loadAliases();
 
   // 아침 보고
   // 정렬: 대출 절차 역순(기표 예정 → 접수·신용조회). 같은 단계는 이름순
@@ -528,9 +547,6 @@ async function renderDash() {
 
   // 기표·자서 일정: 고객 메모에서 읽음 (오늘부터 7일 뒤까지)
   const byId = new Map(all.map((c) => [c.id, c]));
-  const noteRows = await getDb().select<{ customer_id: number; body: string; updated_at: string }[]>(
-    "SELECT customer_id, body, updated_at FROM notes WHERE customer_id IS NOT NULL ORDER BY board_id IS NULL, id DESC",
-  );
   // 보고에 붙일 자서·기표 예정일: 진행 보드에 있는 메모(없으면 가장 새 메모)에서, 보드에 보이는 날짜와 같은 규칙
   const planDates = new Map<number, string>();
   for (const n of noteRows) {
@@ -564,15 +580,12 @@ async function renderDash() {
   const stagedIds = new Set(staged.map((x) => x.c.id));
   // 진행 중 칸에 없는 고객의 일정(상담·보류 등)은 아래 한 줄로
   const otherEv = events.filter((e) => !stagedIds.has(e.c.id));
-  const lastHist = new Map(
-    (await getDb().select<{ customer_id: number; d: string }[]>("SELECT customer_id, MAX(date) AS d FROM history WHERE date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' AND text NOT LIKE '사후관리%' GROUP BY customer_id")).map((r) => [r.customer_id, r.d.slice(0, 10)]),
-  );
+  const lastHist = new Map(histRows.map((r) => [r.customer_id, r.d.slice(0, 10)]));
   const finalOf = (c: Customer, last: boolean) => (last ? gpOf(c) : lastHist.get(c.id) || (c.changed_at || c.updated_at || "").slice(0, 10));
 
   // 사후관리: 기표한 날(메모 접수 이력의 "기표" 줄 → 없으면 기표로 바뀐 날)에서 6개월·1년
-  const doneRows = await getDb().select<{ customer_id: number; text: string }[]>("SELECT customer_id, text FROM history WHERE text LIKE '사후관리%'");
   const contacted = new Set(doneRows.map((r) => `${r.customer_id}|${r.text}`));
-  const gpDate = await fundedDates(all);
+  const gpDate = fundedDates(all, pyoRows);
   const executed = all.filter((c) => isDone(c.status));
   const afters: { c: Customer; label: string; gp: string; ann: string }[] = [];
   for (const c of executed) {
@@ -594,7 +607,6 @@ async function renderDash() {
   };
 
   // 금액 (만원): 진행 금융사의 견적 금액 = 진행금액 (없으면 메모에서 가장 먼저 나온 견적 금액). 기표 고객은 이 금액을 기표금액으로 봄
-  const qRows = await getDb().select<{ customer_id: number; lender: string; limit_amt: string }[]>("SELECT customer_id, lender, limit_amt FROM quotes ORDER BY id");
   const qBy = new Map<number, { lender: string; limit_amt: string }[]>();
   for (const q of qRows) {
     if (!qBy.has(q.customer_id)) qBy.set(q.customer_id, []);
@@ -609,7 +621,6 @@ async function renderDash() {
   const kindOf = (c: Customer) => kindOfC(c, aliases);
   // 메모 색과 메모 글(진행 금융사)이 어긋나는 고객 → 위에 '색 확인' 카드로 물어봄
   const mismatches: { c: Customer; m: ColorMismatch }[] = [];
-  const acks = await colorAcks();
   for (const c of all) {
     const m = await colorMismatch(c, noteColors.get(c.id), aliases, acks);
     if (m) mismatches.push({ c, m });
@@ -733,11 +744,7 @@ async function renderDash() {
   const signed = (n: number) => (n === 0 ? "같음" : `${n > 0 ? "+" : "−"}${eokShort(Math.abs(n))}`);
 
   // 받은 서류 자동 정리
-  const ds = await docSettings();
-  const docs = await docLists();
-  const nameSorted = [...all].sort((a, b) => a.name.localeCompare(b.name, "ko") || a.id - b.id);
   const custOpt = (c: Customer) => `<option value="${c.id}">${esc(c.name)} · ${esc(c.phone.slice(-4) || customerNo(c.id))}</option>`;
-  const fMoves = await folderMovesToday();
   const fBad = folderProblems();
   const docReason = (r: string) =>
     r.startsWith(NO_FOLDER) ? "기존 고객 · 연결된 폴더 없음" :
@@ -945,9 +952,7 @@ async function renderDash() {
                         const noDir = r.reason.startsWith(NO_FOLDER) ? Number(r.reason.slice(NO_FOLDER.length)) : 0;
                         const same = r.reason.startsWith("dup:") ? all.filter((c) => c.name === r.reason.slice(4)) : all.filter((c) => c.id === noDir);
                         return `<div class="f-row"><div class="fn">${esc(fileName(r.src_path))}<div class="to">${docReason(r.reason)}</div></div>
-                    <span class="f-act"><select data-dsel="${r.id}" aria-label="옮길 고객">${noDir ? "" : `<option value="">고객 고르기</option>`}${same.map(custOpt).join("")}${
-                          same.length ? `<option disabled>──────</option>` : ""
-                        }${nameSorted.map(custOpt).join("")}</select><button class="b xs p" data-dmove="${r.id}" data-nodir="${noDir}">${noDir ? "번호 붙은 새 폴더 만들기" : "옮기기"}</button><button class="b xs" data-dignore="${r.id}">무시</button></span></div>`;
+                    <span class="f-act"><select data-dsel="${r.id}" aria-label="옮길 고객">${noDir ? "" : `<option value="">고객 고르기</option>`}${same.map(custOpt).join("")}</select><button class="b xs p" data-dmove="${r.id}" data-nodir="${noDir}">${noDir ? "번호 붙은 새 폴더 만들기" : "옮기기"}</button><button class="b xs" data-dignore="${r.id}">무시</button></span></div>`;
                       })
                       .join("")
                   : `<div class="empty small" style="padding:8px">없음</div>`
@@ -1191,6 +1196,18 @@ async function renderDash() {
     renderDash();
   });
   $<HTMLButtonElement>("#doc-open")?.addEventListener("click", () => invoke("open_folder", { path: ds.dir }).catch((e) => toast(String(e), true)));
+  // 고객 고르기: 전체 고객은 마우스를 올리거나 고를 때 채움. 미리 넣으면 서류 수 × 고객 수만큼 그려서 화면이 늦게 뜸 (12-28 숨형)
+  let allOpts = "";
+  $$<HTMLSelectElement>("[data-dsel]", content).forEach((sel) => {
+    const fill = () => {
+      if (sel.dataset.full) return;
+      sel.dataset.full = "1";
+      allOpts ||= [...all].sort((a, b) => a.name.localeCompare(b.name, "ko") || a.id - b.id).map(custOpt).join("");
+      const line = [...sel.options].some((o) => o.value) ? `<option disabled>──────</option>` : "";
+      sel.insertAdjacentHTML("beforeend", line + allOpts);
+    };
+    for (const k of ["pointerenter", "pointerdown", "focus"]) sel.addEventListener(k, fill);
+  });
   const docAct = async (fn: () => Promise<void>) => {
     try {
       await fn();
@@ -1262,10 +1279,12 @@ async function renderDash() {
 
 /** 고객별 기표일: 직접 적은 날 → 접수 이력 '기표' 단계의 날짜.
  *  "26.12.02 접수> … > 18(금) 기표"는 줄 맨 앞 접수일이 아니라 기표 단계의 날짜(12-18)가 기표일 */
-async function fundedDates(list: Customer[]): Promise<Map<number, string>> {
-  const rows = await getDb().select<{ customer_id: number; date: string; text: string }[]>(
+type FundedRow = { customer_id: number; date: string; text: string };
+const fundedRows = () =>
+  getDb().select<FundedRow[]>(
     "SELECT customer_id, date, text FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '중개 보고%' AND text NOT LIKE '사후관리%'",
   );
+function fundedDates(list: Customer[], rows: FundedRow[]): Map<number, string> {
   const m = new Map<number, string>();
   for (const r of rows) {
     const d = pyoDate(r);
@@ -1542,14 +1561,30 @@ function applyColWidths(order: string[], w: Record<string, number>): void {
 
 async function renderList() {
   const filter = state.filter === "전체" ? "" : state.filter;
-  const aliases = await loadAliases();
-  noteColors = await customerColors();
-  const all = await allCustomers();
-  listFunded = await fundedDates(all);
+  // 자료는 한꺼번에 읽음. 고객 전체를 이미 읽으므로 검색어가 있을 때만 따로 찾음 (12-28 숨형)
+  const [aliases, colorsNow, all, pyoRows, hits, fullOrder, hidden, widths] = await Promise.all([
+    loadAliases(),
+    customerColors(),
+    allCustomers(),
+    fundedRows(),
+    state.query.trim() ? listCustomers(state.query, filter) : null,
+    listColOrder(), // 숨긴 칸까지 모두
+    listHidden(),
+    listColWidths(),
+  ]);
+  if (state.view.kind !== "list") return; // 읽는 사이 다른 탭으로 넘어갔으면 그 화면을 덮지 않음
+  noteColors = colorsNow;
+  listFunded = fundedDates(all, pyoRows);
+  // listCustomers와 같은 순서: 최근에 고친 고객 먼저
+  const base =
+    hits ??
+    all
+      .filter((c) => !filter || c.status === filter)
+      .sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : b.id - a.id));
   const kOf = (c: Customer) => kindOfC(c, aliases);
   // 거르기: 직접 / 중개 / 자건(빨강 메모, 직접 담당 건은 직접과 겹침)
   const dealHit = (c: Customer, d: string) => (d === "자건" ? isOwn(noteColors.get(c.id)) : kOf(c) === d);
-  const rows = (await listCustomers(state.query, filter)).filter((c) => state.deal === "전체" || dealHit(c, state.deal));
+  const rows = base.filter((c) => state.deal === "전체" || dealHit(c, state.deal));
   if (state.sort) {
     const { k, desc } = state.sort;
     const val = new Map(rows.map((c) => [c.id, SORT_VAL[k](c, kOf(c))]));
@@ -1561,10 +1596,7 @@ async function renderList() {
       return desc ? -r : r;
     });
   }
-  const fullOrder = await listColOrder(); // 숨긴 칸까지 모두
-  const hidden = await listHidden();
   const order = fullOrder.filter((k) => !hidden.has(k));
-  const widths = await listColWidths();
   const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
   // 고객이 수천 명이어도 바로 뜨게 앞쪽 줄만 먼저 그리고, 아래로 내리면 이어서 그림 (다시 그릴 땐 보던 데까지)
   let shown = Math.min(rows.length, Math.max(200, $$("[data-row]").length));
@@ -2549,7 +2581,7 @@ async function renderDetail(id: number) {
     return {
       ...(c as unknown as Record<string, string>),
       wrapper: c.wrapper || c.referrer,
-      funded_at: fundedShown(c, await fundedDates([c])),
+      funded_at: fundedShown(c, fundedDates([c], await fundedRows())),
       deal_amt: amt ? amt.toLocaleString("ko-KR") : "",
     };
   };
