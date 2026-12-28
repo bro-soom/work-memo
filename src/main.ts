@@ -82,6 +82,7 @@ import {
   whyKeepStatus,
   moveCustomer,
   moveNoteTo,
+  mergeCustomers,
   searchNotes,
   noteMatches,
   placeNote,
@@ -2451,6 +2452,7 @@ async function renderDetail(id: number) {
     <button class="b p" id="open-note">메모 열기</button>
     <button class="b" id="folder" title="${esc(c.folder_path)}">서류 폴더</button>
     <button class="b" id="called">오늘 연락함</button>
+    <button class="b" id="merge" title="같은 고객인데 따로 생긴 고객을 이 고객으로 합치기">합치기</button>
     <button class="b danger" id="del" aria-label="고객 삭제">삭제</button>`,
   );
 
@@ -2908,6 +2910,73 @@ async function renderDetail(id: number) {
     }
   });
 
+  // 같은 고객 합치기 (12-28 숨형): 다른 고객을 골라 이 고객으로 합침
+  $("#merge").addEventListener("click", () => {
+    const old = document.querySelector("#merge-box");
+    if (old) return old.remove();
+    const box = document.createElement("div");
+    box.id = "merge-box";
+    box.className = "merge-box";
+    box.innerHTML = `<div class="mh"><b>이 고객(${esc(c.name)} ${customerNo(c.id)})으로 합칠 고객 고르기</b>
+        <input id="merge-q" type="search" placeholder="이름, 전화, 고객번호" autocomplete="off" value="${esc(c.name)}" />
+        <span class="muted small">고른 고객의 메모·이력이 이 고객으로 옮겨지고, 고른 고객은 휴지통으로 갑니다(30일 되살리기)</span>
+        <span class="grow"></span><button class="mini" id="merge-x">닫기</button></div>
+      <table class="t"><tbody id="merge-list"></tbody></table>`;
+    content.prepend(box);
+    const q = $<HTMLInputElement>("#merge-q", box);
+    const list = $("#merge-list", box);
+    const draw = async () => {
+      const found = q.value.trim() ? (await listCustomers(q.value, "")).filter((x) => x.id !== c.id).slice(0, 30) : [];
+      list.innerHTML = found.length
+        ? found
+            .map(
+              (x) => `<tr><td style="width:90px">${esc(x.name)}</td><td class="muted small" style="width:70px;white-space:nowrap">${customerNo(x.id)}</td>
+          <td class="muted small" style="width:120px">${esc(x.phone)}</td><td class="muted small" style="width:90px">${esc(x.status)}</td>
+          <td class="muted small line">${esc(firstLine(x.memo || ""))}</td>
+          <td style="width:150px;text-align:right"><button class="mini" data-merge="${x.id}">이 고객으로 합치기</button></td></tr>`,
+            )
+            .join("")
+        : `<tr><td class="empty">${q.value.trim() ? "찾는 고객이 없습니다" : "이름이나 전화를 넣어 찾으세요"}</td></tr>`;
+      $$<HTMLButtonElement>("[data-merge]", list).forEach((b) =>
+        b.addEventListener("click", async () => {
+          if (b.dataset.armed !== "1") {
+            b.dataset.armed = "1";
+            b.textContent = "한 번 더 누르면 합침";
+            return;
+          }
+          b.disabled = true;
+          try {
+            if (flushCurrent) {
+              const f = flushCurrent;
+              flushCurrent = null;
+              await f();
+            }
+            await mergeCustomers(c.id, Number(b.dataset.merge));
+            notifyChanged("all");
+            toast("합쳤습니다. 합쳐진 고객은 휴지통에 있습니다");
+            await go({ kind: "detail", id: c.id });
+          } catch (err) {
+            b.disabled = false;
+            toast("합치지 못했습니다: " + String(err), true);
+          }
+        }),
+      );
+    };
+    let t: number | undefined;
+    q.addEventListener("input", () => {
+      clearTimeout(t);
+      t = window.setTimeout(draw, 150);
+    });
+    q.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        box.remove();
+      }
+    });
+    $("#merge-x", box).addEventListener("click", () => box.remove());
+    void draw();
+    q.focus();
+  });
   $("#del").addEventListener("click", async () => {
     const btn = $<HTMLButtonElement>("#del");
     if (btn.dataset.armed !== "1") {
