@@ -481,16 +481,8 @@ button, input, select, textarea { letter-spacing: inherit; }
 .stages { gap: 0; background: #fff; }
 .stage { border-right: 1px solid var(--line-soft); }
 .stage-h { height: auto; flex-direction: row; gap: 6px; padding: 12px 12px 10px; background: #fff; border-bottom: 0; position: relative; font-size: 12px; }
-.stage-h::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: var(--seg); }
 .stage-h b { font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage-n { margin-left: auto; font-size: 18px; font-weight: 700; color: var(--ink); letter-spacing: -0.5px; }
-.stage.s1 { --seg: #c9d6f6; --seg-ink: #1c3a8f; }
-.stage.s2 { --seg: #a9bff0; --seg-ink: #17317f; }
-.stage.s3 { --seg: #7f9ee6; }
-.stage.s4 { --seg: #567dd9; }
-.stage.s5 { --seg: #3a62c9; }
-.stage.s6 { --seg: #2448b8; }
-.stage.s7 { --seg: #1f8a5b; }
 .stage-body { min-height: 110px; max-height: 260px; padding: 0 8px 8px; }
 .sit-row { border: 0; border-radius: 6px; padding: 5px 6px; margin-bottom: 2px; }
 .sit-row:hover { background: var(--paper); }
@@ -685,7 +677,6 @@ td .deal { margin-left: 0; }
 /* 아침 보고 안 중개 보고 */
 .broker { border-top: 1px dashed var(--line-soft, #e5e5e5); padding: 4px 0 0; }
 .broker-h { display: flex; align-items: center; gap: 6px; padding: 0 12px; font-size: 12.5px; }
-.chip.j-chip { background: #fff1e0; color: #a85a00; }
 
 
 /* 설정: 백업 되살리기 · 어디서든 단축키 */
@@ -1048,13 +1039,48 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .rv-f .path { flex: 1; min-width: 0; color: var(--muted); }
 .rv-f .b { height: 30px; padding: 0 14px; }
 
-/* 대시보드 단순하게 (12-29 숨형): 진한 파랑 버튼·검은 이름표를 연하게 */
-.dash .b.xs.p { background: var(--blue-soft); border-color: transparent; color: var(--blue); font-weight: 600; }
+/* ---------- 대시보드 색 규칙 (12-29 숨형: 색이 너무 많음) ----------
+   회색 + 파랑 하나. 빨강 = 날짜 지남·문제, 연노랑 줄 = 오늘 일정. 꼬리표는 배경 없이 글자만 */
+.dash .b { border-color: var(--line); }
+.dash .b:hover { border-color: var(--blue); }
+.dash .b.xs.p { background: #fff; color: var(--blue); }
 .dash .b.xs.p:hover { background: var(--blue); color: #fff; }
-.dash .chip.dark { background: var(--line-soft); color: var(--ink2); }
+.dash .chip { padding: 0; background: none; color: var(--muted); font-weight: 400; }
 .dash #to-settings { margin-right: 6px; color: var(--muted); font-weight: 400; }
-/* 생일·사후관리 카드: 알약 배경 없이 글자색만 (12-29 숨형) */
-.care .tag, .care .tag.warm, .care .tag.red, .care .prog { background: none; padding: 0; }
-.care .tag { margin-left: 6px; color: var(--muted); font-weight: 400; }
-.care .tag.warm { color: #a96500; font-weight: 600; }
-.care .tag.red { color: #c43c3c; font-weight: 600; }
+.dash .deal { padding: 0; background: none; color: var(--muted); font-weight: 400; font-size: 11px; }
+.dash .dot-new { color: var(--blue); }
+.dash .kk { background: var(--bg); border-color: var(--line); }
+.dash .color-check { border-color: var(--line); background: #fff; }
+/* 진행 칸 */
+.dash .stage-h { padding-top: 6px; }
+.dash .stage-n { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
+.dash .stage-sum { justify-content: flex-start; }
+.dash .stage-sum b { font-size: 11px; font-weight: 400; color: var(--muted); }
+.dash .sit-row .l2 .fd { color: inherit; font-weight: 400; }
+.dash .evt, .dash .evt.gp, .dash .evt.js { padding: 0; background: none; color: var(--ink2); font-weight: 400; }
+.dash .evt.now.gp, .dash .evt.now.js { color: var(--blue); font-weight: 700; }
+.dash .sit-row.today { background: #fff9db; }
+.dash .sit-row.today:hover { background: #fff3b8; }
+/* 월 정산: 파랑 진하기로만 구분 */
+.st-split .d, .st-kinds .d::before { background: var(--blue); }
+.st-split .j, .st-kinds .j::before { background: #9db0e8; }
+.st-split .z, .st-kinds .z::before { background: #c3c9d4; }
+.st-kinds .deal::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 4px; border-radius: 50%; }
+.st-rows .bar i { background: #c3c9d4; }
+/* 생일·사후관리 */
+.care .prog { background: none; padding: 0; color: var(--muted); font-weight: 400; }
+.care .tag, .care .tag.warm, .care .tag.red { margin-left: 6px; padding: 0; background: none; color: var(--muted); font-weight: 400; }
+.care .tag.warm { color: var(--ink); font-weight: 700; }
+.care .tag.red { color: var(--red); font-weight: 600; }
+.care .hol, .care .hol-msg { background: none; border-bottom-color: var(--line-soft); }
+.care .hol-msg textarea { border-color: var(--line); }
+.care .tpl { background: none; }
+.care .tpl .txt { border: 0; padding: 2px 0; color: var(--ink2); }
+.care .tpl .txt i { padding: 0; background: none; color: var(--blue); }
+.care-t .chk { color: var(--muted); }
+/* 아침 보고: 접수자 묶음은 테두리 대신 제목 밑줄만 */
+.dash .rep-grid { gap: 20px; padding: 6px 14px 2px; }
+.dash .rg, .dash .rg.open { border: 0; }
+.dash .rg-h, .dash .rg-row { padding-left: 0; padding-right: 0; }
+.dash .rg-h { border-bottom-color: var(--line); }
+.dash .broker { border-top: 1px solid var(--line-soft); }
