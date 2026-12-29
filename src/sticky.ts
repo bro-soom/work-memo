@@ -47,9 +47,10 @@ import type { Note, Board } from "./notes-db";
 import type { Customer, Quote } from "./types";
 import type { AliasMap } from "./lender";
 import { parseNote } from "./parse";
-import { guideText } from "./guide";
 import { openPrev } from "./note-prev";
 import { fundedDates, fundedDay, fundedRows } from "./funded";
+import { FEEDBACKS, feedbackTexts, loadFeedbackNames, loadFeedbacks } from "./guide";
+import type { FeedbackKey } from "./guide";
 import { copyText } from "./clip";
 import { magnet } from "./magnet";
 import { openNoteWindow, prepareSpare, preparePeekWindow, prepareMenuWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
@@ -464,7 +465,11 @@ async function noteView(id: number, ready?: () => Promise<void>) {
     <div class="foot">
       <select id="board" title="이 메모가 들어갈 목록"></select>
       <span id="rec" class="rec"></span>
-      <button class="guide" id="guide" title="직접 건의 한도 안내 문구 복사" hidden>한도 안내 복사</button>
+      <button class="guide" id="review" title="이 메모로 BNK 심사의뢰서 엑셀 만들기 (관리 창에서 확인 창이 열림)" hidden>심사의뢰서</button>
+      <div class="foot-btns" id="foot-btns" hidden>
+        <span class="fb-lbl">피드백</span>
+        ${FEEDBACKS.map((f) => `<button class="guide" data-fb="${f.key}" hidden>${f.label}</button>`).join("")}
+      </div>
     </div>`;
   const ta = document.querySelector<HTMLTextAreaElement>("#body")!;
   const rec = document.querySelector<HTMLSpanElement>("#rec")!;
@@ -537,18 +542,43 @@ async function noteView(id: number, ready?: () => Promise<void>) {
 
   // 메모 색(노랑=직접, 보라=중개)과 메모에 적힌 진행 금융사가 다르면 위에 띄워 물어봄. 색이 우선
   /** 한도 안내 문구: 직접 담당 금융사의 한도가 있을 때만 단추가 보임 */
-  const guideBtn = document.querySelector<HTMLButtonElement>("#guide")!;
-  const guide = async () => guideText(ta.value, note.color, note.created_at, await loadAliases());
-  const showGuide = async () => (guideBtn.hidden = !(await guide()));
-  guideBtn.addEventListener("click", async () => {
-    const text = await guide();
-    if (!text) return;
-    await copyText(text);
-    toast("한도 안내 문구를 복사했습니다");
+  // 메모 아래 둘째 줄: 피드백 복사 단추 (12-29 숨형: 신조결과·심사접수·심사결과·기표완료, 문구는 설정에서 바꿈)
+  const footBtns = document.querySelector<HTMLElement>("#foot-btns")!;
+  const fbBtns = [...footBtns.querySelectorAll<HTMLButtonElement>("[data-fb]")];
+  const texts = async () => feedbackTexts(ta.value, note.color, note.created_at, await loadAliases(), await loadFeedbacks());
+  const showGuide = async () => {
+    const [t, names] = await Promise.all([texts(), loadFeedbackNames()]);
+    for (const b of fbBtns) {
+      const v = t[b.dataset.fb as FeedbackKey];
+      b.textContent = names[b.dataset.fb as FeedbackKey];
+      b.hidden = !v;
+      b.title = v ? `누르면 복사:\n\n${v}` : ""; // 마우스를 올리면 복사될 문구 (12-29 숨형)
+    }
+    footBtns.hidden = fbBtns.every((b) => b.hidden);
+  };
+  for (const b of fbBtns) {
+    // 쓰는 중이면 문구가 바뀌었을 수 있어 마우스를 올릴 때 다시 만듦
+    b.addEventListener("mouseenter", () => void showGuide());
+    b.addEventListener("click", async () => {
+      const v = (await texts())[b.dataset.fb as FeedbackKey];
+      if (!v) return;
+      await copyText(v);
+      toast(`${b.textContent} 문구를 복사했습니다`);
+    });
+  }
+  // 심사의뢰서 (12-29 숨형): 스티커 창은 작아서 확인 창은 관리 창의 고객 화면에서 띄움
+  const reviewBtn = document.querySelector<HTMLButtonElement>("#review")!;
+  const showReview = () => (reviewBtn.hidden = !note.customer_id);
+  reviewBtn.addEventListener("click", async () => {
+    await save();
+    note = ((await getNote(id)) as Note) ?? note;
+    if (!note.customer_id) return toast("아직 고객으로 인식되지 않았습니다");
+    await emitTo("main", "wm-open-review", { id: note.customer_id });
   });
 
   async function askColor() {
     void showGuide();
+    showReview();
     const old = document.querySelector<HTMLElement>(".s-color-ask");
     const c = note.customer_id ? await getCustomer(note.customer_id) : null;
     const latest = c ? await noteOfCustomer(c.id) : null; // 고객의 가장 새 메모만 기준

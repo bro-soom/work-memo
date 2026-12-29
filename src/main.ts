@@ -49,8 +49,8 @@ import { deletePeriod, aliasKey, normLender,
   COLOR_KINDS, colorForKind, colorKind, setColorKind, resetColorKinds, shortLender, autoShort, customShort, setShort, deleteLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate, addPeriod } from "./lender";
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
-import { guideText } from "./guide";
 import { linkClicks } from "./links";
+import { FEEDBACKS, FEEDBACK_TAGS, guideText, loadFeedbackNames, loadFeedbacks, saveFeedbackNames, saveFeedbacks } from "./guide";
 import { appVersion, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -2593,7 +2593,7 @@ async function renderDetail(id: number) {
       <div class="dbar"><b class="who">${esc(who)} <span data-nwhere>${board ? `(${esc(board.title)})` : ""}</span></b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
         <button data-nnew title="새 메모">＋</button><button data-nfolder title="고객 서류 폴더 열기">폴더</button><button data-ncolor title="메모 색 바꾸기">색</button><button data-nprev title="이 메모의 이전 내용 보기·되살리기">이전</button><button data-ndel title="이 메모 삭제">삭제</button></div>
       <textarea data-nbody spellcheck="false" style="${memoFont}">${esc(n.body)}</textarea>
-      <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span><button class="guide" data-nguide title="직접 건의 한도 안내 문구 복사" hidden>한도 안내 복사</button></div>
+      <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span><button class="guide" data-nguide title="신용조회 결과(한도 안내) 문구 복사" hidden>신조결과</button></div>
     </section>`;
   };
 
@@ -2857,10 +2857,15 @@ async function renderDetail(id: number) {
   /** 한도 안내 문구: 직접 담당 금융사의 한도가 있는 메모만 단추가 보임 */
   const guideOf = async (sec: HTMLElement) => {
     const n = notes.find((x) => x.id === Number(sec.dataset.note));
-    return n ? guideText($<HTMLTextAreaElement>("[data-nbody]", sec).value, n.color, n.created_at, await loadAliases()) : "";
+    return n ? guideText($<HTMLTextAreaElement>("[data-nbody]", sec).value, n.color, n.created_at, await loadAliases(), await loadFeedbacks()) : "";
   };
   const showGuides = async () => {
-    for (const sec of $$<HTMLElement>(".dsticky[data-note]", content)) $<HTMLButtonElement>("[data-nguide]", sec).hidden = !(await guideOf(sec));
+    for (const sec of $$<HTMLElement>(".dsticky[data-note]", content)) {
+      const g = await guideOf(sec);
+      const btn = $<HTMLButtonElement>("[data-nguide]", sec);
+      btn.hidden = !g;
+      btn.title = g ? `누르면 복사:\n\n${g}` : ""; // 마우스를 올리면 복사될 문구 (12-29 숨형)
+    }
   };
 
   /** 메모 색과 진행 금융사가 다르면 물어봄 (스티커 메모와 같음, 가장 새 메모만) */
@@ -2961,7 +2966,7 @@ async function renderDetail(id: number) {
       const text = await guideOf(sec);
       if (!text) return;
       await copyText(text);
-      toast("한도 안내 문구를 복사했습니다");
+      toast("신조결과 문구를 복사했습니다");
     });
     $("[data-nfolder]", sec).addEventListener("click", () => $("#folder").click());
     $("[data-ncolor]", sec).addEventListener("click", async (e) => {
@@ -3242,6 +3247,8 @@ async function renderSettings() {
   const content = $("#content");
   const fDirs = await folderDirs();
   const ds = await docSettings();
+  const fbTpls = await loadFeedbacks();
+  const fbNames = await loadFeedbackNames();
   setTop("설정");
   content.innerHTML = `
     <section class="page settings">
@@ -3270,6 +3277,13 @@ async function renderSettings() {
           <h2>보드 칸 이름 → 보고 문구</h2>
           <table class="t rules"><thead><tr><th style="width:45%">보드 칸 이름</th><th>보고 문구 <span class="muted">(비우면 칸 이름 그대로)</span></th></tr></thead>
           <tbody id="rules-body"></tbody></table>
+        </div>
+        <div class="card">
+          <h2>피드백 문구</h2>
+          ${((t) => FEEDBACKS.map((f) => `<div class="row fb-row"><span class="lbl"><input class="fb-name" data-fbname="${f.key}" value="${esc(fbNames[f.key])}" maxlength="10" title="단추 이름 (기본: ${f.label})" aria-label="${f.label} 단추 이름" /></span><textarea data-fbtpl="${f.key}" rows="${Math.max(3, t[f.key].split("\n").length)}" spellcheck="false">${esc(t[f.key])}</textarea></div>`).join(""))(fbTpls)}
+          <div class="row"><span class="lbl"></span><button id="fb-save" class="btn-primary">저장</button><button id="fb-reset" class="mini">처음대로</button><span id="fb-msg" class="muted"></span></div>
+          <details class="more"><summary>자세히</summary><p>스티커 메모 아래 "피드백" 줄의 단추를 누르면 복사되는 문구입니다. 왼쪽 칸은 단추 이름입니다. 직접 담당 금융사 한도 줄이 있는 메모에만 단추가 보입니다. 아래 이름표는 메모에서 읽은 값으로 바뀝니다.</p>
+          <p>${FEEDBACK_TAGS.map(([k, d]) => `<code>${k}</code> ${esc(d)}`).join("<br>")}</p></details>
         </div>
         <div class="card">
           <h2>도로명 주소 자동 넣기</h2>
@@ -3906,6 +3920,21 @@ async function renderSettings() {
       toast("저장했습니다");
     }),
   );
+  // 피드백 문구 (12-29 숨형: 설정에서 바꿔 쓰기)
+  $("#fb-save").addEventListener("click", async () => {
+    const v = Object.fromEntries($$<HTMLTextAreaElement>("[data-fbtpl]").map((t) => [t.dataset.fbtpl!, t.value]));
+    await saveFeedbacks(v);
+    await saveFeedbackNames(Object.fromEntries($$<HTMLInputElement>("[data-fbname]").map((t) => [t.dataset.fbname!, t.value])));
+    $("#fb-msg").textContent = "저장했습니다";
+    notifyChanged("all");
+  });
+  $("#fb-reset").addEventListener("click", () => {
+    for (const f of FEEDBACKS) {
+      $<HTMLTextAreaElement>(`[data-fbtpl="${f.key}"]`).value = f.tpl;
+      $<HTMLInputElement>(`[data-fbname="${f.key}"]`).value = f.label;
+    }
+    $("#fb-msg").textContent = "기본 문구로 바꿨습니다. [저장]을 눌러야 적용됩니다";
+  });
   $("#rv-pick").addEventListener("click", async () => {
     try {
       const p = await (await import("./review-ui")).pickForm();
@@ -4371,6 +4400,15 @@ window.addEventListener("beforeunload", () => {
       await w.unminimize().catch(() => {});
       await w.setFocus().catch(() => {});
       await go({ kind: "detail", id: e.payload.id });
+    });
+    // 스티커 메모의 [심사의뢰서] (12-29 숨형): 그 고객 화면을 열고 확인 창을 띄움
+    await listen<{ id: number }>("wm-open-review", async (e) => {
+      const w = getCurrentWindow();
+      await w.unminimize().catch(() => {});
+      await w.show().catch(() => {});
+      await w.setFocus().catch(() => {});
+      if (!(state.view.kind === "detail" && state.view.id === e.payload.id)) await go({ kind: "detail", id: e.payload.id });
+      document.querySelector<HTMLButtonElement>("#review")?.click();
     });
   } catch (e) {
     $("#content").innerHTML = `<p class="empty">데이터를 열지 못했습니다: ${esc(e)}</p>`;

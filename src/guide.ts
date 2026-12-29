@@ -1,29 +1,118 @@
-/* 직접 진행 건의 한도 안내 문구 (12-22 숨형)
-   BNK>
-
-   홍길동 님 N779 K776 4등급
-   후순위 88% 22,700 / 가용 7,700 / 8.86%
-   예상됩니다. 안내드릴까요? */
+/* 피드백 복사 문구 (12-22 숨형 한도 안내 → 12-29 숨형: 신조결과·심사접수·심사결과·기표완료, 설정에서 바꿔 쓰기)
+   직접 담당 금융사(BNK 등) 한도 줄이 있는 메모에서만 만듦. 중개 색 메모는 만들지 않음.
+   문구 안의 {이름표}는 메모에서 읽은 값으로 바뀜 (설정 → 피드백 문구) */
 import { colorKind, isDirect } from "./lender";
 import type { AliasMap } from "./lender";
 import { normLender } from "./lender";
 import { parseNote } from "./parse";
 import { headName } from "./report";
+import { getSetting, setSetting } from "./db";
 
-/** 메모에서 안내 문구 만들기. 직접 담당 금융사의 한도 줄이 없거나 중개 색 메모면 "" */
-export function guideText(body: string, color: string, created: string, aliases: AliasMap): string {
-  if (colorKind(color) === "중개") return "";
+export type FeedbackKey = "credit" | "submit" | "approve" | "funded";
+
+export const FEEDBACKS: { key: FeedbackKey; label: string; tpl: string }[] = [
+  { key: "credit", label: "신조결과", tpl: "{금융사}>\n\n{고객} 님 {점수}\n{한도줄}\n예상됩니다. 안내드릴까요?" },
+  { key: "submit", label: "심사접수", tpl: "{금융사}>\n\n{고객} 님 {한도} {금리} 심사접수완료. 결과나오면 말씀드리겠습니다." },
+  { key: "approve", label: "심사결과", tpl: "{금융사}>\n\n{고객} 님 {한도} {금리} 승인. 자서서류 안내 및 자서일정 조율 할까요?" },
+  { key: "funded", label: "기표완료", tpl: "{금융사}>\n\n{고객} 님 {한도} {금리} 기표완료. 감사합니다." },
+];
+
+/** 설정 화면 안내용: 쓸 수 있는 이름표 */
+export const FEEDBACK_TAGS: [string, string][] = [
+  ["{금융사}", "한도 줄의 금융사 (예: BNK)"],
+  ["{고객}", "차주(담보제공자). 담보제공자가 없으면 차주만"],
+  ["{차주}", "차주 이름"],
+  ["{담보제공자}", "담보제공자 이름"],
+  ["{점수}", "N779 K776 4등급"],
+  ["{한도}", "진행 한도 (▣ 표시 우선. 심사결과·기표완료는 감액승인이 있으면 그 금액)"],
+  ["{금리}", "그 한도 줄의 최종 금리"],
+  ["{한도줄}", "메모에 적은 한도 줄 그대로 (여러 줄)"],
+];
+
+const SET_KEY = "feedback_tpl";
+
+/** 설정에 저장한 문구 (없으면 기본 문구) */
+export async function loadFeedbacks(): Promise<Record<FeedbackKey, string>> {
+  let saved: Partial<Record<FeedbackKey, string>> = {};
+  try {
+    saved = JSON.parse((await getSetting(SET_KEY)) || "{}");
+  } catch {
+    /* 깨졌으면 기본 문구 */
+  }
+  return Object.fromEntries(FEEDBACKS.map((f) => [f.key, saved[f.key]?.trim() ? saved[f.key]! : f.tpl])) as Record<FeedbackKey, string>;
+}
+
+export async function saveFeedbacks(v: Partial<Record<FeedbackKey, string>>): Promise<void> {
+  // 기본 문구와 같은 것은 저장하지 않음 → 나중에 기본 문구를 고치면 따라감
+  const out = Object.fromEntries(FEEDBACKS.filter((f) => v[f.key] && v[f.key]!.trim() !== f.tpl).map((f) => [f.key, v[f.key]]));
+  await setSetting(SET_KEY, JSON.stringify(out));
+}
+
+const NAME_KEY = "feedback_names";
+
+/** 단추 이름 (12-29 숨형: 설정에서 바꿈). 비우면 기본 이름 */
+export async function loadFeedbackNames(): Promise<Record<FeedbackKey, string>> {
+  let saved: Partial<Record<FeedbackKey, string>> = {};
+  try {
+    saved = JSON.parse((await getSetting(NAME_KEY)) || "{}");
+  } catch {
+    /* 깨졌으면 기본 이름 */
+  }
+  return Object.fromEntries(FEEDBACKS.map((f) => [f.key, saved[f.key]?.trim() || f.label])) as Record<FeedbackKey, string>;
+}
+
+export async function saveFeedbackNames(v: Partial<Record<FeedbackKey, string>>): Promise<void> {
+  const out = Object.fromEntries(FEEDBACKS.filter((f) => v[f.key]?.trim() && v[f.key]!.trim() !== f.label).map((f) => [f.key, v[f.key]!.trim()]));
+  await setSetting(NAME_KEY, JSON.stringify(out));
+}
+
+/** 메모 하나에서 문구 넷을 한 번에 만듦. 만들 수 없는 것은 "" */
+export function feedbackTexts(body: string, color: string, created: string, aliases: AliasMap, tpls: Record<FeedbackKey, string>): Record<FeedbackKey, string> {
+  const none = { credit: "", submit: "", approve: "", funded: "" };
+  if (colorKind(color) === "중개") return none;
   const p = parseNote(body);
-  if (!p.name) return "";
+  if (!p.name) return none;
   const date = (p.received_at || created).slice(0, 10);
-  // 감액승인 줄은 심사 뒤 결과라 뺌. 메모에 적은 순서 그대로
-  const mine = p.quotes.filter((q) => q.raw && !q.reduced && isDirect(q.lender, date, aliases));
-  if (!mine.length) return "";
-  const lender = normLender(mine[0].lender, aliases);
-  const lines = mine
+  const mine = p.quotes.filter((q) => q.raw && isDirect(q.lender, date, aliases));
+  // 심사 전 문구(신조결과·심사접수)는 감액승인 줄을 뺌. p.quotes는 감액승인·▣ 표시가 앞에 오도록 정리돼 있음
+  const before = mine.filter((q) => !q.reduced);
+  if (!before.length && !mine.length) return none;
+  const first = before[0] ?? mine[0];
+  const lender = normLender(first.lender, aliases);
+  const lines = before
     .filter((q) => normLender(q.lender, aliases) === lender)
     .sort((a, b) => (a.line ?? 0) - (b.line ?? 0))
     .map((q) => q.raw!);
-  const score = [p.nice && `N${p.nice}`, p.kcb && `K${p.kcb}`, p.grade].filter(Boolean).join(" ");
-  return `${headName(lender)}>\n\n${p.name} 님${score ? " " + score : ""}\n${[...new Set(lines)].join("\n")}\n예상됩니다. 안내드릴까요?`;
+  const providers = p.providers.filter((x) => x && x !== p.name);
+  const base: Record<string, string> = {
+    금융사: headName(lender),
+    고객: providers.length ? `${p.name}(${providers.join(", ")})` : p.name,
+    차주: p.name,
+    담보제공자: providers.join(", "),
+    점수: [p.nice && `N${p.nice}`, p.kcb && `K${p.kcb}`, p.grade].filter(Boolean).join(" "),
+    한도줄: [...new Set(lines)].join("\n"),
+  };
+  const fill = (tpl: string, q: (typeof mine)[number] | undefined) => {
+    if (!q) return "";
+    const v: Record<string, string> = { ...base, 한도: q.limit_amt, 금리: q.rate };
+    return (
+      tpl
+        .replace(/\{([^{}]+)\}/g, (all, k: string) => (k in v ? v[k] : all))
+        // 비어 있는 값 때문에 생긴 겹친 띄어쓰기·줄 끝 띄어쓰기 정리
+        .replace(/[ \t]{2,}/g, " ")
+        .replace(/[ \t]+\n/g, "\n")
+        .trim()
+    );
+  };
+  return {
+    credit: lines.length ? fill(tpls.credit, before[0]) : "",
+    submit: fill(tpls.submit, before[0]),
+    approve: fill(tpls.approve, mine[0]),
+    funded: fill(tpls.funded, mine[0]),
+  };
+}
+
+/** 고객 화면 메모의 [신조결과] (예전 한도 안내 복사) */
+export function guideText(body: string, color: string, created: string, aliases: AliasMap, tpls: Record<FeedbackKey, string>): string {
+  return feedbackTexts(body, color, created, aliases, tpls).credit;
 }
