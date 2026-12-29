@@ -49,6 +49,7 @@ import { deletePeriod, aliasKey, normLender,
   COLOR_KINDS, colorForKind, colorKind, setColorKind, resetColorKinds, shortLender, autoShort, customShort, setShort, deleteLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate, addPeriod } from "./lender";
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
+import { askDeleteCustomer, askDeleteNotes } from "./del-ask";
 import { linkClicks } from "./links";
 import { FEEDBACKS, FEEDBACK_TAGS, guideText, loadFeedbackNames, loadFeedbacks, saveFeedbackNames, saveFeedbacks } from "./guide";
 import { appVersion, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
@@ -61,7 +62,6 @@ import {
   openNotes,
   createNote,
   deleteNotes,
-  noteDeleteAsk,
   moveNote,
   noteOfCustomer,
   notesOfCustomer,
@@ -1535,7 +1535,7 @@ function closeOutside(m: HTMLElement): void {
   window.addEventListener("blur", drop); // 바탕화면·다른 프로그램을 눌렀을 때
 }
 
-type RowMenuItem = "-" | { label: string; run: () => unknown; danger?: boolean; /** 있으면 한 번 더 눌러야 실행 (그때 보일 글) */ sure?: string };
+type RowMenuItem = "-" | { label: string; run: () => unknown; danger?: boolean };
 /** 관리 창의 촘촘한 우클릭 메뉴. color가 있으면 맨 위에 색 한 줄 */
 function rowMenu(e: MouseEvent, items: RowMenuItem[], color?: { now: string; pick: (k: string) => unknown }): void {
   document.querySelector(".col-menu")?.remove();
@@ -1556,11 +1556,6 @@ function rowMenu(e: MouseEvent, items: RowMenuItem[], color?: { now: string; pic
     const t = (ev.target as HTMLElement).closest<HTMLButtonElement>("button");
     if (!t) return;
     const it = t.dataset.i ? items[Number(t.dataset.i)] : null;
-    if (it && it !== "-" && it.sure && !t.dataset.armed) {
-      t.dataset.armed = "1";
-      t.textContent = it.sure;
-      return;
-    }
     m.remove();
     try {
       if (t.dataset.color) await color!.pick(t.dataset.color);
@@ -1602,12 +1597,13 @@ async function customerMenu(e: MouseEvent, cid: number): Promise<void> {
     items.push({
       label: "메모 삭제",
       danger: true,
-      sure: "한 번 더 누르면 삭제 (휴지통 30일)",
       run: async () => {
-        const gone = await deleteNotes([note.id]);
+        const how = await askDeleteNotes([note.id]);
+        if (!how) return;
+        const gone = await deleteNotes([note.id], how === "both");
         notifyChanged("note-deleted", note.id);
         notifyChanged("all");
-        toast(gone.length ? `${c.name} 메모와 고객 정보를 휴지통으로 옮겼습니다` : `${c.name} 메모를 휴지통으로 옮겼습니다 (다른 메모가 있어 고객 정보는 그대로)`);
+        toast(gone.length ? `${c.name} 메모와 고객 정보를 휴지통으로 옮겼습니다` : `${c.name} 메모를 휴지통으로 옮겼습니다 (고객 정보는 그대로)`);
       },
     });
   }
@@ -2096,9 +2092,10 @@ async function renderMemos() {
           {
             label: `삭제 (휴지통)${n}`,
             danger: true,
-            sure: many ? `한 번 더 누르면 ${ids.length}개 삭제` : undefined,
             run: async () => {
-              const gone = await deleteNotes(ids);
+              const how = await askDeleteNotes(ids);
+              if (!how) return;
+              const gone = await deleteNotes(ids, how === "both");
               for (const id of ids) notifyChanged("note-deleted", id);
               await after(`${ids.length}개를 휴지통으로 옮겼습니다${gone.length ? ` (고객 ${gone.length}명 포함)` : ""} (아래 휴지통에서 되살리기)`);
             },
@@ -2993,18 +2990,18 @@ async function renderDetail(id: number) {
         toast("이전 내용으로 되살렸습니다");
       });
     });
-    $("[data-ndel]", sec).addEventListener("click", async () =>
-      askBar(sec, "s-del-ask", await noteDeleteAsk(nid), "삭제", "취소", async () => {
-        clearTimeout(t);
-        dirtyNotes.delete(nid);
-        await flushCurrent?.(); // 지우기 전에 저장해야 휴지통에 마지막 내용이 남음
-        const gone = await deleteNotes([nid]);
-        notifyChanged("note-deleted", nid);
-        notifyChanged("all");
-        if (gone.length) toast(`${gone[0]} 메모와 고객 정보를 휴지통으로 옮겼습니다 (30일 안에 되살리기, 서류 폴더는 그대로)`);
-        await redrawOrLeave();
-      }),
-    );
+    $("[data-ndel]", sec).addEventListener("click", async () => {
+      const how = await askDeleteNotes([nid]);
+      if (!how) return;
+      clearTimeout(t);
+      dirtyNotes.delete(nid);
+      await flushCurrent?.(); // 지우기 전에 저장해야 휴지통에 마지막 내용이 남음
+      const gone = await deleteNotes([nid], how === "both");
+      notifyChanged("note-deleted", nid);
+      notifyChanged("all");
+      if (gone.length) toast(`${gone[0]} 메모와 고객 정보를 휴지통으로 옮겼습니다 (30일 안에 되살리기, 서류 폴더는 그대로)`);
+      await redrawOrLeave();
+    });
   });
 
   /** 메모를 지운 뒤: 고객도 함께 지워졌으면 보던 화면으로 돌아가고, 아니면 다시 그림 */
@@ -3193,16 +3190,7 @@ async function renderDetail(id: number) {
     q.focus();
   });
   $("#del").addEventListener("click", async () => {
-    const btn = $<HTMLButtonElement>("#del");
-    if (btn.dataset.armed !== "1") {
-      btn.dataset.armed = "1";
-      btn.textContent = "한 번 더 누르면 삭제";
-      setTimeout(() => {
-        btn.dataset.armed = "";
-        btn.textContent = "삭제";
-      }, 3000);
-      return;
-    }
+    if (!(await askDeleteCustomer(c.id))) return;
     clearTimeout(timer);
     flushCurrent = null;
     const gone = await deleteCustomer(c.id);

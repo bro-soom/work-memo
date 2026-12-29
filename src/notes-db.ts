@@ -452,16 +452,21 @@ export async function updateNote(id: number, patch: Partial<Note>, touch = false
 }
 
 /** 메모 삭제 = 휴지통으로 (30일 안에 되살리기). 고객의 마지막 메모면 고객도 함께 휴지통으로 (12-29 숨형: 메모·고객 중 하나를 지우면 둘 다).
- *  같은 고객의 다른 메모가 남아 있으면 그 메모만 지움. 여러 개를 고르면 고른 것을 한꺼번에 보고 판단. 돌려주는 값: 함께 지운 고객 이름 */
-export async function deleteNotes(ids: number[]): Promise<string[]> {
-  const { alone, last } = await splitForDelete(ids);
+ *  같은 고객의 다른 메모가 남아 있으면 그 메모만 지움. 여러 개를 고르면 고른 것을 한꺼번에 보고 판단. 돌려주는 값: 함께 지운 고객 이름
+ *  withCustomer = false: 마지막 메모여도 고객은 남김 (팝업의 "메모만 삭제"). 화면에서는 먼저 del-ask.ts askDeleteNotes로 물음 */
+export async function deleteNotes(ids: number[], withCustomer: boolean): Promise<string[]> {
+  if (!withCustomer) {
+    for (const id of ids) await trashNote(id);
+    return [];
+  }
+  const { alone, last } = await deletePlan(ids);
   for (const id of alone) await trashNote(id);
   for (const c of last) await trashCustomer(c.id);
   return last.map((c) => c.name || "(이름 없음)");
 }
 
-/** 지울 메모 나누기: alone = 메모만 지움, last = 메모가 하나도 안 남아 통째로 지울 고객, kept = 다른 메모가 남는 고객의 남은 메모 수 */
-async function splitForDelete(ids: number[]): Promise<{ alone: number[]; last: { id: number; name: string }[]; kept: number }> {
+/** 지울 메모 나누기: alone = 메모만 지움, last = 메모가 하나도 안 남아 통째로 지울 고객, kept = 다른 메모가 남는 고객들의 남은 메모 수 */
+export async function deletePlan(ids: number[]): Promise<{ alone: number[]; last: { id: number; name: string }[]; kept: number; keptCustomers: number }> {
   const alone: number[] = [];
   const last = new Map<number, string>();
   const kept = new Map<number, number>();
@@ -484,21 +489,11 @@ async function splitForDelete(ids: number[]): Promise<{ alone: number[]; last: {
     }
     alone.push(id);
   }
-  return { alone, last: [...last].map(([id, name]) => ({ id, name })), kept: [...kept.values()].reduce((a, b) => a + b, 0) };
+  return { alone, last: [...last].map(([id, name]) => ({ id, name })), kept: [...kept.values()].reduce((a, b) => a + b, 0), keptCustomers: kept.size };
 }
 
-/** 메모 하나를 지우기 전에 묻는 말. 고객도 함께 지워지는지 알려 줌 */
-export async function noteDeleteAsk(id: number, name = ""): Promise<string> {
-  const { last, kept } = await splitForDelete([id]);
-  const what = name ? `"${name}" 메모` : "이 메모";
-  if (last.length) return `${what}를 지울까요? 고객 정보도 함께 지워집니다.\n(휴지통에 30일 보관)`;
-  return `${what}를 지울까요? 휴지통에 30일 보관됩니다.${kept ? `\n(이 고객의 다른 메모 ${kept}개와 고객 정보는 남습니다)` : ""}`;
-}
-
-/** 빈 메모 닫을 때: 휴지통에도 남기지 않고 바로 지움 (숨형 요청). 고객의 마지막 메모를 비워서 닫은 것이면 고객과 함께 휴지통으로 */
+/** 빈 메모 닫을 때: 휴지통에도 남기지 않고 바로 지움 (숨형 요청). */
 export async function removeEmptyNote(id: number): Promise<void> {
-  const n = await getNote(id);
-  if (n && !(n.body ?? "").trim() && (await splitForDelete([id])).last.length) return void (await deleteNotes([id]));
   await db().execute("DELETE FROM notes WHERE id = $1 AND TRIM(COALESCE(body, '')) = ''", [id]);
 }
 
