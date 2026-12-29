@@ -609,8 +609,6 @@ a.ev:hover { border-color: var(--blue); }
 b.ink { color: var(--ink); font-weight: 700; }
 
 /* 금액: 단계별 합계 · 고객별 진행금액 · 월 정산 */
-.stage-sum { display: flex; justify-content: space-between; align-items: baseline; margin: -4px 14px 6px; padding: 3px 0 5px; border-bottom: 1px dashed var(--line); font-size: 11px; color: var(--muted); }
-.stage-sum b { font-size: 13px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .sit-row .l1 { display: flex; justify-content: space-between; gap: 6px; }
 .sit-row .amt { font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .settle-nav { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
@@ -620,8 +618,6 @@ b.ink { color: var(--ink); font-weight: 700; }
 .dash .bh { height: 30px; padding: 0 10px; }
 .stage-h { padding: 7px 8px 3px; }
 .stage-n { font-size: 15px; }
-.stage-sum { margin: 0 8px 4px; padding: 0; border-bottom: 0; }
-.stage-sum b { font-size: 12px; }
 .stage-body { min-height: 0; max-height: 300px; padding: 0 4px 4px; }
 .sit-row { padding: 2px 5px; margin-bottom: 0; line-height: 1.3; border-radius: 4px; }
 .sit-row .l2 { min-height: 0; line-height: 1.3; }
@@ -645,7 +641,6 @@ b.ink { color: var(--ink); font-weight: 700; }
 .stage-rz { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 2; }
 .stage-rz:hover, .col-resizing .stage-rz:hover { background: linear-gradient(to right, transparent 3px, var(--blue) 3px, var(--blue) 5px, transparent 5px); }
 body.col-resizing { cursor: col-resize; user-select: none; }
-.stage-sum, .stage-sum b { white-space: nowrap; }
 /* 진행 칸 설정 */
 
 /* 직접(BNK) / 중개 꼬리표 */
@@ -1055,8 +1050,6 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 /* 진행 칸 */
 .dash .stage-h { padding-top: 6px; }
 .dash .stage-n { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
-.dash .stage-sum { justify-content: flex-start; }
-.dash .stage-sum b { font-size: 11px; font-weight: 400; color: var(--muted); }
 .dash .sit-row .l2 .fd { color: inherit; font-weight: 400; }
 .dash .evt, .dash .evt.gp, .dash .evt.js { padding: 0; background: none; color: var(--ink2); font-weight: 400; }
 .dash .evt.now.gp, .dash .evt.now.js { color: var(--blue); font-weight: 700; }
@@ -1109,3 +1102,13 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .dfoot-btns[hidden] { display: none; }
 .dfoot-btns .fb-lbl { margin-right: auto; padding-left: 2px; }
 .dfoot .guide { height: 20px; min-width: 56px; padding: 0 8px; line-height: 18px; }
+/* 진행 상태 제목 칸과 고객 명단 구분 (12-29 숨형): 제목 칸만 회색 바탕 + 밑줄. 이름·건수·금액은 한 줄.
+   칸이 좁으면 금액만 다음 줄로 내려가고, subgrid라 모든 칸의 제목 높이가 같음 */
+.dash .stage { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+.dash .stage-h { flex-wrap: wrap; align-content: center; align-items: baseline; gap: 0 4px; padding: 5px 8px; background: #eceff4; border-bottom: 1px solid #cfd5df; }
+.dash .stage-h b { font-size: 13px; }
+.dash .stage-n { margin-left: 0; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #fff; color: var(--blue); font-size: 11px; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
+.dash .stage-sum { margin-left: auto; font-size: 11.5px; color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dash .stage-body { padding-top: 4px; }
+.dash .stage.drop-on .stage-h { background: transparent; }
+.dash .sit-row b { font-weight: 500; }
