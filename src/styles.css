@@ -1057,3 +1057,7 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .rv-f { flex: none; display: flex; align-items: center; gap: 8px; padding: 9px 16px; background: #fafbfc; border-top: 1px solid var(--line-soft); }
 .rv-f .path { flex: 1; min-width: 0; color: var(--muted); }
 .rv-f .b { height: 30px; padding: 0 14px; }
+/* 설정 → 피드백 문구 (12-29) */
+.fb-row { align-items: flex-start; }
+.fb-row textarea { flex: 1; min-width: 0; resize: vertical; border: 1px solid var(--input-line); border-radius: 4px; padding: 4px 8px; font-size: 12px; line-height: 1.5; background: #fafbfc; outline: none; }
+.fb-row textarea:focus { outline: 2px solid var(--blue); background: #fff; border-color: transparent; }

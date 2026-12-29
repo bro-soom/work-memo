@@ -569,9 +569,14 @@ body.sticky.rolled .bar::before { content: attr(data-roll); font-size: calc(1em 
 .sticky .foot-btns {
   flex-basis: 100%;
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
   gap: 4px;
   padding: 0 0 3px;
+}
+.sticky .fb-lbl {
+  margin-right: auto;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.55);
 }
 .sticky .foot-btns[hidden] {
   display: none;

@@ -49,7 +49,7 @@ import { deletePeriod, aliasKey, normLender,
   COLOR_KINDS, colorForKind, colorKind, setColorKind, resetColorKinds, shortLender, autoShort, customShort, setShort, deleteLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate, addPeriod } from "./lender";
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
-import { guideText } from "./guide";
+import { FEEDBACKS, FEEDBACK_TAGS, guideText, loadFeedbacks, saveFeedbacks } from "./guide";
 import { appVersion, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -2844,7 +2844,7 @@ async function renderDetail(id: number) {
   /** 한도 안내 문구: 직접 담당 금융사의 한도가 있는 메모만 단추가 보임 */
   const guideOf = async (sec: HTMLElement) => {
     const n = notes.find((x) => x.id === Number(sec.dataset.note));
-    return n ? guideText($<HTMLTextAreaElement>("[data-nbody]", sec).value, n.color, n.created_at, await loadAliases()) : "";
+    return n ? guideText($<HTMLTextAreaElement>("[data-nbody]", sec).value, n.color, n.created_at, await loadAliases(), await loadFeedbacks()) : "";
   };
   const showGuides = async () => {
     for (const sec of $$<HTMLElement>(".dsticky[data-note]", content)) {
@@ -3223,6 +3223,7 @@ async function renderSettings() {
   const content = $("#content");
   const fDirs = await folderDirs();
   const ds = await docSettings();
+  const fbTpls = await loadFeedbacks();
   setTop("설정");
   content.innerHTML = `
     <section class="page settings">
@@ -3251,6 +3252,13 @@ async function renderSettings() {
           <h2>보드 칸 이름 → 보고 문구</h2>
           <table class="t rules"><thead><tr><th style="width:45%">보드 칸 이름</th><th>보고 문구 <span class="muted">(비우면 칸 이름 그대로)</span></th></tr></thead>
           <tbody id="rules-body"></tbody></table>
+        </div>
+        <div class="card">
+          <h2>피드백 문구</h2>
+          ${((t) => FEEDBACKS.map((f) => `<div class="row fb-row"><span class="lbl">${f.label}</span><textarea data-fbtpl="${f.key}" rows="${Math.max(3, t[f.key].split("\n").length)}" spellcheck="false">${esc(t[f.key])}</textarea></div>`).join(""))(fbTpls)}
+          <div class="row"><span class="lbl"></span><button id="fb-save" class="btn-primary">저장</button><button id="fb-reset" class="mini">처음대로</button><span id="fb-msg" class="muted"></span></div>
+          <details class="more"><summary>자세히</summary><p>스티커 메모 아래 "피드백" 줄의 단추를 누르면 복사되는 문구입니다. 직접 담당 금융사 한도 줄이 있는 메모에만 단추가 보입니다. 아래 이름표는 메모에서 읽은 값으로 바뀝니다.</p>
+          <p>${FEEDBACK_TAGS.map(([k, d]) => `<code>${k}</code> ${esc(d)}`).join("<br>")}</p></details>
         </div>
         <div class="card">
           <h2>도로명 주소 자동 넣기</h2>
@@ -3887,6 +3895,17 @@ async function renderSettings() {
       toast("저장했습니다");
     }),
   );
+  // 피드백 문구 (12-29 숨형: 설정에서 바꿔 쓰기)
+  $("#fb-save").addEventListener("click", async () => {
+    const v = Object.fromEntries($$<HTMLTextAreaElement>("[data-fbtpl]").map((t) => [t.dataset.fbtpl!, t.value]));
+    await saveFeedbacks(v);
+    $("#fb-msg").textContent = "저장했습니다";
+    notifyChanged("all");
+  });
+  $("#fb-reset").addEventListener("click", () => {
+    for (const f of FEEDBACKS) $<HTMLTextAreaElement>(`[data-fbtpl="${f.key}"]`).value = f.tpl;
+    $("#fb-msg").textContent = "기본 문구로 바꿨습니다. [저장]을 눌러야 적용됩니다";
+  });
   $("#rv-pick").addEventListener("click", async () => {
     try {
       const p = await (await import("./review-ui")).pickForm();
