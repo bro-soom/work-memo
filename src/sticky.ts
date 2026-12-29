@@ -461,6 +461,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
       <select id="board" title="이 메모가 들어갈 목록"></select>
       <span id="rec" class="rec"></span>
       <button class="guide" id="guide" title="직접 건의 한도 안내 문구 복사" hidden>한도 안내 복사</button>
+      <button class="guide" id="review" title="이 메모로 BNK 심사의뢰서 엑셀 만들기 (관리 창에서 확인 창이 열림)" hidden>심사의뢰서</button>
     </div>`;
   const ta = document.querySelector<HTMLTextAreaElement>("#body")!;
   const rec = document.querySelector<HTMLSpanElement>("#rec")!;
@@ -536,6 +537,15 @@ async function noteView(id: number, ready?: () => Promise<void>) {
   const guideBtn = document.querySelector<HTMLButtonElement>("#guide")!;
   const guide = async () => guideText(ta.value, note.color, note.created_at, await loadAliases());
   const showGuide = async () => (guideBtn.hidden = !(await guide()));
+  // 심사의뢰서 (12-29 숨형): 스티커 창은 작아서 확인 창은 관리 창의 고객 화면에서 띄움
+  const reviewBtn = document.querySelector<HTMLButtonElement>("#review")!;
+  const showReview = () => (reviewBtn.hidden = !note.customer_id);
+  reviewBtn.addEventListener("click", async () => {
+    await save();
+    note = ((await getNote(id)) as Note) ?? note;
+    if (!note.customer_id) return toast("아직 고객으로 인식되지 않았습니다");
+    await emitTo("main", "wm-open-review", { id: note.customer_id });
+  });
   guideBtn.addEventListener("click", async () => {
     const text = await guide();
     if (!text) return;
@@ -545,6 +555,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
 
   async function askColor() {
     void showGuide();
+    showReview();
     const old = document.querySelector<HTMLElement>(".s-color-ask");
     const c = note.customer_id ? await getCustomer(note.customer_id) : null;
     const latest = c ? await noteOfCustomer(c.id) : null; // 고객의 가장 새 메모만 기준

@@ -4348,6 +4348,15 @@ window.addEventListener("beforeunload", () => {
       await w.setFocus().catch(() => {});
       await go({ kind: "detail", id: e.payload.id });
     });
+    // 스티커 메모의 [심사의뢰서] (12-29 숨형): 그 고객 화면을 열고 확인 창을 띄움
+    await listen<{ id: number }>("wm-open-review", async (e) => {
+      const w = getCurrentWindow();
+      await w.unminimize().catch(() => {});
+      await w.show().catch(() => {});
+      await w.setFocus().catch(() => {});
+      if (!(state.view.kind === "detail" && state.view.id === e.payload.id)) await go({ kind: "detail", id: e.payload.id });
+      document.querySelector<HTMLButtonElement>("#review")?.click();
+    });
   } catch (e) {
     $("#content").innerHTML = `<p class="empty">데이터를 열지 못했습니다: ${esc(e)}</p>`;
   }
