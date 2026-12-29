@@ -833,8 +833,7 @@ async function renderDash() {
           <button class="b dash-sort" id="dash-sort" title="칸 안 순서: 최종 날짜(기표 완료는 기표일, 그 외는 메모 이력의 마지막 날짜)">${dashAsc ? "날짜 ↑ 오래된 순" : "날짜 ↓ 최근 순"}</button></div>
           ${isOpen("stages") ? `<div class="stages" style="grid-template-columns:${colTpl(stageCols)}${stageH ? `;--stage-h:${stageH}px` : ""}">${stages
             .map(
-              (g, i) => `<div class="stage" data-stage="${SD[i].id}">${i < LAST ? `<span class="stage-rz" data-rz="${i}" title="끌어서 칸 너비 조절 · 두 번 누르면 같은 너비로"></span>` : ""}<div class="stage-h"${i === LAST ? ` title="기표일이 이번 달인 고객만"` : ""}><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
-              <div class="stage-sum"><b>${((n) => (n ? eok(n) : "—"))(g.list.reduce((t, c) => t + amtOf(c), 0))}</b></div>
+              (g, i) => `<div class="stage" data-stage="${SD[i].id}">${i < LAST ? `<span class="stage-rz" data-rz="${i}" title="끌어서 칸 너비 조절 · 두 번 누르면 같은 너비로"></span>` : ""}<div class="stage-h"${i === LAST ? ` title="기표일이 이번 달인 고객만"` : ""}><b>${g.label}</b><span class="stage-n">${g.list.length}</span><span class="stage-sum">${((n) => (n ? eok(n) : ""))(g.list.reduce((t, c) => t + amtOf(c), 0))}</span></div>
               <div class="stage-body">${
                 g.list.length
                   ? g.list
