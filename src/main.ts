@@ -2613,7 +2613,7 @@ async function renderDetail(id: number) {
     <button class="b" id="folder" title="${esc(c.folder_path)}" ${notes.length ? "hidden" : ""}>서류 폴더</button>
     <button class="b" id="review" hidden>심사의뢰서</button>
     <button class="b" id="called">오늘 연락함</button>
-    <button class="b" id="merge" title="같은 고객인데 따로 생긴 고객을 이 고객으로 합치기">합치기</button>
+    <button class="b" id="merge" title="같은 사람인데 고객이 둘로 따로 생겼을 때 하나로 합치기&#10;누르면 합칠 고객을 고르는 칸이 열립니다.&#10;고른 고객의 메모·이력이 이 고객으로 옮겨지고, 빈 칸은 그 고객 값으로 채우고 특이사항은 이어 붙입니다.&#10;고른 고객은 휴지통으로 갑니다(30일 안에 되살리기).">합치기</button>
     <button class="b danger" id="del" aria-label="고객 삭제">삭제</button>`,
   );
 
