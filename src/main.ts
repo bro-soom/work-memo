@@ -49,7 +49,7 @@ import { deletePeriod, aliasKey, normLender,
   COLOR_KINDS, colorForKind, colorKind, setColorKind, resetColorKinds, shortLender, autoShort, customShort, setShort, deleteLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate, addPeriod } from "./lender";
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
-import { FEEDBACKS, FEEDBACK_TAGS, guideText, loadFeedbacks, saveFeedbacks } from "./guide";
+import { FEEDBACKS, FEEDBACK_TAGS, guideText, loadFeedbackNames, loadFeedbacks, saveFeedbackNames, saveFeedbacks } from "./guide";
 import { appVersion, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -3224,6 +3224,7 @@ async function renderSettings() {
   const fDirs = await folderDirs();
   const ds = await docSettings();
   const fbTpls = await loadFeedbacks();
+  const fbNames = await loadFeedbackNames();
   setTop("설정");
   content.innerHTML = `
     <section class="page settings">
@@ -3255,9 +3256,9 @@ async function renderSettings() {
         </div>
         <div class="card">
           <h2>피드백 문구</h2>
-          ${((t) => FEEDBACKS.map((f) => `<div class="row fb-row"><span class="lbl">${f.label}</span><textarea data-fbtpl="${f.key}" rows="${Math.max(3, t[f.key].split("\n").length)}" spellcheck="false">${esc(t[f.key])}</textarea></div>`).join(""))(fbTpls)}
+          ${((t) => FEEDBACKS.map((f) => `<div class="row fb-row"><span class="lbl"><input class="fb-name" data-fbname="${f.key}" value="${esc(fbNames[f.key])}" maxlength="10" title="단추 이름 (기본: ${f.label})" aria-label="${f.label} 단추 이름" /></span><textarea data-fbtpl="${f.key}" rows="${Math.max(3, t[f.key].split("\n").length)}" spellcheck="false">${esc(t[f.key])}</textarea></div>`).join(""))(fbTpls)}
           <div class="row"><span class="lbl"></span><button id="fb-save" class="btn-primary">저장</button><button id="fb-reset" class="mini">처음대로</button><span id="fb-msg" class="muted"></span></div>
-          <details class="more"><summary>자세히</summary><p>스티커 메모 아래 "피드백" 줄의 단추를 누르면 복사되는 문구입니다. 직접 담당 금융사 한도 줄이 있는 메모에만 단추가 보입니다. 아래 이름표는 메모에서 읽은 값으로 바뀝니다.</p>
+          <details class="more"><summary>자세히</summary><p>스티커 메모 아래 "피드백" 줄의 단추를 누르면 복사되는 문구입니다. 왼쪽 칸은 단추 이름입니다. 직접 담당 금융사 한도 줄이 있는 메모에만 단추가 보입니다. 아래 이름표는 메모에서 읽은 값으로 바뀝니다.</p>
           <p>${FEEDBACK_TAGS.map(([k, d]) => `<code>${k}</code> ${esc(d)}`).join("<br>")}</p></details>
         </div>
         <div class="card">
@@ -3899,11 +3900,15 @@ async function renderSettings() {
   $("#fb-save").addEventListener("click", async () => {
     const v = Object.fromEntries($$<HTMLTextAreaElement>("[data-fbtpl]").map((t) => [t.dataset.fbtpl!, t.value]));
     await saveFeedbacks(v);
+    await saveFeedbackNames(Object.fromEntries($$<HTMLInputElement>("[data-fbname]").map((t) => [t.dataset.fbname!, t.value])));
     $("#fb-msg").textContent = "저장했습니다";
     notifyChanged("all");
   });
   $("#fb-reset").addEventListener("click", () => {
-    for (const f of FEEDBACKS) $<HTMLTextAreaElement>(`[data-fbtpl="${f.key}"]`).value = f.tpl;
+    for (const f of FEEDBACKS) {
+      $<HTMLTextAreaElement>(`[data-fbtpl="${f.key}"]`).value = f.tpl;
+      $<HTMLInputElement>(`[data-fbname="${f.key}"]`).value = f.label;
+    }
     $("#fb-msg").textContent = "기본 문구로 바꿨습니다. [저장]을 눌러야 적용됩니다";
   });
   $("#rv-pick").addEventListener("click", async () => {

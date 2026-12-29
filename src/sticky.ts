@@ -45,7 +45,7 @@ import type { Note, Board } from "./notes-db";
 import type { Customer, Quote } from "./types";
 import type { AliasMap } from "./lender";
 import { parseNote } from "./parse";
-import { FEEDBACKS, feedbackTexts, loadFeedbacks } from "./guide";
+import { FEEDBACKS, feedbackTexts, loadFeedbackNames, loadFeedbacks } from "./guide";
 import type { FeedbackKey } from "./guide";
 import { copyText } from "./clip";
 import { magnet } from "./magnet";
@@ -543,9 +543,10 @@ async function noteView(id: number, ready?: () => Promise<void>) {
   const fbBtns = [...footBtns.querySelectorAll<HTMLButtonElement>("[data-fb]")];
   const texts = async () => feedbackTexts(ta.value, note.color, note.created_at, await loadAliases(), await loadFeedbacks());
   const showGuide = async () => {
-    const t = await texts();
+    const [t, names] = await Promise.all([texts(), loadFeedbackNames()]);
     for (const b of fbBtns) {
       const v = t[b.dataset.fb as FeedbackKey];
+      b.textContent = names[b.dataset.fb as FeedbackKey];
       b.hidden = !v;
       b.title = v ? `누르면 복사:\n\n${v}` : ""; // 마우스를 올리면 복사될 문구 (12-29 숨형)
     }

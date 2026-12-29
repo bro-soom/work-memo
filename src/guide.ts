@@ -48,6 +48,24 @@ export async function saveFeedbacks(v: Partial<Record<FeedbackKey, string>>): Pr
   await setSetting(SET_KEY, JSON.stringify(out));
 }
 
+const NAME_KEY = "feedback_names";
+
+/** 단추 이름 (12-29 숨형: 설정에서 바꿈). 비우면 기본 이름 */
+export async function loadFeedbackNames(): Promise<Record<FeedbackKey, string>> {
+  let saved: Partial<Record<FeedbackKey, string>> = {};
+  try {
+    saved = JSON.parse((await getSetting(NAME_KEY)) || "{}");
+  } catch {
+    /* 깨졌으면 기본 이름 */
+  }
+  return Object.fromEntries(FEEDBACKS.map((f) => [f.key, saved[f.key]?.trim() || f.label])) as Record<FeedbackKey, string>;
+}
+
+export async function saveFeedbackNames(v: Partial<Record<FeedbackKey, string>>): Promise<void> {
+  const out = Object.fromEntries(FEEDBACKS.filter((f) => v[f.key]?.trim() && v[f.key]!.trim() !== f.label).map((f) => [f.key, v[f.key]!.trim()]));
+  await setSetting(NAME_KEY, JSON.stringify(out));
+}
+
 /** 메모 하나에서 문구 넷을 한 번에 만듦. 만들 수 없는 것은 "" */
 export function feedbackTexts(body: string, color: string, created: string, aliases: AliasMap, tpls: Record<FeedbackKey, string>): Record<FeedbackKey, string> {
   const none = { credit: "", submit: "", approve: "", funded: "" };

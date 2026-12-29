@@ -87,11 +87,12 @@ body.sticky #app {
   color: #222;
 }
 .sticky .foot {
-  display: flex;
-  flex-wrap: wrap;
+  /* 두 줄을 같은 높이(24px)로: 1줄 = 목록 · 인식 · [심사의뢰서], 2줄 = 피드백 · 복사 단추들 (12-29 숨형) */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-auto-rows: 24px;
   align-items: center;
-  gap: 0 6px;
-  min-height: 22px;
+  column-gap: 6px;
   padding: 0 6px;
   border-top: 1px solid rgba(0, 0, 0, 0.08);
   font-size: 11px;
@@ -567,17 +568,24 @@ body.sticky.rolled .bar::before { content: attr(data-roll); font-size: calc(1em 
 
 /* 메모 아래 둘째 줄 단추 (12-29 숨형) */
 .sticky .foot-btns {
-  flex-basis: 100%;
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 0 0 3px;
-}
-.sticky .fb-lbl {
-  margin-right: auto;
-  font-size: 11px;
-  color: rgba(0, 0, 0, 0.55);
+  height: 24px;
+  border-top: 1px dashed rgba(0, 0, 0, 0.08);
 }
 .sticky .foot-btns[hidden] {
   display: none;
+}
+.sticky .fb-lbl {
+  margin-right: auto;
+  padding-left: 2px;
+  line-height: 20px;
+}
+.sticky .foot .guide {
+  height: 20px;
+  min-width: 56px;
+  padding: 0 8px;
+  line-height: 18px;
 }
