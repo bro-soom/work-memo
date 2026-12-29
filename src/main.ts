@@ -3421,12 +3421,34 @@ async function renderSettings() {
   // 보드 칸 이름 → 보고 문구 (맨 끝 칸 = 기표 완료는 보고하지 않아 뺌)
   const rules: Rule[] = await listRules();
   const rulesBody = $("#rules-body");
+  // 12-29 숨형: 여기서 보드 칸 이름도 바꿈 (보드·스티커 메모 탭에서 바꾸는 것과 같음)
+  const dashBoardsNow = (await listBoards()).filter((b) => b.on_dash !== 0);
   rulesBody.innerHTML = statuses()
     .slice(0, -1)
-    .map(
-      (s) => `<tr><td>${esc(s)}</td><td><input data-rule="${esc(s)}" value="${esc(rules.find((r) => r.abbr === s)?.report ?? "")}" placeholder="${esc(s)}" aria-label="${esc(s)} 보고 문구" /></td></tr>`,
-    )
+    .map((s) => {
+      const b = dashBoardsNow.find((x) => x.title.trim() === s);
+      const name = b
+        ? `<input class="pen" data-btitle="${b.id}" value="${esc(b.title)}" aria-label="${esc(s)} 칸 이름" title="눌러서 칸 이름 바꾸기 (보드의 칸 이름도 같이 바뀜)" />`
+        : esc(s);
+      return `<tr><td>${name}</td><td><input class="pen" data-rule="${esc(s)}" value="${esc(rules.find((r) => r.abbr === s)?.report ?? "")}" placeholder="${esc(s)}" aria-label="${esc(s)} 보고 문구" title="눌러서 보고 문구 바꾸기 (비우면 칸 이름 그대로)" /></td></tr>`;
+    })
     .join("");
+  $$<HTMLInputElement>("[data-btitle]", rulesBody).forEach((inp) =>
+    inp.addEventListener("change", async () => {
+      const id = Number(inp.dataset.btitle);
+      const was = dashBoardsNow.find((x) => x.id === id)!;
+      const v = inp.value.trim();
+      if (!v || v === was.title.trim()) return void (inp.value = was.title);
+      if ((await listBoards()).some((x) => x.id !== id && x.title.trim() === v)) {
+        inp.value = was.title;
+        return toast(`"${v}"은(는) 이미 있습니다`, true);
+      }
+      await updateBoard(id, { title: v });
+      notifyChanged("all");
+      toast("칸 이름을 바꿨습니다");
+      await renderSettings();
+    }),
+  );
   $$<HTMLInputElement>("[data-rule]", rulesBody).forEach((inp) =>
     inp.addEventListener("change", async () => {
       const v = inp.value.trim();
@@ -3461,8 +3483,8 @@ async function renderSettings() {
       ? names
           .map(
             (n) =>
-              `<tr><td><span class="lname" data-rename="${esc(n)}" title="눌러서 이름 바꾸기">${esc(n)}</span></td>
-              <td><input class="short-in" data-short="${esc(n)}" value="${esc(customShort(n))}" placeholder="${esc(autoShort(n))}" title="비워 두면 흐린 글씨의 약자를 씁니다" aria-label="${esc(n)} 표시 약자" spellcheck="false" /></td>
+              `<tr><td><span class="lname" data-rename="${esc(n)}" title="눌러서 이름 바꾸기">${esc(n)}<i class="pen-ic" aria-hidden="true"></i></span></td>
+              <td><input class="short-in pen" data-short="${esc(n)}" value="${esc(customShort(n))}" placeholder="${esc(autoShort(n))}" title="비워 두면 흐린 글씨의 약자를 씁니다" aria-label="${esc(n)} 표시 약자" spellcheck="false" /></td>
               <td><label class="sw"><input type="checkbox" data-direct="${esc(n)}" ${direct.has(n) ? "checked" : ""}/> ${dealTag(direct.has(n) ? "직접" : "중개")}</label><button class="pd-add" data-padd="${esc(n)}" title="예전에 직접 담당했던 기간 넣기">+ 기간</button></td>
               <td class="al-names">${periodHtml(n)}${byName
                 .get(n)!
