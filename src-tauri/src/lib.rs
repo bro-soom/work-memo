@@ -588,6 +588,12 @@ fn migrations() -> Vec<Migration> {
         description: "note_title",
         sql: include_str!("../migrations/016_note_title.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 17,
+        description: "note_prev",
+        sql: include_str!("../migrations/017_note_prev.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 

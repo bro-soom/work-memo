@@ -1093,3 +1093,8 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .dash .b:disabled { box-shadow: none; }
 .dash .b.xs.p[data-rcopy] { color: var(--ink); font-weight: 400; }
 .dash .b.xs.p[data-rcopy]:hover { color: #fff; }
+/* 지난 자서·기표 예정일, 보냄 시각 (12-29 숨형) */
+.dash .evt.past { padding: 0; background: none; color: var(--red); font-weight: 700; }
+.rg-sent { flex: none; white-space: nowrap; }
+/* 보낸 카드는 접수자 이름이 잘리지 않게 머리의 '날짜 지남'을 뺌 (아래 고객 줄에는 빨갛게 그대로) */
+.rg-sent ~ .late-tag { display: none; }

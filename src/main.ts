@@ -100,7 +100,9 @@ import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, m
 import { PLACE_LABEL, canAutoCreate, createFolder, folderDirs, folderMovesToday, folderProblems, folderRetryDue, locateFolder, setFolderDir, syncFolders, undoFolderMove } from "./folders";
 import type { Place } from "./folders";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
-import { importSmemo, importedCount as smemoImported, pyoDate, scanSmemo, smemoDir, undoSmemo } from "./smemo";
+import { openPrev } from "./note-prev";
+import { fundedDates, fundedDay, fundedRows, fundedShown } from "./funded";
+import { importSmemo, importedCount as smemoImported, scanSmemo, smemoDir, undoSmemo } from "./smemo";
 import type { Plan as SmemoPlan } from "./smemo";
 import { importText, scanText, textImported, undoText } from "./notepad";
 import type { Overlap, TextPlan } from "./notepad";
@@ -419,7 +421,7 @@ async function renderDash() {
   // 자료는 한꺼번에 읽음. 하나씩 기다리면 읽는 횟수만큼 화면이 늦게 뜸 (12-28 숨형)
   const [
     all, rules, foldRaw, colRaw, boards, custBoard, orderRaw, colorsNow, sortRaw, stageHRaw, aliases,
-    noteRows, histRows, doneRows, pyoRows, qRows, acks, ds, docs, fMoves,
+    noteRows, histRows, doneRows, pyoRows, qRows, acks, sentRaw, ds, docs, fMoves,
   ] = await Promise.all([
     allCustomers(),
     listRules(),
@@ -442,6 +444,7 @@ async function renderDash() {
     fundedRows(),
     cachedSelect<{ customer_id: number; lender: string; limit_amt: string }>("SELECT customer_id, lender, limit_amt FROM quotes ORDER BY id"),
     colorAcks(),
+    getSetting("report_sent"),
     docSettings(),
     docLists(),
     folderMovesToday(),
@@ -483,7 +486,7 @@ async function renderDash() {
   const month = now.slice(0, 7);
   // 기표일: 접수 이력 '기표' 줄 → 내 메모 상태의 "18(금) 기표" → 기표로 바뀐 날
   const gpDate = fundedDates(all, pyoRows);
-  const gpOf = (c: Customer) => fundedOf(c, gpDate) || (c.changed_at || c.updated_at || "").slice(0, 10);
+  const gpOf = (c: Customer) => fundedDay(c, gpDate);
   // 진행 중 = 맨 끝 칸 앞까지. 기표 완료(맨 끝 칸)는 이번 달 것만 보여 줌.
   // 이번 달인지는 월 정산과 똑같이 기표일로 (칸을 옮긴 날이 아님, 12-28 숨형)
   const staged = all
@@ -533,12 +536,21 @@ async function renderDash() {
   // 자서·기표 예정일이 지났는데 아직 그 칸에 있는 고객: 날짜를 빨갛게 (12-28 숨형). 복사하는 글은 그대로
   const lateC = (c: Customer) => !c.report_text.trim() && isLate(planDates.get(c.id) ?? "", now);
   const repText = (kind: DealKind, cs: Customer[]) => (kind === "직접" ? kakaoText(cs, rules, planDates) : brokerText(cs, rules, planDates));
+  // 오늘 카톡 복사한 접수자와 시각 (12-29 숨형). 하루가 지나면 비움
+  let sent: Record<string, string> = {};
+  try {
+    const s = JSON.parse(sentRaw || "{}") as { date?: string; at?: Record<string, string> };
+    if (s.date === now) sent = s.at ?? {};
+  } catch {
+    /* 깨졌으면 아직 안 보낸 것으로 */
+  }
+  const sentTag = (key: string) => (sent[key] ? `<span class="muted thin rg-sent" title="오늘 ${sent[key]}에 카톡 복사함">보냄 ${sent[key]}</span>` : "");
   const repGrid = (kind: DealKind, gs: [string, Customer[]][]) => {
     const card = ([w, cs]: [string, Customer[]]) => {
       const key = `${kind}|${w}`;
       const open = reportOpenCard.has(key);
       return `<div class="rg ${open ? "open" : ""}">
-              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b><span class="muted thin">${cs.length}</span>${cs.some(lateC) ? `<span class="late-tag">날짜 지남 ${cs.filter(lateC).length}</span>` : ""}
+              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b>${sentTag(key)}<span class="muted thin">${cs.length}</span>${cs.some(lateC) ? `<span class="late-tag">날짜 지남 ${cs.filter(lateC).length}</span>` : ""}
                 <button class="b xs" data-rtoggle="${esc(key)}" title="보낼 카톡 문구 보기" aria-expanded="${open}"><span class="chev sm${open ? " on" : ""}" aria-hidden="true"></span></button>
                 <button class="b xs p" data-rcopy="${esc(key)}">카톡 복사</button></div>
               ${cs
@@ -587,6 +599,11 @@ async function renderDash() {
     [e.date === now ? "오늘" : e.date === tomorrow ? "내일" : dayLabel(e.date).replace("일(", "("), e.time.replace(":", ""), e.trip ? "출" : ""].filter(Boolean).join(" ");
   const evTag = (e: SchedEvent) =>
     `<span class="evt ${e.kind === "기표" ? "gp" : "js"}${e.date === now ? " now" : ""}" title="${esc(e.raw)}">${e.kind} ${esc(whenText(e))}</span>`;
+  // 자서·기표 예정 칸에서 날짜가 지난 고객: 보드·아침 보고와 같은 기준 (12-29 숨형)
+  const lateTag = (c: Customer) => {
+    const d = planDates.get(c.id) ?? "";
+    return isLate(d, now) ? `<span class="evt past" title="예정일 지남">${/자서/.test(c.status) ? "자서" : "기표"} ${mdLabel(d)}</span>` : "";
+  };
   const stagedIds = new Set(staged.map((x) => x.c.id));
   // 진행 중 칸에 없는 고객의 일정(상담·보류 등)은 아래 한 줄로
   const otherEv = events.filter((e) => !stagedIds.has(e.c.id));
@@ -831,7 +848,7 @@ async function renderDash() {
                         const own = isOwn(noteColors.get(c.id));
                         const lender = shortLender(normLender(c.lender, aliases));
                         // 일정 꼬리표는 아랫줄 오른쪽 → 일정이 있어도 두 줄 그대로
-                        const l2 = [fd ? `<span class="fd">${Number(fd.slice(5, 7))}.${Number(fd.slice(8, 10))}</span>` : "", `<span class="who">${esc(sub)}</span>`, ...ev.map(evTag)].join("");
+                        const l2 = [fd ? `<span class="fd">${Number(fd.slice(5, 7))}.${Number(fd.slice(8, 10))}</span>` : "", `<span class="who">${esc(sub)}</span>`, i < LAST ? lateTag(c) : "", ...ev.map(evTag)].join("");
                         return `<a href="#" draggable="false" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${own ? dealTag("자건", c.lender, kind === "직접" ? "" : lender) : kind === "중개" ? dealTag("중개", c.lender, lender) : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${l2}</span></a>`;
                       })
                       .join("")
@@ -1205,6 +1222,14 @@ async function renderDash() {
       await copyText(repText(kind, g[1]));
       for (const c of g[1])
         await addHistoryOnce(c.id, now, kind === "직접" ? `아침 보고 (${g[0]}): ${reportStatus(c, rules, planDates)}` : `중개 보고 (${g[0]}): ${reportStatus(c, rules, planDates)}${c.lender ? ` (${headName(c.lender)})` : ""}`);
+      // 다시 그리지 않고 이 카드에만 "보냄 09:10"을 붙임
+      const key = b.dataset.rcopy!;
+      const t = new Date();
+      sent[key] = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+      await setSetting("report_sent", JSON.stringify({ date: now, at: sent }));
+      const head = b.closest(".rg-h")!;
+      head.querySelector(".rg-sent")?.remove();
+      head.querySelector("b")!.insertAdjacentHTML("afterend", sentTag(key));
       b.textContent = "복사됨";
       setTimeout(() => (b.textContent = "카톡 복사"), 1500);
     }),
@@ -1303,8 +1328,15 @@ async function renderDash() {
     renderDash();
   });
   $<HTMLButtonElement>("#hol-phones")?.addEventListener("click", async (e) => {
-    await copyText(executed.map((c) => c.phone).filter(Boolean).join("\n"));
-    (e.currentTarget as HTMLButtonElement).textContent = "복사됨";
+    const b = e.currentTarget as HTMLButtonElement;
+    // 같은 번호는 한 번만 (12-29 숨형). 적은 모양이 달라도 숫자가 같으면 같은 번호
+    const phones = new Map<string, string>();
+    for (const c of executed) {
+      const k = c.phone.replace(/\D/g, "");
+      if (k && !phones.has(k)) phones.set(k, c.phone);
+    }
+    await copyText([...phones.values()].join("\n"));
+    b.textContent = `${phones.size}개 복사됨`;
   });
   // 받은 서류
   $<HTMLButtonElement>("#doc-on")?.addEventListener("click", async () => {
@@ -1382,30 +1414,7 @@ async function renderDash() {
   copyBtn("#copy-stages", "절차순", () => stageSummaryText(targets, statuses(), rules, planDates));
 }
 
-/* ================= 기표일·진행금액 ================= */
 
-/** 고객별 기표일: 직접 적은 날 → 접수 이력 '기표' 단계의 날짜.
- *  "26.12.02 접수> … > 18(금) 기표"는 줄 맨 앞 접수일이 아니라 기표 단계의 날짜(12-18)가 기표일 */
-type FundedRow = { customer_id: number; date: string; text: string };
-const fundedRows = () =>
-  cachedSelect<FundedRow>(
-    "SELECT customer_id, date, text FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '중개 보고%' AND text NOT LIKE '사후관리%'",
-  );
-function fundedDates(list: Customer[], rows: FundedRow[]): Map<number, string> {
-  const m = new Map<number, string>();
-  for (const r of rows) {
-    const d = pyoDate(r);
-    if (d && d > (m.get(r.customer_id) ?? "")) m.set(r.customer_id, d);
-  }
-  for (const c of list) if (c.funded_at) m.set(c.id, c.funded_at);
-  return m;
-}
-/** 기표일 하나. 이력에 없으면 내 메모 상태의 "18(금) 기표"에서 */
-const fundedOf = (c: Customer, dates: Map<number, string>): string =>
-  dates.get(c.id) || parseSchedule(c.sub_status || "", baseOf(c.changed_at || c.updated_at)).find((e) => e.kind === "기표")?.date || "";
-/** 화면에 보일 기표일. 기표 완료인데 메모에 날짜가 없으면 완료로 바뀐 날 */
-const fundedShown = (c: Customer, dates: Map<number, string>): string =>
-  fundedOf(c, dates) || (isDone(c.status) ? (c.changed_at || "").slice(0, 10) : "");
 
 /* ================= 고객 목록 ================= */
 
@@ -2581,7 +2590,7 @@ async function renderDetail(id: number) {
     const rec = i === 0 ? recs[0] : "같은 고객으로 묶임 (이름·전화번호 일치)";
     return `<section class="dsticky" data-note="${n.id}" style="--bar:${col.bar};--body:${col.body}" aria-label="${esc(who)} 스티커 메모">
       <div class="dbar"><b class="who">${esc(who)} <span data-nwhere>${board ? `(${esc(board.title)})` : ""}</span></b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
-        <button data-nnew title="새 메모">＋</button><button data-nfolder title="고객 서류 폴더 열기">폴더</button><button data-ncolor title="메모 색 바꾸기">색</button><button data-ndel title="이 메모 삭제">삭제</button></div>
+        <button data-nnew title="새 메모">＋</button><button data-nfolder title="고객 서류 폴더 열기">폴더</button><button data-ncolor title="메모 색 바꾸기">색</button><button data-nprev title="이 메모의 이전 내용 보기·되살리기">이전</button><button data-ndel title="이 메모 삭제">삭제</button></div>
       <textarea data-nbody spellcheck="false" style="${memoFont}">${esc(n.body)}</textarea>
       <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span><button class="guide" data-nguide title="직접 건의 한도 안내 문구 복사" hidden>한도 안내 복사</button></div>
     </section>`;
@@ -2968,6 +2977,16 @@ async function renderDetail(id: number) {
       const made = await createNote({ board_id: n?.board_id, color: n?.color });
       notifyChanged("all");
       await openNoteWindow(made);
+    });
+    $("[data-nprev]", sec).addEventListener("click", async () => {
+      await save();
+      await openPrev(sec, nid, ta.value, async (body) => {
+        setTextKeepCaret(ta, body);
+        fixedBody = body; // 되살린 옛 날짜 줄은 고치지 않음
+        dirtyNotes.add(nid);
+        await save();
+        toast("이전 내용으로 되살렸습니다");
+      });
     });
     $("[data-ndel]", sec).addEventListener("click", () =>
       askBar(sec, "s-del-ask", "이 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)", "삭제", "취소", async () => {

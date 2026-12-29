@@ -58,6 +58,8 @@ export async function listTrash(): Promise<TrashItem[]> {
 /** 30일 지난 것은 완전히 지움 */
 export async function purgeTrash(): Promise<void> {
   await db().execute(`DELETE FROM trash WHERE deleted_at < datetime('now','localtime','-${TRASH_DAYS} days')`);
+  // 지운 지 오래된 메모의 이전 내용도 함께 (되살릴 메모가 없음)
+  await db().execute(`DELETE FROM note_prev WHERE saved_at < datetime('now','localtime','-${TRASH_DAYS} days') AND note_id NOT IN (SELECT id FROM notes)`);
 }
 
 export async function deleteForever(id: number): Promise<void> {
