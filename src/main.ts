@@ -834,14 +834,14 @@ async function renderDash() {
                         const same = c.sub_status.replace(/\s/g, "") === g.label.replace(/\s/g, "");
                         const sub = [c.partner || c.wrapper || c.referrer, i === LAST || same ? "" : c.sub_status].filter(Boolean).join(" · ");
                         const ev = evOf.get(c.id) ?? [];
-                        // 모든 칸이 같은 두 줄 (12-29 숨형): 이름 [직접/중개/자건] 금액 / 날짜 접수자. 날짜 = 정렬 기준(기표 완료 칸은 기표일)
+                        // 모든 칸이 같은 두 줄 (12-29 숨형): 이름 [중개/자건] 금액 / 날짜 접수자. 직접은 너무 많아 표시 안 함. 날짜 = 정렬 기준(기표 완료 칸은 기표일)
                         const fd = finalOf(c, i === LAST);
                         const kind = kindOf(c);
                         const own = isOwn(noteColors.get(c.id));
                         const lender = shortLender(normLender(c.lender, aliases));
                         // 일정 꼬리표는 아랫줄 오른쪽 → 일정이 있어도 두 줄 그대로
                         const l2 = [fd ? `<span class="fd">${Number(fd.slice(5, 7))}.${Number(fd.slice(8, 10))}</span>` : "", `<span class="who">${esc(sub)}</span>`, ...ev.map(evTag)].join("");
-                        return `<a href="#" draggable="false" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${own ? dealTag("자건", c.lender, kind === "직접" ? "" : lender) : dealTag(kind, c.lender, kind === "중개" ? lender : "")}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${l2}</span></a>`;
+                        return `<a href="#" draggable="false" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${own ? dealTag("자건", c.lender, kind === "직접" ? "" : lender) : kind === "중개" ? dealTag("중개", c.lender, lender) : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${l2}</span></a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`
