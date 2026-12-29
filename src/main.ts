@@ -60,7 +60,8 @@ import {
   memosByStatus,
   openNotes,
   createNote,
-  deleteNote,
+  deleteNotes,
+  noteDeleteAsk,
   moveNote,
   noteOfCustomer,
   notesOfCustomer,
@@ -1603,10 +1604,10 @@ async function customerMenu(e: MouseEvent, cid: number): Promise<void> {
       danger: true,
       sure: "한 번 더 누르면 삭제 (휴지통 30일)",
       run: async () => {
-        await deleteNote(note.id);
+        const gone = await deleteNotes([note.id]);
         notifyChanged("note-deleted", note.id);
         notifyChanged("all");
-        toast(`${c.name} 메모를 휴지통으로 옮겼습니다 (고객 정보는 그대로)`);
+        toast(gone.length ? `${c.name} 메모와 고객 정보를 휴지통으로 옮겼습니다` : `${c.name} 메모를 휴지통으로 옮겼습니다 (다른 메모가 있어 고객 정보는 그대로)`);
       },
     });
   }
@@ -2097,11 +2098,9 @@ async function renderMemos() {
             danger: true,
             sure: many ? `한 번 더 누르면 ${ids.length}개 삭제` : undefined,
             run: async () => {
-              for (const id of ids) {
-                await deleteNote(id);
-                notifyChanged("note-deleted", id);
-              }
-              await after(`${ids.length}개를 휴지통으로 옮겼습니다 (아래 휴지통에서 되살리기)`);
+              const gone = await deleteNotes(ids);
+              for (const id of ids) notifyChanged("note-deleted", id);
+              await after(`${ids.length}개를 휴지통으로 옮겼습니다${gone.length ? ` (고객 ${gone.length}명 포함)` : ""} (아래 휴지통에서 되살리기)`);
             },
           },
         ]);
@@ -2994,18 +2993,28 @@ async function renderDetail(id: number) {
         toast("이전 내용으로 되살렸습니다");
       });
     });
-    $("[data-ndel]", sec).addEventListener("click", () =>
-      askBar(sec, "s-del-ask", "이 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)", "삭제", "취소", async () => {
+    $("[data-ndel]", sec).addEventListener("click", async () =>
+      askBar(sec, "s-del-ask", await noteDeleteAsk(nid), "삭제", "취소", async () => {
         clearTimeout(t);
         dirtyNotes.delete(nid);
-        await deleteNote(nid);
+        await flushCurrent?.(); // 지우기 전에 저장해야 휴지통에 마지막 내용이 남음
+        const gone = await deleteNotes([nid]);
         notifyChanged("note-deleted", nid);
         notifyChanged("all");
-        await flushCurrent?.();
-        await renderDetail(id);
+        if (gone.length) toast(`${gone[0]} 메모와 고객 정보를 휴지통으로 옮겼습니다 (30일 안에 되살리기, 서류 폴더는 그대로)`);
+        await redrawOrLeave();
       }),
     );
   });
+
+  /** 메모를 지운 뒤: 고객도 함께 지워졌으면 보던 화면으로 돌아가고, 아니면 다시 그림 */
+  const redrawOrLeave = async () => {
+    const left = await getCustomer(id);
+    if (!aside.isConnected || state.view.kind !== "detail" || state.view.id !== id) return;
+    if (left) return renderDetail(id);
+    flushCurrent = null;
+    await go(backView);
+  };
 
   // 바탕화면 스티커에서 같은 메모를 고치면 여기도 바꿈
   detailNoteChanged = async (kind, nid) => {
@@ -3015,7 +3024,7 @@ async function renderDetail(id: number) {
       clearTimeout(timer);
       dirtyNotes.delete(nid);
       await flushCurrent?.();
-      if (aside.isConnected) await renderDetail(id);
+      await redrawOrLeave();
       return;
     }
     if (kind !== "note") return;

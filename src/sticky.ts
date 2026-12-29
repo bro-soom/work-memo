@@ -19,7 +19,8 @@ import {
   getNote,
   updateNote,
   createNote,
-  deleteNote,
+  deleteNotes,
+  noteDeleteAsk,
   removeEmptyNote,
   syncNote,
   recognizedText,
@@ -785,10 +786,11 @@ async function noteView(id: number, ready?: () => Promise<void>) {
         label: "이 메모 삭제",
         danger: true,
         run: async () => {
-          if (!(await confirmBar("이 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)", "삭제"))) return;
+          if (!(await confirmBar(await noteDeleteAsk(id), "삭제"))) return;
           clearTimeout(t);
           dirty = false;
-          await deleteNote(id);
+          await deleteNotes([id]);
+          notifyChanged("note-deleted", id);
           notifyChanged("all");
           await win.destroy();
         },
@@ -948,8 +950,8 @@ async function boardView(id: number) {
         danger: true,
         run: async () => {
           const name = li.querySelector(".t")?.textContent?.trim() ?? "";
-          if (!(await confirmBar(`"${name}" 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)`, "삭제"))) return;
-          await deleteNote(nid);
+          if (!(await confirmBar(await noteDeleteAsk(nid, name), "삭제"))) return;
+          await deleteNotes([nid]);
           notifyChanged("note-deleted", nid);
           notifyChanged("all");
         },
@@ -1708,8 +1710,8 @@ async function kanbanView(only = 0) {
           danger: true,
           run: async () => {
             const name = li.querySelector(".kb-name")?.textContent?.trim() ?? "";
-            if (!(await confirmBar(`"${name}" 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)`, "삭제"))) return;
-            await deleteNote(nid);
+            if (!(await confirmBar(await noteDeleteAsk(nid, name), "삭제"))) return;
+            await deleteNotes([nid]);
             notifyChanged("note-deleted", nid);
             notifyChanged("all");
           },
