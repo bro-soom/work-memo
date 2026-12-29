@@ -88,9 +88,10 @@ body.sticky #app {
 }
 .sticky .foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  height: 22px;
+  gap: 0 6px;
+  min-height: 22px;
   padding: 0 6px;
   border-top: 1px solid rgba(0, 0, 0, 0.08);
   font-size: 11px;
@@ -563,3 +564,15 @@ body.sticky.rolled .bar ~ * { display: none !important; }
 body.sticky.rolled .bar { height: 18px; padding: 0 6px; }
 body.sticky.rolled .bar > * { display: none !important; }
 body.sticky.rolled .bar::before { content: attr(data-roll); font-size: calc(1em - 1px); line-height: 18px; font-weight: 700; color: #222; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+
+/* 메모 아래 둘째 줄 단추 (12-29 숨형) */
+.sticky .foot-btns {
+  flex-basis: 100%;
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 0 0 3px;
+}
+.sticky .foot-btns[hidden] {
+  display: none;
+}

@@ -27,3 +27,19 @@ export function guideText(body: string, color: string, created: string, aliases:
   const score = [p.nice && `N${p.nice}`, p.kcb && `K${p.kcb}`, p.grade].filter(Boolean).join(" ");
   return `${headName(lender)}>\n\n${p.name} 님${score ? " " + score : ""}\n${[...new Set(lines)].join("\n")}\n예상됩니다. 안내드릴까요?`;
 }
+
+/** 심사접수 피드백 문구 (12-29 숨형)
+   BNK>
+
+   홍길동 14,000 8.83% 심사접수완료. 결과나오면 말씀드리겠습니다.
+   한도 = 진행 한도(▣ 표시 우선, 감액승인은 심사 뒤라 뺌), 금리 = 그 줄의 최종 금리. 직접 담당 금융사 줄이 없으면 "" */
+export function feedbackText(body: string, color: string, created: string, aliases: AliasMap): string {
+  if (colorKind(color) === "중개") return "";
+  const p = parseNote(body);
+  if (!p.name) return "";
+  const date = (p.received_at || created).slice(0, 10);
+  const q = p.quotes.find((x) => !x.reduced && isDirect(x.lender, date, aliases));
+  if (!q || !q.limit_amt) return "";
+  const parts = [p.name, q.limit_amt, q.rate].filter(Boolean).join(" ");
+  return `${headName(normLender(q.lender, aliases))}>\n\n${parts} 심사접수완료. 결과나오면 말씀드리겠습니다.`;
+}

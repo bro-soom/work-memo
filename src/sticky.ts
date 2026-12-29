@@ -45,7 +45,7 @@ import type { Note, Board } from "./notes-db";
 import type { Customer, Quote } from "./types";
 import type { AliasMap } from "./lender";
 import { parseNote } from "./parse";
-import { guideText } from "./guide";
+import { guideText, feedbackText } from "./guide";
 import { copyText } from "./clip";
 import { magnet } from "./magnet";
 import { openNoteWindow, prepareSpare, preparePeekWindow, prepareMenuWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
@@ -460,8 +460,11 @@ async function noteView(id: number, ready?: () => Promise<void>) {
     <div class="foot">
       <select id="board" title="이 메모가 들어갈 목록"></select>
       <span id="rec" class="rec"></span>
-      <button class="guide" id="guide" title="직접 건의 한도 안내 문구 복사" hidden>한도 안내 복사</button>
-      <button class="guide" id="review" title="이 메모로 BNK 심사의뢰서 엑셀 만들기 (관리 창에서 확인 창이 열림)" hidden>심사의뢰서</button>
+      <div class="foot-btns" id="foot-btns" hidden>
+        <button class="guide" id="guide" title="신용조회 결과(한도 안내) 문구 복사" hidden>신조결과</button>
+        <button class="guide" id="feedback" title="심사접수 피드백 문구 복사" hidden>심사접수피드백</button>
+        <button class="guide" id="review" title="이 메모로 BNK 심사의뢰서 엑셀 만들기 (관리 창에서 확인 창이 열림)" hidden>심사의뢰서</button>
+      </div>
     </div>`;
   const ta = document.querySelector<HTMLTextAreaElement>("#body")!;
   const rec = document.querySelector<HTMLSpanElement>("#rec")!;
@@ -536,10 +539,29 @@ async function noteView(id: number, ready?: () => Promise<void>) {
   /** 한도 안내 문구: 직접 담당 금융사의 한도가 있을 때만 단추가 보임 */
   const guideBtn = document.querySelector<HTMLButtonElement>("#guide")!;
   const guide = async () => guideText(ta.value, note.color, note.created_at, await loadAliases());
-  const showGuide = async () => (guideBtn.hidden = !(await guide()));
+  // 메모 아래 둘째 줄 단추들 (12-29 숨형: 신조결과 · 심사접수피드백 · 심사의뢰서). 하나도 없으면 줄을 숨김
+  const footBtns = document.querySelector<HTMLElement>("#foot-btns")!;
+  const feedbackBtn = document.querySelector<HTMLButtonElement>("#feedback")!;
+  const feedback = async () => feedbackText(ta.value, note.color, note.created_at, await loadAliases());
+  const fitBtns = () => (footBtns.hidden = [...footBtns.children].every((b) => (b as HTMLElement).hidden));
+  const showGuide = async () => {
+    const al = await loadAliases();
+    guideBtn.hidden = !guideText(ta.value, note.color, note.created_at, al);
+    feedbackBtn.hidden = !feedbackText(ta.value, note.color, note.created_at, al);
+    fitBtns();
+  };
+  feedbackBtn.addEventListener("click", async () => {
+    const text = await feedback();
+    if (!text) return;
+    await copyText(text);
+    toast("심사접수 피드백 문구를 복사했습니다");
+  });
   // 심사의뢰서 (12-29 숨형): 스티커 창은 작아서 확인 창은 관리 창의 고객 화면에서 띄움
   const reviewBtn = document.querySelector<HTMLButtonElement>("#review")!;
-  const showReview = () => (reviewBtn.hidden = !note.customer_id);
+  const showReview = () => {
+    reviewBtn.hidden = !note.customer_id;
+    fitBtns();
+  };
   reviewBtn.addEventListener("click", async () => {
     await save();
     note = ((await getNote(id)) as Note) ?? note;
@@ -550,7 +572,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
     const text = await guide();
     if (!text) return;
     await copyText(text);
-    toast("한도 안내 문구를 복사했습니다");
+    toast("신조결과 문구를 복사했습니다");
   });
 
   async function askColor() {

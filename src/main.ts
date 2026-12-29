@@ -2580,7 +2580,7 @@ async function renderDetail(id: number) {
       <div class="dbar"><b class="who">${esc(who)} <span data-nwhere>${board ? `(${esc(board.title)})` : ""}</span></b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
         <button data-nnew title="새 메모">＋</button><button data-nfolder title="고객 서류 폴더 열기">폴더</button><button data-ncolor title="메모 색 바꾸기">색</button><button data-ndel title="이 메모 삭제">삭제</button></div>
       <textarea data-nbody spellcheck="false" style="${memoFont}">${esc(n.body)}</textarea>
-      <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span><button class="guide" data-nguide title="직접 건의 한도 안내 문구 복사" hidden>한도 안내 복사</button></div>
+      <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span><button class="guide" data-nguide title="신용조회 결과(한도 안내) 문구 복사" hidden>신조결과</button></div>
     </section>`;
   };
 
@@ -2947,7 +2947,7 @@ async function renderDetail(id: number) {
       const text = await guideOf(sec);
       if (!text) return;
       await copyText(text);
-      toast("한도 안내 문구를 복사했습니다");
+      toast("신조결과 문구를 복사했습니다");
     });
     $("[data-nfolder]", sec).addEventListener("click", () => $("#folder").click());
     $("[data-ncolor]", sec).addEventListener("click", async (e) => {
