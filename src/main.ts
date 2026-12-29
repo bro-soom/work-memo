@@ -2564,8 +2564,7 @@ async function renderDetail(id: number) {
     content.innerHTML = `<p class="empty">고객을 찾을 수 없습니다.</p>`;
     return;
   }
-  const [rules, notes, font, fontSize] = await Promise.all([
-    listRules(),
+  const [notes, font, fontSize] = await Promise.all([
     notesOfCustomer(id),
     getSetting("memo_font"),
     getSetting("memo_font_size"),
@@ -2574,13 +2573,9 @@ async function renderDetail(id: number) {
   const boardOf = (n: (typeof notes)[number]) => allBoards.find((b) => b.id === n.board_id) ?? null;
   const recs = notes.map((n, i) => (i === 0 ? recognizedText(parseNote(n.body), c) : ""));
   const memoFont = `font-family:${font ? `'${font.replace(/'/g, "")}', ` : ""}'Malgun Gothic','맑은 고딕',sans-serif;font-size:${Number(fontSize) || 13}px`;
-  // 최종상태는 하나만: 가장 새 메모가 들어 있는 칸 이름, 칸이 없으면 진행 상태
-  const finalText = () => (notes[0] && boardOf(notes[0])?.title) || c.status;
   const boardOptions = (n: (typeof notes)[number]) =>
     `<option value="">목록 없음</option>` +
     allBoards.map((b) => `<option value="${b.id}" ${b.id === n.board_id ? "selected" : ""}>${esc(b.title)}</option>`).join("");
-  /** 자동 보고 문구 (예정일 포함) */
-  const repAuto = (status: string) => autoReport(status, rules, notes[0] ? planDate(status, notes[0], c.funded_at) : "");
   const dealTags = () => dealTag(kindWithColor(c, notes[0]?.color)) + ownTag(c, notes[0]?.color);
 
   const stickyHtml = (n: (typeof notes)[number], i: number) => {
@@ -2603,16 +2598,20 @@ async function renderDetail(id: number) {
     "",
     `<button class="b" id="back" title="${VIEW_NAMES[backView.kind]}(으)로 돌아가기">← ${VIEW_NAMES[backView.kind]}</button>
     <h1 id="title-name">${esc(c.name) || "(이름 없음)"}</h1><span class="cnt">${customerNo(c.id)}</span>
-    <select name="status" class="status-select" style="${statusColor(c.status)}" aria-label="진행 상태">${statusOptions(c.status).map(
-      (s) => `<option ${s === c.status ? "selected" : ""}>${esc(s)}</option>`,
-    ).join("")}</select>
-    <label class="lab">내 메모 상태 <input name="sub_status" class="in" style="width:130px" value="${esc(c.sub_status)}" /></label>
-    <label class="lab">보고 문구 <input name="report_text" class="in" style="width:140px" placeholder="${esc(repAuto(c.status))}" value="${esc(c.report_text)}" /></label>
+    ${
+      // 12-29 숨형: 진행 상태는 메모의 보드 칸으로 바꿈(메모 아래 목록 고르기). 위의 상태 고르기·내 메모 상태·보고 문구는 겹쳐서 뺌.
+      // 메모가 없는 고객만 여기서 상태를 고름
+      notes.length
+        ? ""
+        : `<select name="status" class="status-select" style="${statusColor(c.status)}" aria-label="진행 상태">${statusOptions(c.status)
+            .map((s) => `<option ${s === c.status ? "selected" : ""}>${esc(s)}</option>`)
+            .join("")}</select>`
+    }
     <span id="saved" class="saved">저장됨</span>
     <div class="grow"></div>
     <button class="b p" id="open-note">메모 열기</button>
-    <button class="b" id="folder" title="${esc(c.folder_path)}">서류 폴더</button>
-    <button class="b" id="review" title="메모 내용으로 BNK 심사의뢰서 엑셀 만들기">심사의뢰서</button>
+    <button class="b" id="folder" title="${esc(c.folder_path)}" ${notes.length ? "hidden" : ""}>서류 폴더</button>
+    <button class="b" id="review" hidden>심사의뢰서</button>
     <button class="b" id="called">오늘 연락함</button>
     <button class="b" id="merge" title="같은 고객인데 따로 생긴 고객을 이 고객으로 합치기">합치기</button>
     <button class="b danger" id="del" aria-label="고객 삭제">삭제</button>`,
@@ -2633,7 +2632,6 @@ async function renderDetail(id: number) {
             .join("")}</span><span class="muted" id="reaction-n">${c.reaction || ""}</span></dd>
           <dt>소통</dt><dd class="inline"><label><input type="checkbox" name="ch_sms" ${c.ch_sms ? "checked" : ""}/> 문자</label>
             <label><input type="checkbox" name="ch_kakao" ${c.ch_kakao ? "checked" : ""}/> 카톡</label></dd>
-          <dt>최종상태</dt><dd id="final">${esc(finalText())}</dd>
           <dt>서류 폴더</dt><dd id="folder-path" title="${esc(c.folder_path)}">${esc(c.folder_path || "아직 없음")}</dd>
         </dl>
         <div class="remark"><label for="remark" class="muted">특이사항</label>
@@ -2694,13 +2692,7 @@ async function renderDetail(id: number) {
       }
       if (key === "status") patch.report_text = ""; // 상태가 바뀌면 전에 직접 고친 보고 문구는 지움
       queue(patch);
-      if (key === "status") {
-        el.setAttribute("style", statusColor(String(val)));
-        const rep = $<HTMLInputElement>('[name="report_text"]');
-        rep.value = "";
-        rep.placeholder = repAuto(String(val));
-        $("#final").textContent = (notes[0] && boardOf(notes[0])?.title) || String(val);
-      }
+      if (key === "status") el.setAttribute("style", statusColor(String(val)));
     });
   });
 
@@ -2807,16 +2799,12 @@ async function renderDetail(id: number) {
       $("[data-nwhere]", sec).textContent = boardOf(n) ? `(${boardOf(n)!.title})` : "";
     }
     $("#title-name").textContent = c.name || "(이름 없음)";
-    $("#final").textContent = finalText();
     await showAuto();
-    const st = $<HTMLSelectElement>('[name="status"]');
-    st.innerHTML = statusOptions(c.status).map((x) => `<option ${x === c.status ? "selected" : ""}>${esc(x)}</option>`).join("");
-    st.setAttribute("style", statusColor(c.status));
-    const sub = $<HTMLInputElement>('[name="sub_status"]');
-    if (document.activeElement !== sub) sub.value = c.sub_status;
-    const rep = $<HTMLInputElement>('[name="report_text"]');
-    if (document.activeElement !== rep) rep.value = c.report_text;
-    rep.placeholder = repAuto(c.status);
+    const st = document.querySelector<HTMLSelectElement>('#top-slot [name="status"]');
+    if (st) {
+      st.innerHTML = statusOptions(c.status).map((x) => `<option ${x === c.status ? "selected" : ""}>${esc(x)}</option>`).join("");
+      st.setAttribute("style", statusColor(c.status));
+    }
   };
 
   /** 메모를 다른 목록(보드 칸)으로 옮김 → 고객 진행 상태도 그 칸으로 */
