@@ -2609,7 +2609,7 @@ async function renderDetail(id: number) {
     }
     <span id="saved" class="saved">저장됨</span>
     <div class="grow"></div>
-    <button class="b p" id="open-note">메모 열기</button>
+    <button class="b p" id="open-note" title="이 고객의 스티커 메모를 바탕화면에 띄우기">메모 띄우기</button>
     <button class="b" id="folder" title="${esc(c.folder_path)}" ${notes.length ? "hidden" : ""}>서류 폴더</button>
     <button class="b" id="review" hidden>심사의뢰서</button>
     <button class="b" id="called">오늘 연락함</button>
