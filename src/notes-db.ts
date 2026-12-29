@@ -564,7 +564,7 @@ export async function mergeCustomers(keepId: number, dropId: number): Promise<vo
   const r2 = (drop.remark || "").trim();
   if (r2 && !r1.includes(r2)) patch.remark = r1 ? `${r1}\n${r2}` : r2;
   if (Object.keys(patch).length) await updateCustomer(keepId, patch as Partial<Customer>);
-  await trashCustomer(dropId); // 메모·이력을 옮긴 뒤라 고객 칸만 휴지통으로 (견적은 메모에서 다시 만듦)
+  await trashCustomer(dropId); // 메모·이력을 옮긴 뒤라 고객 칸만 휴지통으로 (한도는 메모에서 다시 만듦)
   const newest = await db().select<{ id: number }[]>("SELECT MAX(id) AS id FROM notes WHERE customer_id = $1", [keepId]);
   if (newest[0]?.id != null) await syncNote(newest[0].id);
 }
@@ -587,7 +587,7 @@ export async function searchNotes(q: string): Promise<Note[]> {
 
 /* ---------- 메모 → 고객 정보 자동 정리 ---------- */
 
-/** 견적: 메모에 견적이 있으면 메모 기준으로 다시 만듦. 돌려주는 값: 바뀌었는지 */
+/** 한도: 메모에 한도가 있으면 메모 기준으로 다시 만듦. 돌려주는 값: 바뀌었는지 */
 async function saveQuotes(cid: number, parsed: Parsed): Promise<boolean> {
   if (!parsed.quotes.length) return false;
   const cur = await listQuotes(cid);
@@ -604,7 +604,7 @@ async function saveQuotes(cid: number, parsed: Parsed): Promise<boolean> {
   return true;
 }
 
-/** 견적 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 견적을 가장 새 메모에서 다시 읽음 */
+/** 한도 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 한도를 가장 새 메모에서 다시 읽음 */
 export async function refreshQuotes(): Promise<void> {
   const rows = await db().select<{ cid: number; body: string }[]>(
     "SELECT customer_id AS cid, body FROM notes WHERE id IN (SELECT MAX(id) FROM notes WHERE customer_id IS NOT NULL GROUP BY customer_id)",
@@ -764,7 +764,7 @@ export function recognizedText(p: Parsed, c: Customer | null): string {
   if (p.phone) parts.push("☎ " + p.phone.slice(-4));
   if (p.lender) parts.push(p.lender);
   if (p.received_at) parts.push("접수 " + shortDate(p.received_at));
-  if (p.quotes.length) parts.push(`견적 ${p.quotes.length}`);
+  if (p.quotes.length) parts.push(`한도 ${p.quotes.length}`);
   const red = p.quotes.find((q) => q.reduced);
   if (red) parts.push(`감액승인 ${red.limit_amt}`);
   if (p.todo) parts.push(`할 일 □${p.todo}`);

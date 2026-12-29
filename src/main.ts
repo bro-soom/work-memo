@@ -659,7 +659,7 @@ async function renderDash() {
         : ""
     }`;
 
-  // 금액 (만원): 진행 금융사의 견적 금액 = 진행금액 (없으면 메모에서 가장 먼저 나온 견적 금액). 기표 고객은 이 금액을 기표금액으로 봄
+  // 금액 (만원): 진행 금융사의 한도 금액 = 진행금액 (없으면 메모에서 가장 먼저 나온 한도 금액). 기표 고객은 이 금액을 기표금액으로 봄
   const qBy = new Map<number, { lender: string; limit_amt: string }[]>();
   for (const q of qRows) {
     if (!qBy.has(q.customer_id)) qBy.set(q.customer_id, []);
@@ -3263,7 +3263,7 @@ async function renderSettings() {
       <div class="set-col">
         <div class="card">
           <h2>금융사 이름 통일 · 직접 담당</h2>
-          <details class="more"><summary>자세히</summary><p>여러 가지로 적는 금융사 이름을 하나로 묶습니다. <b>체크 = 직접(내 담당)</b>, 나머지는 중개입니다. 금융사 이름을 누르면 바꿀 수 있습니다. <b>표시 약자</b>는 프로그램 화면과 카톡 문구에 줄여 쓰는 이름입니다.</p><p>직접 체크를 바꾸면 그날이 기록되고, 담당하던 기간에 접수한 건은 계속 직접으로 남습니다. 날짜가 다르면 고칠 수 있고, 잘못 남은 기간은 ×로 지웁니다. 진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p></details>
+          <details class="more"><summary>자세히</summary><p>여러 가지로 적는 금융사 이름을 하나로 묶습니다. <b>체크 = 직접(내 담당)</b>, 나머지는 중개입니다. 금융사 이름을 누르면 바꿀 수 있습니다. <b>표시 약자</b>는 프로그램 화면과 카톡 문구에 줄여 쓰는 이름입니다.</p><p>직접 체크를 바꾸면 그날이 기록되고, 담당하던 기간에 접수한 건은 계속 직접으로 남습니다. 날짜가 다르면 고칠 수 있고, 잘못 남은 기간은 ×로 지웁니다. 진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 한도 순서로 찾습니다.</p></details>
           <table class="t rules alias-t"><thead><tr><th>금융사</th><th>표시 약자</th><th>직접 담당</th><th>메모에 쓰는 이름</th><th></th></tr></thead>
           <tbody id="alias-body"></tbody>
           <tfoot><tr>
@@ -4320,7 +4320,7 @@ window.addEventListener("beforeunload", () => {
       await refreshLenders().catch(() => 0);
       await setSetting("lender_v", "1");
     }
-    // 견적 읽는 방법이 바뀐 뒤(감액승인·00%이하, 2: 상품 붙은 금융사 "iM캐피탈 (아파트론)>", 3: "▣ 2순위 80% …", 4: "OK저축 : 4순위 65% …"와 첫 줄 "(소개자 / 진행자)", 5: "변경>" 같은 낱말은 금융사 아님, 6: LTV % 없는 "후순위 5,000 / 12.20%") 처음 켤 때 한 번: 진행 금융사와 견적을 메모에서 다시 읽음
+    // 한도 읽는 방법이 바뀐 뒤(감액승인·00%이하, 2: 상품 붙은 금융사 "iM캐피탈 (아파트론)>", 3: "▣ 2순위 80% …", 4: "OK저축 : 4순위 65% …"와 첫 줄 "(소개자 / 진행자)", 5: "변경>" 같은 낱말은 금융사 아님, 6: LTV % 없는 "후순위 5,000 / 12.20%") 처음 켤 때 한 번: 진행 금융사와 한도를 메모에서 다시 읽음
     if ((await getSetting("quote_v")) !== "6") {
       try {
         await refreshLenders();

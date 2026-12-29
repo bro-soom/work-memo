@@ -34,7 +34,7 @@ export async function trashNote(id: number): Promise<void> {
   await db().execute("DELETE FROM notes WHERE id = $1", [id]);
 }
 
-/** 고객(견적·이력·스티커 메모 포함)을 휴지통으로. 돌려주는 값: 함께 지운 스티커 메모 번호 (열린 창 닫기용)
+/** 고객(한도·이력·스티커 메모 포함)을 휴지통으로. 돌려주는 값: 함께 지운 스티커 메모 번호 (열린 창 닫기용)
  *  메모가 남아 있으면 보드에 그대로 보이고, 메모를 고칠 때 고객이 다시 생기므로 함께 치움 */
 export async function trashCustomer(id: number): Promise<number[]> {
   const c = await db().select<Row[]>("SELECT * FROM customers WHERE id = $1", [id]);
