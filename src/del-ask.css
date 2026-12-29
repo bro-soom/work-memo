@@ -1,0 +1,13 @@
+/* 삭제 확인 팝업 (12-29 숨형 시안): 관리 창·스티커 창·보드 창이 같이 씀 */
+.del-dim { position: fixed; inset: 0; z-index: 9998; display: flex; align-items: center; justify-content: center; padding: 6px; background: rgba(20, 26, 40, 0.35); }
+.del-ask { box-sizing: border-box; display: flex; flex-direction: column; width: 350px; max-width: 100%; max-height: 100%; padding: 12px 14px; border: 1px solid #c9ced8; border-radius: 10px; background: #fff; color: #1b2230; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28); font: 13px/1.5 "Malgun Gothic", "맑은 고딕", sans-serif; }
+.del-ask .in-body { overflow: auto; min-height: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.del-ask h4 { margin: 0 0 4px; font-size: 14px; }
+.del-ask p { margin: 0; color: #4a5363; }
+.del-ask p.warn { color: #c02b2b; font-weight: 700; }
+.del-ask p.foot { margin-top: 6px; font-size: 12px; }
+.del-ask .what { margin-top: 7px; padding: 6px 10px; border-radius: 6px; background: #f4f5f8; font-size: 12px; }
+.del-ask .btns { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+.del-ask button { padding: 4px 10px; border: 1px solid #c9ced8; border-radius: 6px; background: #fff; color: #1b2230; font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+.del-ask button.red { border-color: #c93636; background: #c93636; color: #fff; }
+.del-ask button:focus { outline: 2px solid #2348b8; outline-offset: 1px; }

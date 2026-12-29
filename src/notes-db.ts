@@ -451,12 +451,48 @@ export async function updateNote(id: number, patch: Partial<Note>, touch = false
   ]);
 }
 
-/** 메모 삭제 = 휴지통으로 (30일 안에 되살리기) */
-export async function deleteNote(id: number): Promise<void> {
-  await trashNote(id);
+/** 메모 삭제 = 휴지통으로 (30일 안에 되살리기). 고객의 마지막 메모면 고객도 함께 휴지통으로 (12-29 숨형: 메모·고객 중 하나를 지우면 둘 다).
+ *  같은 고객의 다른 메모가 남아 있으면 그 메모만 지움. 여러 개를 고르면 고른 것을 한꺼번에 보고 판단. 돌려주는 값: 함께 지운 고객 이름
+ *  withCustomer = false: 마지막 메모여도 고객은 남김 (팝업의 "메모만 삭제"). 화면에서는 먼저 del-ask.ts askDeleteNotes로 물음 */
+export async function deleteNotes(ids: number[], withCustomer: boolean): Promise<string[]> {
+  if (!withCustomer) {
+    for (const id of ids) await trashNote(id);
+    return [];
+  }
+  const { alone, last } = await deletePlan(ids);
+  for (const id of alone) await trashNote(id);
+  for (const c of last) await trashCustomer(c.id);
+  return last.map((c) => c.name || "(이름 없음)");
 }
 
-/** 빈 메모 닫을 때: 휴지통에도 남기지 않고 바로 지움 (숨형 요청) */
+/** 지울 메모 나누기: alone = 메모만 지움, last = 메모가 하나도 안 남아 통째로 지울 고객, kept = 다른 메모가 남는 고객들의 남은 메모 수 */
+export async function deletePlan(ids: number[]): Promise<{ alone: number[]; last: { id: number; name: string }[]; kept: number; keptCustomers: number }> {
+  const alone: number[] = [];
+  const last = new Map<number, string>();
+  const kept = new Map<number, number>();
+  for (const id of ids) {
+    const n = await getNote(id);
+    if (!n) continue;
+    const c = n.customer_id != null ? await getCustomer(n.customer_id) : null;
+    if (!c) {
+      alone.push(id);
+      continue;
+    }
+    if (last.has(c.id)) continue;
+    if (!kept.has(c.id)) {
+      const rest = (await notesOfCustomer(c.id)).filter((x) => !ids.includes(x.id)).length;
+      if (!rest) {
+        last.set(c.id, c.name);
+        continue;
+      }
+      kept.set(c.id, rest);
+    }
+    alone.push(id);
+  }
+  return { alone, last: [...last].map(([id, name]) => ({ id, name })), kept: [...kept.values()].reduce((a, b) => a + b, 0), keptCustomers: kept.size };
+}
+
+/** 빈 메모 닫을 때: 휴지통에도 남기지 않고 바로 지움 (숨형 요청). */
 export async function removeEmptyNote(id: number): Promise<void> {
   await db().execute("DELETE FROM notes WHERE id = $1 AND TRIM(COALESCE(body, '')) = ''", [id]);
 }
@@ -523,7 +559,7 @@ export async function mergeCustomers(keepId: number, dropId: number): Promise<vo
   const r2 = (drop.remark || "").trim();
   if (r2 && !r1.includes(r2)) patch.remark = r1 ? `${r1}\n${r2}` : r2;
   if (Object.keys(patch).length) await updateCustomer(keepId, patch as Partial<Customer>);
-  await trashCustomer(dropId); // 메모·이력을 옮긴 뒤라 고객 칸만 휴지통으로 (견적은 메모에서 다시 만듦)
+  await trashCustomer(dropId); // 메모·이력을 옮긴 뒤라 고객 칸만 휴지통으로 (한도는 메모에서 다시 만듦)
   const newest = await db().select<{ id: number }[]>("SELECT MAX(id) AS id FROM notes WHERE customer_id = $1", [keepId]);
   if (newest[0]?.id != null) await syncNote(newest[0].id);
 }
@@ -546,7 +582,7 @@ export async function searchNotes(q: string): Promise<Note[]> {
 
 /* ---------- 메모 → 고객 정보 자동 정리 ---------- */
 
-/** 견적: 메모에 견적이 있으면 메모 기준으로 다시 만듦. 돌려주는 값: 바뀌었는지 */
+/** 한도: 메모에 한도가 있으면 메모 기준으로 다시 만듦. 돌려주는 값: 바뀌었는지 */
 async function saveQuotes(cid: number, parsed: Parsed): Promise<boolean> {
   if (!parsed.quotes.length) return false;
   const cur = await listQuotes(cid);
@@ -563,7 +599,7 @@ async function saveQuotes(cid: number, parsed: Parsed): Promise<boolean> {
   return true;
 }
 
-/** 견적 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 견적을 가장 새 메모에서 다시 읽음 */
+/** 한도 읽는 방법이 바뀐 뒤 처음 켤 때 한 번: 모든 고객의 한도를 가장 새 메모에서 다시 읽음 */
 export async function refreshQuotes(): Promise<void> {
   const rows = await db().select<{ cid: number; body: string }[]>(
     "SELECT customer_id AS cid, body FROM notes WHERE id IN (SELECT MAX(id) FROM notes WHERE customer_id IS NOT NULL GROUP BY customer_id)",
@@ -723,7 +759,7 @@ export function recognizedText(p: Parsed, c: Customer | null): string {
   if (p.phone) parts.push("☎ " + p.phone.slice(-4));
   if (p.lender) parts.push(p.lender);
   if (p.received_at) parts.push("접수 " + shortDate(p.received_at));
-  if (p.quotes.length) parts.push(`견적 ${p.quotes.length}`);
+  if (p.quotes.length) parts.push(`한도 ${p.quotes.length}`);
   const red = p.quotes.find((q) => q.reduced);
   if (red) parts.push(`감액승인 ${red.limit_amt}`);
   if (p.todo) parts.push(`할 일 □${p.todo}`);

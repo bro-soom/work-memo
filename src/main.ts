@@ -49,6 +49,7 @@ import { deletePeriod, aliasKey, normLender,
   COLOR_KINDS, colorForKind, colorKind, setColorKind, resetColorKinds, shortLender, autoShort, customShort, setShort, deleteLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate, addPeriod } from "./lender";
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
+import { askDeleteCustomer, askDeleteNotes } from "./del-ask";
 import { linkClicks } from "./links";
 import { FEEDBACKS, FEEDBACK_TAGS, feedbackTexts, loadFeedbackNames, loadFeedbacks, saveFeedbackNames, saveFeedbacks } from "./guide";
 import type { FeedbackKey } from "./guide";
@@ -61,7 +62,7 @@ import {
   memosByStatus,
   openNotes,
   createNote,
-  deleteNote,
+  deleteNotes,
   moveNote,
   noteOfCustomer,
   notesOfCustomer,
@@ -659,7 +660,7 @@ async function renderDash() {
         : ""
     }`;
 
-  // 금액 (만원): 진행 금융사의 견적 금액 = 진행금액 (없으면 메모에서 가장 먼저 나온 견적 금액). 기표 고객은 이 금액을 기표금액으로 봄
+  // 금액 (만원): 진행 금융사의 한도 금액 = 진행금액 (없으면 메모에서 가장 먼저 나온 한도 금액). 기표 고객은 이 금액을 기표금액으로 봄
   const qBy = new Map<number, { lender: string; limit_amt: string }[]>();
   for (const q of qRows) {
     if (!qBy.has(q.customer_id)) qBy.set(q.customer_id, []);
@@ -1535,7 +1536,7 @@ function closeOutside(m: HTMLElement): void {
   window.addEventListener("blur", drop); // 바탕화면·다른 프로그램을 눌렀을 때
 }
 
-type RowMenuItem = "-" | { label: string; run: () => unknown; danger?: boolean; /** 있으면 한 번 더 눌러야 실행 (그때 보일 글) */ sure?: string };
+type RowMenuItem = "-" | { label: string; run: () => unknown; danger?: boolean };
 /** 관리 창의 촘촘한 우클릭 메뉴. color가 있으면 맨 위에 색 한 줄 */
 function rowMenu(e: MouseEvent, items: RowMenuItem[], color?: { now: string; pick: (k: string) => unknown }): void {
   document.querySelector(".col-menu")?.remove();
@@ -1556,11 +1557,6 @@ function rowMenu(e: MouseEvent, items: RowMenuItem[], color?: { now: string; pic
     const t = (ev.target as HTMLElement).closest<HTMLButtonElement>("button");
     if (!t) return;
     const it = t.dataset.i ? items[Number(t.dataset.i)] : null;
-    if (it && it !== "-" && it.sure && !t.dataset.armed) {
-      t.dataset.armed = "1";
-      t.textContent = it.sure;
-      return;
-    }
     m.remove();
     try {
       if (t.dataset.color) await color!.pick(t.dataset.color);
@@ -1602,12 +1598,13 @@ async function customerMenu(e: MouseEvent, cid: number): Promise<void> {
     items.push({
       label: "메모 삭제",
       danger: true,
-      sure: "한 번 더 누르면 삭제 (휴지통 30일)",
       run: async () => {
-        await deleteNote(note.id);
+        const how = await askDeleteNotes([note.id]);
+        if (!how) return;
+        const gone = await deleteNotes([note.id], how === "both");
         notifyChanged("note-deleted", note.id);
         notifyChanged("all");
-        toast(`${c.name} 메모를 휴지통으로 옮겼습니다 (고객 정보는 그대로)`);
+        toast(gone.length ? `${c.name} 메모와 고객 정보를 휴지통으로 옮겼습니다` : `${c.name} 메모를 휴지통으로 옮겼습니다 (고객 정보는 그대로)`);
       },
     });
   }
@@ -2096,13 +2093,12 @@ async function renderMemos() {
           {
             label: `삭제 (휴지통)${n}`,
             danger: true,
-            sure: many ? `한 번 더 누르면 ${ids.length}개 삭제` : undefined,
             run: async () => {
-              for (const id of ids) {
-                await deleteNote(id);
-                notifyChanged("note-deleted", id);
-              }
-              await after(`${ids.length}개를 휴지통으로 옮겼습니다 (아래 휴지통에서 되살리기)`);
+              const how = await askDeleteNotes(ids);
+              if (!how) return;
+              const gone = await deleteNotes(ids, how === "both");
+              for (const id of ids) notifyChanged("note-deleted", id);
+              await after(`${ids.length}개를 휴지통으로 옮겼습니다${gone.length ? ` (고객 ${gone.length}명 포함)` : ""} (아래 휴지통에서 되살리기)`);
             },
           },
         ]);
@@ -2994,18 +2990,28 @@ async function renderDetail(id: number) {
         toast("이전 내용으로 되살렸습니다");
       });
     });
-    $("[data-ndel]", sec).addEventListener("click", () =>
-      askBar(sec, "s-del-ask", "이 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)", "삭제", "취소", async () => {
-        clearTimeout(t);
-        dirtyNotes.delete(nid);
-        await deleteNote(nid);
-        notifyChanged("note-deleted", nid);
-        notifyChanged("all");
-        await flushCurrent?.();
-        await renderDetail(id);
-      }),
-    );
+    $("[data-ndel]", sec).addEventListener("click", async () => {
+      const how = await askDeleteNotes([nid]);
+      if (!how) return;
+      clearTimeout(t);
+      dirtyNotes.delete(nid);
+      await flushCurrent?.(); // 지우기 전에 저장해야 휴지통에 마지막 내용이 남음
+      const gone = await deleteNotes([nid], how === "both");
+      notifyChanged("note-deleted", nid);
+      notifyChanged("all");
+      if (gone.length) toast(`${gone[0]} 메모와 고객 정보를 휴지통으로 옮겼습니다 (30일 안에 되살리기, 서류 폴더는 그대로)`);
+      await redrawOrLeave();
+    });
   });
+
+  /** 메모를 지운 뒤: 고객도 함께 지워졌으면 보던 화면으로 돌아가고, 아니면 다시 그림 */
+  const redrawOrLeave = async () => {
+    const left = await getCustomer(id);
+    if (!aside.isConnected || state.view.kind !== "detail" || state.view.id !== id) return;
+    if (left) return renderDetail(id);
+    flushCurrent = null;
+    await go(backView);
+  };
 
   // 바탕화면 스티커에서 같은 메모를 고치면 여기도 바꿈
   detailNoteChanged = async (kind, nid) => {
@@ -3015,7 +3021,7 @@ async function renderDetail(id: number) {
       clearTimeout(timer);
       dirtyNotes.delete(nid);
       await flushCurrent?.();
-      if (aside.isConnected) await renderDetail(id);
+      await redrawOrLeave();
       return;
     }
     if (kind !== "note") return;
@@ -3184,16 +3190,7 @@ async function renderDetail(id: number) {
     q.focus();
   });
   $("#del").addEventListener("click", async () => {
-    const btn = $<HTMLButtonElement>("#del");
-    if (btn.dataset.armed !== "1") {
-      btn.dataset.armed = "1";
-      btn.textContent = "한 번 더 누르면 삭제";
-      setTimeout(() => {
-        btn.dataset.armed = "";
-        btn.textContent = "삭제";
-      }, 3000);
-      return;
-    }
+    if (!(await askDeleteCustomer(c.id))) return;
     clearTimeout(timer);
     flushCurrent = null;
     const gone = await deleteCustomer(c.id);
@@ -3254,7 +3251,7 @@ async function renderSettings() {
       <div class="set-col">
         <div class="card">
           <h2>금융사 이름 통일 · 직접 담당</h2>
-          <details class="more"><summary>자세히</summary><p>여러 가지로 적는 금융사 이름을 하나로 묶습니다. <b>체크 = 직접(내 담당)</b>, 나머지는 중개입니다. 금융사 이름을 누르면 바꿀 수 있습니다. <b>표시 약자</b>는 프로그램 화면과 카톡 문구에 줄여 쓰는 이름입니다.</p><p>직접 체크를 바꾸면 그날이 기록되고, 담당하던 기간에 접수한 건은 계속 직접으로 남습니다. 날짜가 다르면 고칠 수 있고, 잘못 남은 기간은 ×로 지웁니다. 진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 견적 순서로 찾습니다.</p></details>
+          <details class="more"><summary>자세히</summary><p>여러 가지로 적는 금융사 이름을 하나로 묶습니다. <b>체크 = 직접(내 담당)</b>, 나머지는 중개입니다. 금융사 이름을 누르면 바꿀 수 있습니다. <b>표시 약자</b>는 프로그램 화면과 카톡 문구에 줄여 쓰는 이름입니다.</p><p>직접 체크를 바꾸면 그날이 기록되고, 담당하던 기간에 접수한 건은 계속 직접으로 남습니다. 날짜가 다르면 고칠 수 있고, 잘못 남은 기간은 ×로 지웁니다. 진행 금융사는 메모의 가장 최근 접수 줄 → 머리줄 태그 → 첫 한도 순서로 찾습니다.</p></details>
           <table class="t rules alias-t"><thead><tr><th>금융사</th><th>표시 약자</th><th>직접 담당</th><th>메모에 쓰는 이름</th><th></th></tr></thead>
           <tbody id="alias-body"></tbody>
           <tfoot><tr>
@@ -4333,7 +4330,7 @@ window.addEventListener("beforeunload", () => {
       await refreshLenders().catch(() => 0);
       await setSetting("lender_v", "1");
     }
-    // 견적 읽는 방법이 바뀐 뒤(감액승인·00%이하, 2: 상품 붙은 금융사 "iM캐피탈 (아파트론)>", 3: "▣ 2순위 80% …", 4: "OK저축 : 4순위 65% …"와 첫 줄 "(소개자 / 진행자)", 5: "변경>" 같은 낱말은 금융사 아님, 6: LTV % 없는 "후순위 5,000 / 12.20%") 처음 켤 때 한 번: 진행 금융사와 견적을 메모에서 다시 읽음
+    // 한도 읽는 방법이 바뀐 뒤(감액승인·00%이하, 2: 상품 붙은 금융사 "iM캐피탈 (아파트론)>", 3: "▣ 2순위 80% …", 4: "OK저축 : 4순위 65% …"와 첫 줄 "(소개자 / 진행자)", 5: "변경>" 같은 낱말은 금융사 아님, 6: LTV % 없는 "후순위 5,000 / 12.20%") 처음 켤 때 한 번: 진행 금융사와 한도를 메모에서 다시 읽음
     if ((await getSetting("quote_v")) !== "6") {
       try {
         await refreshLenders();

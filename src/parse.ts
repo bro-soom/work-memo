@@ -79,7 +79,7 @@ export const CHECK_KEYWORDS: [string, RegExp][] = [
  *  예 "▣ 감액승인 > 후순위 88%이하 5,000 / 8.86%", "감액 >>> 후순위 82% 5,700 / 8.35%" (감액등기·감액상환은 아님) */
 const reducedPart = (line: string): string => line.match(/감액(?!\s*(?:등기|설정|상환)).*$/)?.[0] ?? "";
 
-/** 견적 줄 읽기: "후순위 82% 36,900 / 가용 5,100 / 8.88%", "후순위 88%이하 15,000 / 8.86%" */
+/** 한도 줄 읽기: "후순위 82% 36,900 / 가용 5,100 / 8.88%", "후순위 88%이하 15,000 / 8.86%" */
 function readQuote(line: string, lender: string, at?: number): ParsedQuote {
   const pcts = [...line.matchAll(/([\d.]+)\s*%/g)];
   const pct = pcts.map((m) => m[1]);
@@ -100,9 +100,9 @@ function readQuote(line: string, lender: string, at?: number): ParsedQuote {
 
 const DONE_MARKS = "▣■☑✔✅";
 const TODO_MARKS = "□☐";
-/** 견적 줄 모양: "2순위 80% 4,900 …". 앞에 ▣·□ 표시가 있어도 됨 */
+/** 한도 줄 모양: "2순위 80% 4,900 …". 앞에 ▣·□ 표시가 있어도 됨 */
 const QUOTE_LINE = new RegExp(`^(?:[${DONE_MARKS}${TODO_MARKS}]\\s*)?(?:선순위|후순위|[1-9]\\s*순위).*\\d\\s*%`);
-/** 금융사까지 한 줄에 쓴 견적: "OK저축 : 4순위 65%이하 9,900 / 7.83%" */
+/** 금융사까지 한 줄에 쓴 한도: "OK저축 : 4순위 65%이하 9,900 / 7.83%" */
 /** "변경>", "조건 변경 : …%"처럼 금융사가 아닌 낱말은 금융사 묶음으로 읽지 않음 (12-28 숨형) */
 const NOT_LENDER = /변경|조건|참고|메모|특이|확인|요청|결과|상태|진행|서류|주의|비고|기타|내용|문의|안내|정리|예정|완료/;
 export function notLender(name: string): boolean {
@@ -274,7 +274,7 @@ export function parseNote(body: string, base = new Date()): Parsed {
     }
     if (/^[ㅡ\-─—=_@■]{5,}$/.test(line)) continue;
 
-    // 감액승인: 그 금융사의 실제 진행 한도이므로 처음 견적보다 앞에 둠
+    // 감액승인: 그 금융사의 실제 진행 한도이므로 처음 한도보다 앞에 둠
     const red = reducedPart(line);
     if (red && lastLender) {
       const l = lender || lastLender;
@@ -295,7 +295,7 @@ export function parseNote(body: string, base = new Date()): Parsed {
       }
     }
 
-    // "▣ 2순위 80% 4,900 / 9.05%": 금융사 묶음 안에서는 표시가 있어도 할 일이 아니라 견적. ▣ = 진행하는 최종 한도 (12-22 숨형)
+    // "▣ 2순위 80% 4,900 / 9.05%": 금융사 묶음 안에서는 표시가 있어도 할 일이 아니라 한도. ▣ = 진행하는 최종 한도 (12-22 숨형)
     if (lender && !red && QUOTE_LINE.test(line)) {
       const q = readQuote(line, lender, i);
       if (DONE_MARKS.includes(line[0])) picked.push(q);
@@ -303,7 +303,7 @@ export function parseNote(body: string, base = new Date()): Parsed {
       continue;
     }
 
-    // 한 줄에 금융사와 견적을 같이 쓴 줄: "□ OK저축 : 4순위 65%이하 9,900 / 7.83%"
+    // 한 줄에 금융사와 한도를 같이 쓴 줄: "□ OK저축 : 4순위 65%이하 9,900 / 7.83%"
     const oneM = red ? null : line.match(INLINE_QUOTE);
     const one = oneM && !notLender(oneM[1]) ? oneM : null;
     if (one) {
@@ -352,24 +352,24 @@ export function parseNote(body: string, base = new Date()): Parsed {
       continue;
     }
 
-    // 금융사 묶음 시작: "BNK캐피탈>". 뒤에 설명을 붙인 "BNK캐피탈>하한가적용"이나 상품을 붙인 "iM캐피탈 (아파트론)>"은 바로 아래가 견적 줄일 때만
+    // 금융사 묶음 시작: "BNK캐피탈>". 뒤에 설명을 붙인 "BNK캐피탈>하한가적용"이나 상품을 붙인 "iM캐피탈 (아파트론)>"은 바로 아래가 한도 줄일 때만
     const lenderHit =
       line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*>\s*$/) ??
       (QUOTE_LINE.test((lines[i + 1] ?? "").trim()) ? line.match(/^([가-힣A-Za-z0-9 ]{1,20})\s*(?:\([^)]*\)\s*)?>[^>%]*$/) : null);
     const lenderM = lenderHit && !notLender(lenderHit[1]) ? lenderHit : null;
     if (lenderM && /^기존?\s*대출$/.test(lenderM[1].trim())) {
-      // "기대출>" 묶음은 견적이 아니라 기존 대출
+      // "기대출>" 묶음은 한도가 아니라 기존 대출
       lender = "";
       continue;
     }
     if (lenderM) {
       lender = lastLender = lenderM[1].trim();
       seenLender = true;
-      if (!p.lender) p.lender = lender; // 첫 견적의 금융사 (진행 금융사는 lender.ts pickLender에서 정함)
+      if (!p.lender) p.lender = lender; // 첫 한도의 금융사 (진행 금융사는 lender.ts pickLender에서 정함)
       continue;
     }
 
-    // 견적 줄: "후순위 82% 36,900 / 가용 5,100 / 8.88%"
+    // 한도 줄: "후순위 82% 36,900 / 가용 5,100 / 8.88%"
     if (lender && /\d\s*%/.test(line)) {
       p.quotes.push(readQuote(line, lender, i));
       continue;

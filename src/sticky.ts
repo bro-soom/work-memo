@@ -19,7 +19,8 @@ import {
   getNote,
   updateNote,
   createNote,
-  deleteNote,
+  deleteNotes,
+  deletePlan,
   removeEmptyNote,
   syncNote,
   recognizedText,
@@ -52,6 +53,7 @@ import { fundedDates, fundedDay, fundedRows } from "./funded";
 import { FEEDBACKS, feedbackTexts, loadFeedbackNames, loadFeedbacks } from "./guide";
 import type { FeedbackKey } from "./guide";
 import { copyText } from "./clip";
+import { askDeleteNotes } from "./del-ask";
 import { magnet } from "./magnet";
 import { openNoteWindow, prepareSpare, preparePeekWindow, prepareMenuWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
 
@@ -785,10 +787,13 @@ async function noteView(id: number, ready?: () => Promise<void>) {
         label: "이 메모 삭제",
         danger: true,
         run: async () => {
-          if (!(await confirmBar("이 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)", "삭제"))) return;
+          if (rolledFrom != null) await roll(); // 줄인 메모에서는 팝업이 안 보이므로 먼저 펼침
+          const how = await askDeleteNotes([id]);
+          if (!how) return;
           clearTimeout(t);
           dirty = false;
-          await deleteNote(id);
+          await deleteNotes([id], how === "both");
+          notifyChanged("note-deleted", id);
           notifyChanged("all");
           await win.destroy();
         },
@@ -822,8 +827,14 @@ async function noteView(id: number, ready?: () => Promise<void>) {
     clearTimeout(t);
     // 빈 메모는 저장하지 않고 아예 지움 (✕·ESC 모두)
     if (!ta.value.trim()) {
+      // 고객의 마지막 메모를 비워서 닫는 것이면 고객도 지울지 물음. 취소하면 창을 그대로 둠
+      if ((await deletePlan([id])).last.length) {
+        if (rolledFrom != null) await roll();
+        const how = await askDeleteNotes([id]);
+        if (!how) return;
+        await deleteNotes([id], how === "both");
+      } else await removeEmptyNote(id);
       dirty = false;
-      await removeEmptyNote(id);
       notifyChanged("note-deleted", id);
       notifyChanged("all");
       await win.destroy();
@@ -947,9 +958,9 @@ async function boardView(id: number) {
         label: "메모 삭제",
         danger: true,
         run: async () => {
-          const name = li.querySelector(".t")?.textContent?.trim() ?? "";
-          if (!(await confirmBar(`"${name}" 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)`, "삭제"))) return;
-          await deleteNote(nid);
+          const how = await askDeleteNotes([nid]);
+          if (!how) return;
+          await deleteNotes([nid], how === "both");
           notifyChanged("note-deleted", nid);
           notifyChanged("all");
         },
@@ -1707,9 +1718,9 @@ async function kanbanView(only = 0) {
           label: "메모 삭제",
           danger: true,
           run: async () => {
-            const name = li.querySelector(".kb-name")?.textContent?.trim() ?? "";
-            if (!(await confirmBar(`"${name}" 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)`, "삭제"))) return;
-            await deleteNote(nid);
+            const how = await askDeleteNotes([nid]);
+            if (!how) return;
+            await deleteNotes([nid], how === "both");
             notifyChanged("note-deleted", nid);
             notifyChanged("all");
           },

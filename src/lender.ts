@@ -1,6 +1,6 @@
 /* 진행 금융사와 직접/중개 구분
    - 숨형이 담당하는 금융사(지금은 BNK) 건 = 직접 진행, 다른 금융사 건 = 중개. 담당은 설정에서 바꾸고, 접수한 날의 담당으로 나눔
-   - 진행 금융사 찾는 순서: ① 가장 최근 "접수" 이력 줄의 금융사 → ② 머리줄 태그의 금융사 → ③ 첫 견적의 금융사
+   - 진행 금융사 찾는 순서: ① 가장 최근 "접수" 이력 줄의 금융사 → ② 머리줄 태그의 금융사 → ③ 첫 한도의 금융사
    - 금융사 이름 통일표(lender_aliases): OK·ok·오케이저축 → OK저축은행 */
 import { getDb, getSetting, setSetting } from "./db";
 import type { Parsed } from "./parse";
@@ -253,7 +253,7 @@ export function pickLender(p: Parsed, map: AliasMap): string {
   }
   const fromTag = p.tag ? findLender(p.tag, map) : "";
   if (fromTag) return fromTag;
-  // 첫 견적: 통일표에 있는 금융사 견적을 먼저, 없으면 맨 첫 견적
+  // 첫 한도: 통일표에 있는 금융사 한도를 먼저, 없으면 맨 첫 한도
   const known = p.quotes.find((q) => map.has(aliasKey(q.lender)));
   const q = known ?? p.quotes[0];
   return q ? normLender(q.lender, map) : "";
@@ -321,7 +321,7 @@ export function dealKind(lender: string, date: string, map?: AliasMap): DealKind
   return isDirect(lender, date, map) ? "직접" : "중개";
 }
 
-/** 진행금액(만원): 진행 금융사의 견적 금액 → 없으면 첫 견적 금액 */
+/** 진행금액(만원): 진행 금융사의 한도 금액 → 없으면 첫 한도 금액 */
 export function dealAmount(lender: string, quotes: { lender: string; limit_amt: string }[], map: AliasMap): number {
   const num = (s: string) => Number(String(s).replace(/[^\d]/g, "")) || 0;
   const target = normLender(lender, map);

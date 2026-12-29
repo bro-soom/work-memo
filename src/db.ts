@@ -201,7 +201,7 @@ export async function deleteCustomer(id: number): Promise<number[]> {
   return trashCustomer(id);
 }
 
-/* ---------- 상품 견적 ---------- */
+/* ---------- 상품 한도 ---------- */
 
 export async function listQuotes(customerId: number): Promise<Quote[]> {
   return db.select<Quote[]>("SELECT * FROM quotes WHERE customer_id = $1 ORDER BY id", [customerId]);
