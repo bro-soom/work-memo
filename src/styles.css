@@ -1040,14 +1040,15 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .rv-f .b { height: 30px; padding: 0 14px; }
 
 /* ---------- 대시보드 색 규칙 (12-29 숨형: 색이 너무 많음) ----------
-   회색 + 파랑 하나. 빨강 = 날짜 지남·문제, 연노랑 줄 = 오늘 일정. 꼬리표는 배경 없이 글자만 */
+   회색 + 파랑 하나. 빨강 = 날짜 지남·문제, 연노랑 줄 = 오늘 일정, 알약 = 중개·자건만 */
 .dash .b { border-color: var(--line); }
 .dash .b:hover { border-color: var(--blue); }
 .dash .b.xs.p { background: #fff; color: var(--blue); }
 .dash .b.xs.p:hover { background: var(--blue); color: #fff; }
 .dash .chip { padding: 0; background: none; color: var(--muted); font-weight: 400; }
 .dash #to-settings { margin-right: 6px; color: var(--muted); font-weight: 400; }
-.dash .deal { padding: 0; background: none; color: var(--muted); font-weight: 400; font-size: 11px; }
+/* 중개·자건 알약은 원래 색 그대로 (12-29 숨형). 직접과 월 정산 요약의 이름표만 글자로 */
+.dash .deal.d, .dash .st-kinds .deal { padding: 0; background: none; color: var(--muted); font-weight: 400; font-size: 11px; }
 .dash .dot-new { color: var(--blue); }
 .dash .kk { background: var(--bg); border-color: var(--line); }
 .dash .color-check { border-color: var(--line); background: #fff; }
