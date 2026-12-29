@@ -2847,7 +2847,12 @@ async function renderDetail(id: number) {
     return n ? guideText($<HTMLTextAreaElement>("[data-nbody]", sec).value, n.color, n.created_at, await loadAliases()) : "";
   };
   const showGuides = async () => {
-    for (const sec of $$<HTMLElement>(".dsticky[data-note]", content)) $<HTMLButtonElement>("[data-nguide]", sec).hidden = !(await guideOf(sec));
+    for (const sec of $$<HTMLElement>(".dsticky[data-note]", content)) {
+      const g = await guideOf(sec);
+      const btn = $<HTMLButtonElement>("[data-nguide]", sec);
+      btn.hidden = !g;
+      btn.title = g ? `누르면 복사:\n\n${g}` : ""; // 마우스를 올리면 복사될 문구 (12-29 숨형)
+    }
   };
 
   /** 메모 색과 진행 금융사가 다르면 물어봄 (스티커 메모와 같음, 가장 새 메모만) */

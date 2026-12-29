@@ -546,10 +546,18 @@ async function noteView(id: number, ready?: () => Promise<void>) {
   const fitBtns = () => (footBtns.hidden = [...footBtns.children].every((b) => (b as HTMLElement).hidden));
   const showGuide = async () => {
     const al = await loadAliases();
-    guideBtn.hidden = !guideText(ta.value, note.color, note.created_at, al);
-    feedbackBtn.hidden = !feedbackText(ta.value, note.color, note.created_at, al);
+    // 마우스를 올리면 복사될 문구가 보이게 (12-29 숨형)
+    const g = guideText(ta.value, note.color, note.created_at, al);
+    const f = feedbackText(ta.value, note.color, note.created_at, al);
+    guideBtn.hidden = !g;
+    guideBtn.title = g ? `누르면 복사:\n\n${g}` : "";
+    feedbackBtn.hidden = !f;
+    feedbackBtn.title = f ? `누르면 복사:\n\n${f}` : "";
     fitBtns();
   };
+  // 쓰는 중이면 문구가 바뀌었을 수 있어 마우스를 올릴 때 다시 만듦
+  guideBtn.addEventListener("mouseenter", () => void showGuide());
+  feedbackBtn.addEventListener("mouseenter", () => void showGuide());
   feedbackBtn.addEventListener("click", async () => {
     const text = await feedback();
     if (!text) return;
