@@ -445,7 +445,7 @@ async function renderDash() {
       "SELECT customer_id, body, updated_at FROM notes WHERE customer_id IS NOT NULL ORDER BY board_id IS NULL, id DESC",
     ),
     cachedSelect<{ customer_id: number; d: string }>(
-      "SELECT customer_id, MAX(date) AS d FROM history WHERE date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' AND text NOT LIKE '사후관리%' GROUP BY customer_id",
+      "SELECT customer_id, MAX(date) AS d FROM history WHERE date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' AND text NOT LIKE '사후관리%' AND text NOT LIKE '아침 보고 (%' AND text NOT LIKE '중개 보고 (%' AND text <> '생일 연락' GROUP BY customer_id",
     ),
     getDb().select<{ customer_id: number; text: string; date: string }[]>("SELECT customer_id, text, date FROM history WHERE text LIKE '사후관리%' OR (text = '생일 연락' AND date = $1)", [today()]),
     fundedRows(),
