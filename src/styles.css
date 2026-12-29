@@ -1100,10 +1100,10 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 /* 진행 상태 제목 칸과 고객 명단 구분 (12-29 숨형): 제목 칸만 회색 바탕 + 밑줄. 이름·건수·금액은 한 줄.
    칸이 좁으면 금액만 다음 줄로 내려가고, subgrid라 모든 칸의 제목 높이가 같음 */
 .dash .stage { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
-.dash .stage-h { flex-wrap: wrap; align-content: center; align-items: baseline; gap: 0 5px; padding: 5px 9px; background: #eceff4; border-bottom: 1px solid #cfd5df; }
+.dash .stage-h { flex-wrap: wrap; align-content: center; align-items: baseline; gap: 0 4px; padding: 5px 8px; background: #eceff4; border-bottom: 1px solid #cfd5df; }
 .dash .stage-h b { font-size: 13px; }
-.dash .stage-n { margin-left: 0; color: var(--ink2); }
-.dash .stage-sum { margin-left: auto; font-size: 12px; color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dash .stage-n { margin-left: 0; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #fff; color: var(--blue); font-size: 11px; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
+.dash .stage-sum { margin-left: auto; font-size: 11.5px; color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dash .stage-body { padding-top: 4px; }
 .dash .stage.drop-on .stage-h { background: transparent; }
 .dash .sit-row b { font-weight: 500; }
