@@ -506,8 +506,9 @@ async function renderDash() {
     groupByPartner([...list].sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, "ko"))).sort(
       (a, b) => Math.max(...b[1].map(rank)) - Math.max(...a[1].map(rank)) || a[0].localeCompare(b[0], "ko"),
     );
-  // 메모가 있는데 보드 칸에 없는 고객은 옛 메모를 읽어 상태만 정리한 건(autostatus.ts)이라 보고하지 않음
-  const targets = all.filter((c) => isReportTarget(c, kindOfC(c, aliases)) && (custBoard.has(c.id) || !noteColors.has(c.id)));
+  // 메모가 있으면 대시보드 진행 칸에 있는 고객만. "보류 및 취소" 같은 목록으로 옮긴 고객은 진행 상태가 옛 값으로 남아 있어 상태만 보면 안 됨 (12-29 숨형).
+  // 칸에 없는 고객은 옛 메모를 읽어 상태만 정리한 건(autostatus.ts)이라 역시 보고하지 않음
+  const targets = all.filter((c) => isReportTarget(c, kindOfC(c, aliases)) && (stageOf(c) >= 0 || !noteColors.has(c.id)));
   const groups = groupReports(targets);
   const changedN = targets.filter((c) => c.changed_at === now).length;
 
