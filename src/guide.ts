@@ -1,7 +1,6 @@
 /* 피드백 복사 문구 (12-22 숨형 한도 안내 → 12-29 숨형: 신조결과·심사접수·심사결과·기표완료, 설정에서 바꿔 쓰기)
-   직접 담당 금융사(BNK 등) 한도 줄이 있는 메모에서만 만듦. 중개 색 메모는 만들지 않음.
+   한도 줄이 있는 메모면 직접·중개·자건 모두 만듦(12-29 숨형). {금융사}는 그 한도 줄의 금융사.
    문구 안의 {이름표}는 메모에서 읽은 값으로 바뀜 (설정 → 피드백 문구) */
-import { colorKind, isDirect } from "./lender";
 import type { AliasMap } from "./lender";
 import { normLender } from "./lender";
 import { parseNote } from "./parse";
@@ -67,13 +66,12 @@ export async function saveFeedbackNames(v: Partial<Record<FeedbackKey, string>>)
 }
 
 /** 메모 하나에서 문구 넷을 한 번에 만듦. 만들 수 없는 것은 "" */
-export function feedbackTexts(body: string, color: string, created: string, aliases: AliasMap, tpls: Record<FeedbackKey, string>): Record<FeedbackKey, string> {
+export function feedbackTexts(body: string, _color: string, _created: string, aliases: AliasMap, tpls: Record<FeedbackKey, string>): Record<FeedbackKey, string> {
   const none = { credit: "", submit: "", approve: "", funded: "" };
-  if (colorKind(color) === "중개") return none;
   const p = parseNote(body);
   if (!p.name) return none;
-  const date = (p.received_at || created).slice(0, 10);
-  const mine = p.quotes.filter((q) => q.raw && isDirect(q.lender, date, aliases));
+  // 12-29 숨형: 중개·자건 메모도 메모에 적힌 한도로 만듦 (금융사도 그 한도 줄의 금융사)
+  const mine = p.quotes.filter((q) => q.raw);
   // 심사 전 문구(신조결과·심사접수)는 감액승인 줄을 뺌. p.quotes는 감액승인·▣ 표시가 앞에 오도록 정리돼 있음
   const before = mine.filter((q) => !q.reduced);
   if (!before.length && !mine.length) return none;
@@ -110,9 +108,4 @@ export function feedbackTexts(body: string, color: string, created: string, alia
     approve: fill(tpls.approve, mine[0]),
     funded: fill(tpls.funded, mine[0]),
   };
-}
-
-/** 고객 화면 메모의 [신조결과] (예전 한도 안내 복사) */
-export function guideText(body: string, color: string, created: string, aliases: AliasMap, tpls: Record<FeedbackKey, string>): string {
-  return feedbackTexts(body, color, created, aliases, tpls).credit;
 }
