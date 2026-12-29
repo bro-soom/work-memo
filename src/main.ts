@@ -50,7 +50,8 @@ import { deletePeriod, aliasKey, normLender,
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
 import { linkClicks } from "./links";
-import { FEEDBACKS, FEEDBACK_TAGS, guideText, loadFeedbackNames, loadFeedbacks, saveFeedbackNames, saveFeedbacks } from "./guide";
+import { FEEDBACKS, FEEDBACK_TAGS, feedbackTexts, loadFeedbackNames, loadFeedbacks, saveFeedbackNames, saveFeedbacks } from "./guide";
+import type { FeedbackKey } from "./guide";
 import { appVersion, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -2563,8 +2564,7 @@ async function renderDetail(id: number) {
     content.innerHTML = `<p class="empty">고객을 찾을 수 없습니다.</p>`;
     return;
   }
-  const [rules, notes, font, fontSize] = await Promise.all([
-    listRules(),
+  const [notes, font, fontSize] = await Promise.all([
     notesOfCustomer(id),
     getSetting("memo_font"),
     getSetting("memo_font_size"),
@@ -2573,13 +2573,9 @@ async function renderDetail(id: number) {
   const boardOf = (n: (typeof notes)[number]) => allBoards.find((b) => b.id === n.board_id) ?? null;
   const recs = notes.map((n, i) => (i === 0 ? recognizedText(parseNote(n.body), c) : ""));
   const memoFont = `font-family:${font ? `'${font.replace(/'/g, "")}', ` : ""}'Malgun Gothic','맑은 고딕',sans-serif;font-size:${Number(fontSize) || 13}px`;
-  // 최종상태는 하나만: 가장 새 메모가 들어 있는 칸 이름, 칸이 없으면 진행 상태
-  const finalText = () => (notes[0] && boardOf(notes[0])?.title) || c.status;
   const boardOptions = (n: (typeof notes)[number]) =>
     `<option value="">목록 없음</option>` +
     allBoards.map((b) => `<option value="${b.id}" ${b.id === n.board_id ? "selected" : ""}>${esc(b.title)}</option>`).join("");
-  /** 자동 보고 문구 (예정일 포함) */
-  const repAuto = (status: string) => autoReport(status, rules, notes[0] ? planDate(status, notes[0], c.funded_at) : "");
   const dealTags = () => dealTag(kindWithColor(c, notes[0]?.color)) + ownTag(c, notes[0]?.color);
 
   const stickyHtml = (n: (typeof notes)[number], i: number) => {
@@ -2592,7 +2588,8 @@ async function renderDetail(id: number) {
       <div class="dbar"><b class="who">${esc(who)} <span data-nwhere>${board ? `(${esc(board.title)})` : ""}</span></b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
         <button data-nnew title="새 메모">＋</button><button data-nfolder title="고객 서류 폴더 열기">폴더</button><button data-ncolor title="메모 색 바꾸기">색</button><button data-nprev title="이 메모의 이전 내용 보기·되살리기">이전</button><button data-ndel title="이 메모 삭제">삭제</button></div>
       <textarea data-nbody spellcheck="false" style="${memoFont}">${esc(n.body)}</textarea>
-      <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span><button class="guide" data-nguide title="신용조회 결과(한도 안내) 문구 복사" hidden>신조결과</button></div>
+      <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span><button class="guide" data-nreview title="이 메모로 BNK 심사의뢰서 엑셀 만들기">심사의뢰서</button>
+        <div class="dfoot-btns" data-nfbrow hidden><span class="fb-lbl">피드백</span>${FEEDBACKS.map((f) => `<button class="guide" data-nfb="${f.key}" hidden>${f.label}</button>`).join("")}</div></div>
     </section>`;
   };
 
@@ -2601,18 +2598,22 @@ async function renderDetail(id: number) {
     "",
     `<button class="b" id="back" title="${VIEW_NAMES[backView.kind]}(으)로 돌아가기">← ${VIEW_NAMES[backView.kind]}</button>
     <h1 id="title-name">${esc(c.name) || "(이름 없음)"}</h1><span class="cnt">${customerNo(c.id)}</span>
-    <select name="status" class="status-select" style="${statusColor(c.status)}" aria-label="진행 상태">${statusOptions(c.status).map(
-      (s) => `<option ${s === c.status ? "selected" : ""}>${esc(s)}</option>`,
-    ).join("")}</select>
-    <label class="lab">내 메모 상태 <input name="sub_status" class="in" style="width:130px" value="${esc(c.sub_status)}" /></label>
-    <label class="lab">보고 문구 <input name="report_text" class="in" style="width:140px" placeholder="${esc(repAuto(c.status))}" value="${esc(c.report_text)}" /></label>
+    ${
+      // 12-29 숨형: 진행 상태는 메모의 보드 칸으로 바꿈(메모 아래 목록 고르기). 위의 상태 고르기·내 메모 상태·보고 문구는 겹쳐서 뺌.
+      // 메모가 없는 고객만 여기서 상태를 고름
+      notes.length
+        ? ""
+        : `<select name="status" class="status-select" style="${statusColor(c.status)}" aria-label="진행 상태">${statusOptions(c.status)
+            .map((s) => `<option ${s === c.status ? "selected" : ""}>${esc(s)}</option>`)
+            .join("")}</select>`
+    }
     <span id="saved" class="saved">저장됨</span>
     <div class="grow"></div>
-    <button class="b p" id="open-note">메모 열기</button>
-    <button class="b" id="folder" title="${esc(c.folder_path)}">서류 폴더</button>
-    <button class="b" id="review" title="메모 내용으로 BNK 심사의뢰서 엑셀 만들기">심사의뢰서</button>
+    <button class="b p" id="open-note" title="이 고객의 스티커 메모를 바탕화면에 띄우기">메모 띄우기</button>
+    <button class="b" id="folder" title="${esc(c.folder_path)}" ${notes.length ? "hidden" : ""}>서류 폴더</button>
+    <button class="b" id="review" hidden>심사의뢰서</button>
     <button class="b" id="called">오늘 연락함</button>
-    <button class="b" id="merge" title="같은 고객인데 따로 생긴 고객을 이 고객으로 합치기">합치기</button>
+    <button class="b" id="merge" title="같은 사람인데 고객이 둘로 따로 생겼을 때 하나로 합치기&#10;누르면 합칠 고객을 고르는 칸이 열립니다.&#10;고른 고객의 메모·이력이 이 고객으로 옮겨지고, 빈 칸은 그 고객 값으로 채우고 특이사항은 이어 붙입니다.&#10;고른 고객은 휴지통으로 갑니다(30일 안에 되살리기).">합치기</button>
     <button class="b danger" id="del" aria-label="고객 삭제">삭제</button>`,
   );
 
@@ -2631,7 +2632,6 @@ async function renderDetail(id: number) {
             .join("")}</span><span class="muted" id="reaction-n">${c.reaction || ""}</span></dd>
           <dt>소통</dt><dd class="inline"><label><input type="checkbox" name="ch_sms" ${c.ch_sms ? "checked" : ""}/> 문자</label>
             <label><input type="checkbox" name="ch_kakao" ${c.ch_kakao ? "checked" : ""}/> 카톡</label></dd>
-          <dt>최종상태</dt><dd id="final">${esc(finalText())}</dd>
           <dt>서류 폴더</dt><dd id="folder-path" title="${esc(c.folder_path)}">${esc(c.folder_path || "아직 없음")}</dd>
         </dl>
         <div class="remark"><label for="remark" class="muted">특이사항</label>
@@ -2692,13 +2692,7 @@ async function renderDetail(id: number) {
       }
       if (key === "status") patch.report_text = ""; // 상태가 바뀌면 전에 직접 고친 보고 문구는 지움
       queue(patch);
-      if (key === "status") {
-        el.setAttribute("style", statusColor(String(val)));
-        const rep = $<HTMLInputElement>('[name="report_text"]');
-        rep.value = "";
-        rep.placeholder = repAuto(String(val));
-        $("#final").textContent = (notes[0] && boardOf(notes[0])?.title) || String(val);
-      }
+      if (key === "status") el.setAttribute("style", statusColor(String(val)));
     });
   });
 
@@ -2805,16 +2799,12 @@ async function renderDetail(id: number) {
       $("[data-nwhere]", sec).textContent = boardOf(n) ? `(${boardOf(n)!.title})` : "";
     }
     $("#title-name").textContent = c.name || "(이름 없음)";
-    $("#final").textContent = finalText();
     await showAuto();
-    const st = $<HTMLSelectElement>('[name="status"]');
-    st.innerHTML = statusOptions(c.status).map((x) => `<option ${x === c.status ? "selected" : ""}>${esc(x)}</option>`).join("");
-    st.setAttribute("style", statusColor(c.status));
-    const sub = $<HTMLInputElement>('[name="sub_status"]');
-    if (document.activeElement !== sub) sub.value = c.sub_status;
-    const rep = $<HTMLInputElement>('[name="report_text"]');
-    if (document.activeElement !== rep) rep.value = c.report_text;
-    rep.placeholder = repAuto(c.status);
+    const st = document.querySelector<HTMLSelectElement>('#top-slot [name="status"]');
+    if (st) {
+      st.innerHTML = statusOptions(c.status).map((x) => `<option ${x === c.status ? "selected" : ""}>${esc(x)}</option>`).join("");
+      st.setAttribute("style", statusColor(c.status));
+    }
   };
 
   /** 메모를 다른 목록(보드 칸)으로 옮김 → 고객 진행 상태도 그 칸으로 */
@@ -2853,18 +2843,24 @@ async function renderDetail(id: number) {
     await askColor();
   };
 
-  /** 한도 안내 문구: 직접 담당 금융사의 한도가 있는 메모만 단추가 보임 */
-  const guideOf = async (sec: HTMLElement) => {
+  /** 피드백 복사 문구 (스티커 메모와 같음, 12-29 숨형: 프로그램 안 스티커에도 똑같이) */
+  const textsOf = async (sec: HTMLElement) => {
     const n = notes.find((x) => x.id === Number(sec.dataset.note));
-    return n ? guideText($<HTMLTextAreaElement>("[data-nbody]", sec).value, n.color, n.created_at, await loadAliases(), await loadFeedbacks()) : "";
+    return n ? feedbackTexts($<HTMLTextAreaElement>("[data-nbody]", sec).value, n.color, n.created_at, await loadAliases(), await loadFeedbacks()) : null;
+  };
+  const showGuide = async (sec: HTMLElement) => {
+    const [t, names] = await Promise.all([textsOf(sec), loadFeedbackNames()]);
+    const btns = $$<HTMLButtonElement>("[data-nfb]", sec);
+    for (const b of btns) {
+      const v = t?.[b.dataset.nfb as FeedbackKey] ?? "";
+      b.textContent = names[b.dataset.nfb as FeedbackKey];
+      b.hidden = !v;
+      b.title = v ? `누르면 복사:\n\n${v}` : ""; // 마우스를 올리면 복사될 문구
+    }
+    $("[data-nfbrow]", sec).hidden = btns.every((b) => b.hidden);
   };
   const showGuides = async () => {
-    for (const sec of $$<HTMLElement>(".dsticky[data-note]", content)) {
-      const g = await guideOf(sec);
-      const btn = $<HTMLButtonElement>("[data-nguide]", sec);
-      btn.hidden = !g;
-      btn.title = g ? `누르면 복사:\n\n${g}` : ""; // 마우스를 올리면 복사될 문구 (12-29 숨형)
-    }
+    for (const sec of $$<HTMLElement>(".dsticky[data-note]", content)) await showGuide(sec);
   };
 
   /** 메모 색과 진행 금융사가 다르면 물어봄 (스티커 메모와 같음, 가장 새 메모만) */
@@ -2961,12 +2957,16 @@ async function renderDetail(id: number) {
         addBox(ta);
       } else if (e.key === "Escape") e.stopPropagation();
     });
-    $("[data-nguide]", sec).addEventListener("click", async () => {
-      const text = await guideOf(sec);
-      if (!text) return;
-      await copyText(text);
-      toast("신조결과 문구를 복사했습니다");
-    });
+    for (const b of $$<HTMLButtonElement>("[data-nfb]", sec)) {
+      b.addEventListener("mouseenter", () => void showGuide(sec)); // 쓰는 중이면 문구가 바뀌었을 수 있음
+      b.addEventListener("click", async () => {
+        const v = (await textsOf(sec))?.[b.dataset.nfb as FeedbackKey];
+        if (!v) return;
+        await copyText(v);
+        toast(`${b.textContent} 문구를 복사했습니다`);
+      });
+    }
+    $("[data-nreview]", sec).addEventListener("click", () => $("#review").click());
     $("[data-nfolder]", sec).addEventListener("click", () => $("#folder").click());
     $("[data-ncolor]", sec).addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -3281,7 +3281,7 @@ async function renderSettings() {
           <h2>피드백 문구</h2>
           ${((t) => FEEDBACKS.map((f) => `<div class="row fb-row"><span class="lbl"><input class="fb-name" data-fbname="${f.key}" value="${esc(fbNames[f.key])}" maxlength="10" title="단추 이름 (기본: ${f.label})" aria-label="${f.label} 단추 이름" /></span><textarea data-fbtpl="${f.key}" rows="${Math.max(3, t[f.key].split("\n").length)}" spellcheck="false">${esc(t[f.key])}</textarea></div>`).join(""))(fbTpls)}
           <div class="row"><span class="lbl"></span><button id="fb-save" class="btn-primary">저장</button><button id="fb-reset" class="mini">처음대로</button><span id="fb-msg" class="muted"></span></div>
-          <details class="more"><summary>자세히</summary><p>스티커 메모 아래 "피드백" 줄의 단추를 누르면 복사되는 문구입니다. 왼쪽 칸은 단추 이름입니다. 직접 담당 금융사 한도 줄이 있는 메모에만 단추가 보입니다. 아래 이름표는 메모에서 읽은 값으로 바뀝니다.</p>
+          <details class="more"><summary>자세히</summary><p>스티커 메모 아래 "피드백" 줄의 단추를 누르면 복사되는 문구입니다. 왼쪽 칸은 단추 이름입니다. 한도 줄이 있는 메모에만 단추가 보입니다(직접·중개·자건 모두, {금융사}는 그 한도 줄의 금융사). 아래 이름표는 메모에서 읽은 값으로 바뀝니다.</p>
           <p>${FEEDBACK_TAGS.map(([k, d]) => `<code>${k}</code> ${esc(d)}`).join("<br>")}</p></details>
         </div>
         <div class="card">
