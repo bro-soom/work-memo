@@ -1,6 +1,7 @@
 /* 바탕화면에 띄우는 스티커 메모 창과 목록 메모 창 */
 import { toggleMark, addBox, setTextKeepCaret } from "./marks";
 import { withRoadAddr, roadAddrFailed } from "./roadaddr";
+import { linkClicks } from "./links";
 import { getCurrentWindow, LogicalSize, LogicalPosition, PhysicalPosition } from "@tauri-apps/api/window";
 import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
@@ -646,6 +647,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
 
   // □ ↔ ▣ : 그 줄을 두 번 누르면 바뀜 (Ctrl+Z로 되돌리기 가능)
   ta.addEventListener("dblclick", () => toggleMark(ta, "dblclick"));
+  linkClicks(ta, toast);
 
   // Ctrl+S: 바로 저장, Ctrl+Enter: □ 넣기/체크, Ctrl+B: 줄 앞에 □ 넣기
   ta.addEventListener("keydown", (e) => {
@@ -1859,6 +1861,7 @@ async function peekView() {
     await syncNote(id);
     notifyChanged("note", id);
   };
+  linkClicks(ta, toast);
   ta.addEventListener("input", () => {
     dirty = true;
     clearTimeout(t);

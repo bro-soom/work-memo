@@ -50,6 +50,7 @@ import { deletePeriod, aliasKey, normLender,
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
 import { guideText } from "./guide";
+import { linkClicks } from "./links";
 import { appVersion, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -2929,6 +2930,7 @@ async function renderDetail(id: number) {
       void fillRoad();
     });
     ta.addEventListener("dblclick", () => toggleMark(ta, "dblclick"));
+    linkClicks(ta, (m) => toast(m, true));
     ta.addEventListener("keydown", (e) => {
       if (e.ctrlKey && e.key === "Enter") {
         e.preventDefault();
