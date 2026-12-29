@@ -496,6 +496,23 @@ fn open_folder(path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 메모 속 인터넷 주소를 기본 브라우저로 엽니다. http·https 주소만 받습니다.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let u = url.trim();
+    let lower = u.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) || u.chars().any(|c| c.is_control() || c.is_whitespace() || c == '"') {
+        return Err("인터넷 주소(http·https)만 열 수 있습니다".into());
+    }
+    #[cfg(windows)]
+    let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", u]).spawn();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(u).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(u).spawn();
+    r.map(|_| ()).map_err(|e| format!("브라우저를 열 수 없습니다: {e}"))
+}
+
 fn migrations() -> Vec<Migration> {
     vec![Migration {
         version: 1,
@@ -691,6 +708,7 @@ pub fn run() {
             folders::default_sort_dirs,
             folder_exists,
             open_folder,
+            open_url,
             open_sticky,
             prepare_spare,
             spare_ready,
