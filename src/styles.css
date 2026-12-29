@@ -1052,4 +1052,9 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .dash .b.xs.p { background: var(--blue-soft); border-color: transparent; color: var(--blue); font-weight: 600; }
 .dash .b.xs.p:hover { background: var(--blue); color: #fff; }
 .dash .chip.dark { background: var(--line-soft); color: var(--ink2); }
-.dash #to-settings { margin-right: 6px; color: var(--muted); font-weight: 400; }
+.dash-2 .bh .b + .b { margin-left: 4px; }
+/* 생일·사후관리 카드: 알약 배경 없이 글자색만 (12-29 숨형) */
+.care .tag, .care .tag.warm, .care .tag.red, .care .prog { background: none; padding: 0; }
+.care .tag { margin-left: 6px; color: var(--muted); font-weight: 400; }
+.care .tag.warm { color: #a96500; font-weight: 600; }
+.care .tag.red { color: #c43c3c; font-weight: 600; }

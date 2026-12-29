@@ -1000,7 +1000,7 @@ async function renderDash() {
         <div class="bh">${foldBtn("report", "아침 보고 · 접수자별")}
           <span class="chip dark">${esc(directNow().map(headName).join("·"))} 직접 진행</span>
           <span class="muted thin">접수자 ${groups.length}명 · 고객 ${targets.length}명${changedN ? ` · 오늘 바뀜 ${changedN}명` : ""}</span>
-          <span class="grow"></span><a href="#" id="to-settings" class="tiny" title="${esc(ruleText)}">보고 문구 설정</a><span class="muted thin">전체 요약 복사</span><button class="b xs" id="copy-all" ${groups.length ? "" : "disabled"}>접수자별</button><button class="b xs p" id="copy-stages" ${groups.length ? "" : "disabled"} title="접수부터 기표예정까지 대출 절차 순서로 복사">절차순</button></div>
+          <span class="grow"></span><button class="b xs" id="to-settings" title="${esc(ruleText)}">보고 문구 설정</button><button class="b xs" id="copy-all" ${groups.length ? "" : "disabled"} title="접수자끼리 묶어서 복사">접수자별 요약 복사</button><button class="b xs p" id="copy-stages" ${groups.length ? "" : "disabled"} title="접수부터 기표예정까지 대출 절차 순서로 복사">전체 요약 복사</button></div>
         ${
           repOpen
             ? `${repGrid("직접", groups)}
@@ -1354,8 +1354,7 @@ async function renderDash() {
       });
     }),
   );
-  $<HTMLAnchorElement>("#to-settings")?.addEventListener("click", (e) => {
-    e.preventDefault();
+  $<HTMLButtonElement>("#to-settings")?.addEventListener("click", () => {
     go({ kind: "settings" });
   });
 
@@ -1387,8 +1386,8 @@ async function renderDash() {
       b.textContent = "복사됨";
       setTimeout(() => (b.textContent = label), 1500);
     });
-  copyBtn("#copy-all", "접수자별", () => summaryText(groups, rules, planDates));
-  copyBtn("#copy-stages", "절차순", () => stageSummaryText(targets, statuses(), rules, planDates));
+  copyBtn("#copy-all", "접수자별 요약 복사", () => summaryText(groups, rules, planDates));
+  copyBtn("#copy-stages", "전체 요약 복사", () => stageSummaryText(targets, statuses(), rules, planDates));
 }
 
 /* ================= 기표일·진행금액 ================= */
