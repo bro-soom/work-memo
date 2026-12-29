@@ -776,11 +776,11 @@ table.st-rows { width: 100%; border-collapse: collapse; align-self: center; font
 .pace-x { position: relative; height: 18px; margin-right: 72px; font-size: 11px; color: var(--muted); }
 .pace-x span { position: absolute; top: 3px; transform: translateX(-50%); white-space: nowrap; }
 .settle-scroll { max-height: 320px; overflow: auto; }
-.settle-t { width: 100%; min-width: 640px; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
-.settle-t th, .settle-t td { padding: 6px 8px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line-soft); }
+.settle-t { width: 100%; min-width: 640px; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.settle-t th, .settle-t td { padding: 1px 8px; line-height: 18px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line-soft); }
 .settle-t :is(th, td):first-child { padding-left: 20px; }
 .settle-t :is(th, td):last-child { padding-right: 20px; }
-.settle-t th { position: sticky; top: 0; z-index: 1; background: #f7f8fa; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom-color: var(--line); }
+.settle-t th { position: sticky; top: 0; z-index: 1; padding-block: 3px; background: #f7f8fa; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom-color: var(--line); }
 .settle-t th button { display: inline-flex; align-items: center; gap: 3px; padding: 0; border: 0; background: none; font: inherit; color: inherit; }
 .settle-t th button:hover, .settle-t th[aria-sort] { color: var(--blue); }
 .settle-t th i { font-style: normal; font-size: 9px; opacity: 0.45; }
