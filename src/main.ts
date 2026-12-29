@@ -24,7 +24,7 @@ import {
 } from "./db";
 import type { Rule } from "./db";
 import type { DealKind } from "./lender";
-import { reportStatus, boardReport, autoReport, planDate, isLate, isReportTarget, groupByPartner, headName, kakaoText, brokerText, summaryText } from "./report";
+import { reportStatus, boardReport, autoReport, planDate, isLate, isReportTarget, groupByPartner, headName, kakaoText, brokerText, summaryText, stageSummaryText } from "./report";
 import {
   statuses,
   statusOptions,
@@ -49,7 +49,8 @@ import { deletePeriod, aliasKey, normLender,
   COLOR_KINDS, colorForKind, colorKind, setColorKind, resetColorKinds, shortLender, autoShort, customShort, setShort, deleteLender, amountNum, customerAmount, deleteAlias, directNow, getDirectPeriods, listAliases, loadAliases, renameLender, saveAlias, setDirect, setPeriodDate, addPeriod } from "./lender";
 import { resetManual, refreshLenders, refreshProofNames, refreshIntroPairs, refreshQuotes } from "./notes-db";
 import { copyText } from "./clip";
-import { guideText } from "./guide";
+import { linkClicks } from "./links";
+import { FEEDBACKS, FEEDBACK_TAGS, guideText, loadFeedbackNames, loadFeedbacks, saveFeedbackNames, saveFeedbacks } from "./guide";
 import { appVersion, checkUpdate, getUpdateToken, setUpdateToken, showUpdateBar } from "./update";
 import {
   listBoards,
@@ -100,7 +101,9 @@ import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, m
 import { PLACE_LABEL, canAutoCreate, createFolder, folderDirs, folderMovesToday, folderProblems, folderRetryDue, locateFolder, setFolderDir, syncFolders, undoFolderMove } from "./folders";
 import type { Place } from "./folders";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
-import { importSmemo, importedCount as smemoImported, pyoDate, scanSmemo, smemoDir, undoSmemo } from "./smemo";
+import { openPrev } from "./note-prev";
+import { fundedDates, fundedDay, fundedRows, fundedShown } from "./funded";
+import { importSmemo, importedCount as smemoImported, scanSmemo, smemoDir, undoSmemo } from "./smemo";
 import type { Plan as SmemoPlan } from "./smemo";
 import { importText, scanText, textImported, undoText } from "./notepad";
 import type { Overlap, TextPlan } from "./notepad";
@@ -242,17 +245,10 @@ function armTwice(btn: HTMLButtonElement, armedText: string): boolean {
   return false;
 }
 
-/** 진행 칸 색: 앞 칸일수록 연한 파랑 → 진한 파랑, 맨 끝(기표 완료)은 초록 */
-function segStyle(i: number, last: number): string {
-  if (i === last) return "--seg:#1f8a5b";
-  const t = last <= 1 ? 1 : i / (last - 1);
-  const mix = (a: number, b: number) => Math.round(a + (b - a) * t);
-  const [r, g, b] = [mix(0xc9, 0x24), mix(0xd6, 0x48), mix(0xf6, 0xb8)];
-  return `--seg:rgb(${r},${g},${b})${t < 0.3 ? ";--seg-ink:#17317f" : ""}`;
-}
-
 /** 월 정산 카드에서 보고 있는 달 (YYYY-MM, 비면 이번 달) */
 let settleMonth = "";
+/** 월 정산 명단(표·날짜별 그래프) 펼침. 평소에는 요약만 (12-29 숨형: 카드가 너무 큼) */
+let settleListOpen = false;
 /** 월 정산 목록 정렬: 제목을 누르면 오름차순 → 내림차순 → 원래대로(기표일순) */
 type SettleKey = "date" | "name" | "kind" | "lender" | "partner" | "intro" | "amt";
 let settleSort: { k: SettleKey; desc: boolean } | null = null;
@@ -426,7 +422,7 @@ async function renderDash() {
   // 자료는 한꺼번에 읽음. 하나씩 기다리면 읽는 횟수만큼 화면이 늦게 뜸 (12-28 숨형)
   const [
     all, rules, foldRaw, colRaw, boards, custBoard, orderRaw, colorsNow, sortRaw, stageHRaw, aliases,
-    noteRows, histRows, doneRows, pyoRows, qRows, acks, ds, docs, fMoves,
+    noteRows, histRows, doneRows, pyoRows, qRows, acks, sentRaw, ds, docs, fMoves,
   ] = await Promise.all([
     allCustomers(),
     listRules(),
@@ -443,12 +439,13 @@ async function renderDash() {
       "SELECT customer_id, body, updated_at FROM notes WHERE customer_id IS NOT NULL ORDER BY board_id IS NULL, id DESC",
     ),
     cachedSelect<{ customer_id: number; d: string }>(
-      "SELECT customer_id, MAX(date) AS d FROM history WHERE date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' AND text NOT LIKE '사후관리%' GROUP BY customer_id",
+      "SELECT customer_id, MAX(date) AS d FROM history WHERE date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' AND text NOT LIKE '사후관리%' AND text NOT LIKE '아침 보고 (%' AND text NOT LIKE '중개 보고 (%' AND text <> '생일 연락' GROUP BY customer_id",
     ),
     getDb().select<{ customer_id: number; text: string; date: string }[]>("SELECT customer_id, text, date FROM history WHERE text LIKE '사후관리%' OR (text = '생일 연락' AND date = $1)", [today()]),
     fundedRows(),
     cachedSelect<{ customer_id: number; lender: string; limit_amt: string }>("SELECT customer_id, lender, limit_amt FROM quotes ORDER BY id"),
     colorAcks(),
+    getSetting("report_sent"),
     docSettings(),
     docLists(),
     folderMovesToday(),
@@ -490,7 +487,7 @@ async function renderDash() {
   const month = now.slice(0, 7);
   // 기표일: 접수 이력 '기표' 줄 → 내 메모 상태의 "18(금) 기표" → 기표로 바뀐 날
   const gpDate = fundedDates(all, pyoRows);
-  const gpOf = (c: Customer) => fundedOf(c, gpDate) || (c.changed_at || c.updated_at || "").slice(0, 10);
+  const gpOf = (c: Customer) => fundedDay(c, gpDate);
   // 진행 중 = 맨 끝 칸 앞까지. 기표 완료(맨 끝 칸)는 이번 달 것만 보여 줌.
   // 이번 달인지는 월 정산과 똑같이 기표일로 (칸을 옮긴 날이 아님, 12-28 숨형)
   const staged = all
@@ -533,19 +530,28 @@ async function renderDash() {
   const ruleText =
     statuses()
       .filter((s) => boardReport(s, rules) !== s)
-      .map((s) => `<b>${esc(s)}</b> → ${esc(boardReport(s, rules))}`)
+      .map((s) => `${s} → ${boardReport(s, rules)}`)
       .join(", ") || "칸 이름 그대로";
 
   // 아침 보고·중개 보고 카드: 접수자마다 한 장. 왼쪽→오른쪽으로 차례로 놓고, 각 줄은 위에서 아래로 빈틈없이
   // 자서·기표 예정일이 지났는데 아직 그 칸에 있는 고객: 날짜를 빨갛게 (12-28 숨형). 복사하는 글은 그대로
   const lateC = (c: Customer) => !c.report_text.trim() && isLate(planDates.get(c.id) ?? "", now);
   const repText = (kind: DealKind, cs: Customer[]) => (kind === "직접" ? kakaoText(cs, rules, planDates) : brokerText(cs, rules, planDates));
+  // 오늘 카톡 복사한 접수자와 시각 (12-29 숨형). 하루가 지나면 비움
+  let sent: Record<string, string> = {};
+  try {
+    const s = JSON.parse(sentRaw || "{}") as { date?: string; at?: Record<string, string> };
+    if (s.date === now) sent = s.at ?? {};
+  } catch {
+    /* 깨졌으면 아직 안 보낸 것으로 */
+  }
+  const sentTag = (key: string) => (sent[key] ? `<span class="muted thin rg-sent" title="오늘 ${sent[key]}에 카톡 복사함">보냄 ${sent[key]}</span>` : "");
   const repGrid = (kind: DealKind, gs: [string, Customer[]][]) => {
     const card = ([w, cs]: [string, Customer[]]) => {
       const key = `${kind}|${w}`;
       const open = reportOpenCard.has(key);
       return `<div class="rg ${open ? "open" : ""}">
-              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b><span class="muted thin">${cs.length}</span>${cs.some(lateC) ? `<span class="late-tag">날짜 지남 ${cs.filter(lateC).length}</span>` : ""}
+              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b>${sentTag(key)}<span class="muted thin">${cs.length}</span>${cs.some(lateC) ? `<span class="late-tag">날짜 지남 ${cs.filter(lateC).length}</span>` : ""}
                 <button class="b xs" data-rtoggle="${esc(key)}" title="보낼 카톡 문구 보기" aria-expanded="${open}"><span class="chev sm${open ? " on" : ""}" aria-hidden="true"></span></button>
                 <button class="b xs p" data-rcopy="${esc(key)}">카톡 복사</button></div>
               ${cs
@@ -594,6 +600,11 @@ async function renderDash() {
     [e.date === now ? "오늘" : e.date === tomorrow ? "내일" : dayLabel(e.date).replace("일(", "("), e.time.replace(":", ""), e.trip ? "출" : ""].filter(Boolean).join(" ");
   const evTag = (e: SchedEvent) =>
     `<span class="evt ${e.kind === "기표" ? "gp" : "js"}${e.date === now ? " now" : ""}" title="${esc(e.raw)}">${e.kind} ${esc(whenText(e))}</span>`;
+  // 자서·기표 예정 칸에서 날짜가 지난 고객: 보드·아침 보고와 같은 기준 (12-29 숨형)
+  const lateTag = (c: Customer) => {
+    const d = planDates.get(c.id) ?? "";
+    return isLate(d, now) ? `<span class="evt past" title="예정일 지남">${/자서/.test(c.status) ? "자서" : "기표"} ${mdLabel(d)}</span>` : "";
+  };
   const stagedIds = new Set(staged.map((x) => x.c.id));
   // 진행 중 칸에 없는 고객의 일정(상담·보류 등)은 아래 한 줄로
   const otherEv = events.filter((e) => !stagedIds.has(e.c.id));
@@ -714,8 +725,8 @@ async function renderDash() {
   const smOwnBnk = smOwnL.filter((c) => kindOf(c) === "직접").length;
   const smOwn = { n: smOwnL.length, sum: smOwnL.reduce((t, c) => t + amtOf(c), 0) };
   const smOwnOnly = smOwnL.filter((c) => kindOf(c) !== "직접").reduce((t, c) => t + amtOf(c), 0);
-  const kindRow = (k: string, v: { n: number; sum: number }, tip = "") =>
-    `<tr${tip ? ` title="${tip}"` : ""}><td>${dealTag(k)}</td><td class="r">${v.n}건</td><td class="r amt">${v.sum ? eok(v.sum) : "0"}</td></tr>`;
+  const kindItem = (k: string, v: { n: number; sum: number }, tip = "") =>
+    `<span${tip ? ` title="${tip}"` : ""}>${dealTag(k)}<b>${v.sum ? eok(v.sum) : "0"}</b> ${v.n}건</span>`;
   const byLender = new Map<string, { n: number; sum: number }>();
   for (const c of smShown) {
     const k = normLender(c.lender, aliases) || "금융사 없음";
@@ -814,26 +825,32 @@ async function renderDash() {
               .join("")}${mismatches.length > 30 ? `<div class="muted">… 외 ${mismatches.length - 30}건</div>` : ""}</div></section>`
           : ""
       }
-      <section class="box stages-box"><div class="bh">${foldBtn("stages", "진행 중 고객 · 일정")} <span class="muted thin">${active}명${
-            todayGp || todayJs ? ` · <b class="ink">오늘 ${[todayGp ? `기표 ${todayGp}` : "", todayJs ? `자서 ${todayJs}` : ""].filter(Boolean).join(" · ")}</b>` : ""
-          } · 7일 안 일정 ${events.length}건 · ${SD.length ? `${esc(SD[LAST].name)}는 이번 달만` : "진행 보드에 칸(목록)이 없습니다"}</span>
+      <section class="box stages-box"><div class="bh">${foldBtn("stages", "진행 중 고객 · 일정")} <span class="muted thin">${
+            SD.length
+              ? [`${active}명${activeSum ? ` ${eok(activeSum)}` : ""}`, todayGp || todayJs ? `<b class="ink">오늘 ${[todayGp ? `기표 ${todayGp}` : "", todayJs ? `자서 ${todayJs}` : ""].filter(Boolean).join(" · ")}</b>` : "", `7일 안 일정 ${events.length}건`].filter(Boolean).join(" · ")
+              : "진행 보드에 칸(목록)이 없습니다"
+          }</span>
           <button class="b dash-sort" id="dash-sort" title="칸 안 순서: 최종 날짜(기표 완료는 기표일, 그 외는 메모 이력의 마지막 날짜)">${dashAsc ? "날짜 ↑ 오래된 순" : "날짜 ↓ 최근 순"}</button></div>
           ${isOpen("stages") ? `<div class="stages" style="grid-template-columns:${colTpl(stageCols)}${stageH ? `;--stage-h:${stageH}px` : ""}">${stages
             .map(
-              (g, i) => `<div class="stage" data-stage="${SD[i].id}" style="${segStyle(i, LAST)}">${i < LAST ? `<span class="stage-rz" data-rz="${i}" title="끌어서 칸 너비 조절 · 두 번 누르면 같은 너비로"></span>` : ""}<div class="stage-h"><span class="stage-no">${i + 1}</span><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
-              <div class="stage-sum"><span>${i === LAST ? "기표" : "진행"}</span><b>${((n) => (n ? eok(n) : "—"))(g.list.reduce((t, c) => t + amtOf(c), 0))}</b></div>
+              (g, i) => `<div class="stage" data-stage="${SD[i].id}">${i < LAST ? `<span class="stage-rz" data-rz="${i}" title="끌어서 칸 너비 조절 · 두 번 누르면 같은 너비로"></span>` : ""}<div class="stage-h"${i === LAST ? ` title="기표일이 이번 달인 고객만"` : ""}><b>${g.label}</b><span class="stage-n">${g.list.length}</span></div>
+              <div class="stage-sum"><b>${((n) => (n ? eok(n) : "—"))(g.list.reduce((t, c) => t + amtOf(c), 0))}</b></div>
               <div class="stage-body">${
                 g.list.length
                   ? g.list
                       .map((c) => {
-                        // 상태 글이 칸 이름과 같으면 뺌(겹치는 정보). 기표 완료 칸은 이름 옆에 기표일이 있으니 늘 뺌
+                        // 상태 글이 칸 이름과 같으면 뺌(겹치는 정보). 기표 완료 칸은 늘 뺌
                         const same = c.sub_status.replace(/\s/g, "") === g.label.replace(/\s/g, "");
-                        const sub = [c.wrapper || c.referrer, i === LAST || same ? "" : c.sub_status].filter(Boolean).join(" · ");
+                        const sub = [c.partner || c.wrapper || c.referrer, i === LAST || same ? "" : c.sub_status].filter(Boolean).join(" · ");
                         const ev = evOf.get(c.id) ?? [];
-                        // 기표 완료 칸은 이름 옆 기표일, 그 외는 아랫줄 앞에 최종 날짜(정렬 기준)
-                        const fd = i === LAST ? "" : finalOf(c, false);
-                        const l2 = [fd ? `<span class="fd">${Number(fd.slice(5, 7))}.${Number(fd.slice(8, 10))}</span>` : "", esc(sub)].filter(Boolean).join(" ");
-                        return `<a href="#" draggable="false" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${i === LAST && gpOf(c) ? `<span class="gpd">${esc(mdLabel(gpOf(c))).replace(/\(.\)$/, "<i>$&</i>")}</span>` : ""}${ev.map(evTag).join("")}${kindOf(c) === "중개" ? dealTag("중개", c.lender, shortLender(normLender(c.lender, aliases))) : ""}${isOwn(noteColors.get(c.id)) ? dealTag("자건", c.lender, kindOf(c) === "직접" ? "" : shortLender(normLender(c.lender, aliases))) : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${l2}</span></a>`;
+                        // 모든 칸이 같은 두 줄 (12-29 숨형): 이름 [중개/자건] 금액 / 날짜 접수자. 직접은 너무 많아 표시 안 함. 날짜 = 정렬 기준(기표 완료 칸은 기표일)
+                        const fd = finalOf(c, i === LAST);
+                        const kind = kindOf(c);
+                        const own = isOwn(noteColors.get(c.id));
+                        const lender = shortLender(normLender(c.lender, aliases));
+                        // 일정 꼬리표는 아랫줄 오른쪽 → 일정이 있어도 두 줄 그대로
+                        const l2 = [fd ? `<span class="fd">${Number(fd.slice(5, 7))}.${Number(fd.slice(8, 10))}</span>` : "", `<span class="who">${esc(sub)}</span>`, i < LAST ? lateTag(c) : "", ...ev.map(evTag)].join("");
+                        return `<a href="#" draggable="false" class="sit-row${ev.some((e) => e.date === now) ? " today" : ""}" data-open="${c.id}" title="${esc(sub)}"><span class="l1"><span class="nm"><b>${esc(c.name)}</b>${own ? dealTag("자건", c.lender, kind === "직접" ? "" : lender) : kind === "중개" ? dealTag("중개", c.lender, lender) : ""}</span>${amtOf(c) ? `<span class="amt">${won(amtOf(c))}</span>` : ""}</span><span class="l2 muted">${l2}</span></a>`;
                       })
                       .join("")
                   : `<div class="empty small">없음</div>`
@@ -846,22 +863,42 @@ async function renderDash() {
                   .join("")}</div>`
               : ""
           }` : ""}</section>
-      <section class="box"><div class="bh">${foldBtn("settle", "월 정산 · 기표 금액")} <span class="muted thin">단위 만원 · 진행 중 합계 ${eok(activeSum)}</span>
-        <span class="settle-nav"><button class="b" data-sm="-1" aria-label="이전 달">‹</button><b>${Number(sm.slice(0, 4))}년 ${Number(sm.slice(5))}월</b><button class="b" data-sm="1" aria-label="다음 달"${future ? " disabled" : ""}>›</button></span></div>
+      <section class="box"><div class="bh">${foldBtn("settle", "월 정산")} 
+        <span class="settle-nav">${isOpen("settle") ? `<button class="b xs" id="settle-list" aria-expanded="${settleListOpen}">${settleListOpen ? "명단 접기" : `명단 ${smShown.length + (future ? 0 : planned.length)}건`}</button>` : ""}<button class="b" data-sm="-1" aria-label="이전 달">‹</button><b>${Number(sm.slice(0, 4))}년 ${Number(sm.slice(5))}월</b><button class="b" data-sm="1" aria-label="다음 달"${future ? " disabled" : ""}>›</button></span></div>
         ${
           isOpen("settle")
             ? `<div class="settle">
-          <div class="settle-left">
-            <div class="st-total">
-              <small>${Number(sm.slice(5))}월 기표 ${future ? "예정 " : ""}금액</small>
-              <div class="st-sum"><b>${eok(future ? planSum : smSum)}</b><span>${smShown.length}건${future && planNoAmt ? ` (금액 없음 ${planNoAmt})` : ""}</span></div>
-              <div class="st-split" aria-hidden="true">${[["d", smDirect.sum], ["j", smBroker.sum], ["z", smOwnOnly]].map(([k, v]) => (v ? `<i class="${k}" style="flex:${v}"></i>` : "")).join("")}</div>
-              <table class="st-kinds"><tbody>${kindRow("직접", smDirect)}${kindRow("중개", smBroker)}${
-                smOwn.n ? kindRow("자건", smOwn, "자건·반자건은 중개에 넣지 않습니다. 직접 담당 건은 직접에도 들어 있습니다") : ""
-              }</tbody></table>
-              ${smOwnBnk ? `<div class="st-note">자건 ${smOwnBnk}건은 직접에 포함</div>` : ""}
-            </div>
+          <div class="st-total">
+            <div class="st-sum"><b>${eok(future ? planSum : smSum)}</b><span>${smShown.length}건${future ? " 예정" : ""}${future && planNoAmt ? ` (금액 없음 ${planNoAmt})` : ""}</span></div>
+            <div class="st-split" aria-hidden="true">${[["d", smDirect.sum], ["j", smBroker.sum], ["z", smOwnOnly]].map(([k, v]) => (v ? `<i class="${k}" style="flex:${v}"></i>` : "")).join("")}</div>
+            <div class="st-kinds">${kindItem("직접", smDirect)}${kindItem("중개", smBroker)}${
+              smOwn.n ? kindItem("자건", smOwn, `자건·반자건은 중개에 넣지 않습니다${smOwnBnk ? `. ${smOwnBnk}건은 직접에도 들어 있습니다` : ""}`) : ""
+            }</div>
             ${
+              planned.length && !future
+                ? `<div class="st-plan">예정 ${planned.length}건 ${planSum ? eok(planSum) : "0"}${planNoAmt ? ` (금액 없음 ${planNoAmt})` : ""} <span aria-hidden="true">→</span> 마감 예상 <b>${eok(smSum + planSum)}</b> ${smList.length + planned.length}건</div>`
+                : ""
+            }
+          </div>
+          <table class="st-rows"><tbody>${byMonth
+            .slice(1)
+            .map((b, i) => {
+              const plan = b.m > month; // 다음 달 미리 보기는 예정 금액만
+              const live = b.m === month; // 아직 안 끝난 달은 지난달 같은 날까지와 비교
+              const prev = live ? byMonth[i].cum[Number(now.slice(8, 10))] : byMonth[i].sum;
+              const bar = (n: number, cls: string, tip = "") => (n ? `<i${cls ? ` class="${cls}"` : ""}${tip ? ` title="${tip}"` : ""} style="width:${((n / maxM) * 100).toFixed(1)}%"></i>` : "");
+              return `<tr${b.m === sm ? ` class="on"` : ""}><td>${mon(b.m)}</td><td class="bar"><div>${plan ? "" : bar(b.sum, "")}${bar(planOf(b.m), "mplan", `기표 예정 ${eok(planSum)}`)}</div></td><td class="r amt">${eok(plan ? planSum : b.sum)}</td><td class="r">${plan ? planned.length : b.n}건</td><td class="r muted">${plan ? "예정" : `<span title="${live ? "지난달 같은 날까지와 비교" : "전달과 비교"}">${signed(b.sum - prev)}</span>`}</td></tr>`;
+            })
+            .join("")}</tbody></table>
+          <div class="st-lenders"><table class="st-rows"><tbody>${lenderRows
+            .map(
+              ([l, v]) =>
+                `<tr><td>${esc(shortLender(l))}</td><td class="bar"><div>${v.sum ? `<i style="width:${Math.max(1, Math.round((v.sum / lenderRows[0][1].sum) * 100))}%"></i>` : ""}</div></td><td class="r amt">${v.sum ? eok(v.sum) : "—"}</td><td class="r">${v.n}건</td></tr>`,
+            )
+            .join("")}</tbody></table></div>
+        </div>${
+          settleListOpen
+            ? `<div class="settle-more${future ? " one" : ""}">${
               future
                 ? ""
                 : `<div class="pace" role="img" aria-label="${paceDay}일까지 쌓인 기표 금액. ${mon(paceP.m)} ${eok(paceP.cum[paceDay])}, ${mon(sm)} ${eok(paceC.cum[paceDay])}">
@@ -875,33 +912,7 @@ async function renderDash() {
               <div class="pace-x">${[1, 10, 20, 30].map((d) => `<span style="left:${px(d)}%">${d}일</span>`).join("")}</div>
             </div>`
             }
-            ${
-              planned.length && !future
-                ? `<div class="st-plan"><div><span>이번 달 기표 예정</span><b>${planSum ? eok(planSum) : "0"}</b><span>${planned.length}건${planNoAmt ? ` (금액 없음 ${planNoAmt})` : ""}</span></div><div><span>마감 예상</span><b>${eok(smSum + planSum)}</b><span>${smList.length + planned.length}건</span></div></div>`
-                : ""
-            }
-            <div class="mrows">${byMonth
-              .slice(1)
-              .map((b, i) => {
-                if (b.m > month)
-                  return `<div class="mrow on"><div><span class="mn">${mon(b.m)}</span><b>${eok(planSum)}</b><span>${planned.length}건</span><span class="md">예정</span></div><div class="mbar">${planSum ? `<i class="mplan" style="width:${((planSum / maxM) * 100).toFixed(1)}%"></i>` : ""}</div></div>`;
-                const live = b.m === month; // 아직 안 끝난 달은 지난달 같은 날까지와 비교
-                const prev = live ? byMonth[i].cum[Number(now.slice(8, 10))] : byMonth[i].sum;
-                return `<div class="mrow${b.m === sm ? " on" : ""}"><div><span class="mn">${mon(b.m)}</span><b>${eok(b.sum)}</b><span>${b.n}건</span><span class="md">${live ? "전달 같은 날보다" : "전달보다"} ${signed(b.sum - prev)}</span></div><div class="mbar"><i style="width:${((b.sum / maxM) * 100).toFixed(1)}%"></i>${planOf(b.m) ? `<i class="mplan" title="기표 예정 ${eok(planSum)}" style="width:${((planOf(b.m) / maxM) * 100).toFixed(1)}%"></i>` : ""}</div></div>`;
-              })
-              .join("")}</div>
-            ${
-              lenderRows.length
-                ? `<table class="st-lenders"><tbody>${lenderRows
-                    .map(
-                      ([l, v]) =>
-                        `<tr><td class="ln">${esc(l)}</td><td class="lb"><i style="width:${lenderRows[0][1].sum ? Math.max(v.sum ? 1 : 0, Math.round((v.sum / lenderRows[0][1].sum) * 100)) : 0}%"></i></td><td class="r">${v.n}건</td><td class="r amt">${v.sum ? won(v.sum) : "—"}</td></tr>`,
-                    )
-                    .join("")}</tbody></table>`
-                : ""
-            }
-          </div>
-          <div class="settle-right"><div class="settle-scroll">
+          <div class="settle-scroll">
             <table class="settle-t"><colgroup><col style="width:128px"><col style="width:13%"><col style="width:94px"><col style="width:20%"><col><col><col style="width:96px"></colgroup><thead><tr>${settleTh("date", "기표일")}${settleTh("name", "고객")}${settleTh("kind", "구분")}${settleTh("lender", "금융사")}${settleTh("partner", "접수자")}${settleTh("intro", "소개자")}${settleTh("amt", "기표 금액", "r")}</tr></thead><tbody>${
               smList.length
                 ? smList
@@ -921,7 +932,9 @@ async function renderDash() {
                     .join("")}</tbody><tbody class="sum plan"><tr><td colspan="6">${future ? `예정 합계 ${planned.length}건` : `마감 예상 ${smList.length + planned.length}건 <span class="muted thin">예정 ${planned.length}건 ${won(planSum)} 포함</span>`}</td><td class="r">${won(smSum + planSum)}</td></tr></tbody>`
                 : ""
             }</table>
-          </div></div></div>`
+          </div></div>`
+            : ""
+        }`
             : ""
         }</section>
       <div class="care-row">
@@ -936,7 +949,7 @@ async function renderDash() {
                 .sort((a, b) => Number(bdayDone(a)) - Number(bdayDone(b)))
                 .map((c) => careRow(`b:${c.id}`, c, `<span class="tag">${esc([kindOf(c) === "중개" ? "중개" : "", c.lender].filter(Boolean).join(" · ") || "고객")}</span>`, esc(c.phone), bdayDone(c), true))
                 .join("")}</table>`
-            : `<div class="empty small" style="padding:8px">오늘 생일인 고객이 없습니다</div>`
+            : ""
         }
       </section>
       <section class="box care after"><div class="bh">${foldBtn("after", "사후관리")} <span class="muted thin">${afterN}건</span>${
@@ -987,7 +1000,24 @@ async function renderDash() {
                       .join("")}</table>`
                   : ""
               }`
-            : `<div class="empty small" style="padding:8px">지금 연락할 사후관리 고객이 없습니다</div>`
+            : ""
+        }
+      </section>
+      </div>
+      <div class="dash-2">
+        <section class="box">
+        <div class="bh">${foldBtn("report", "아침 보고 · 접수자별")}
+          <span class="chip dark">${esc(directNow().map(headName).join("·"))} 직접 진행</span>
+          <span class="muted thin">접수자 ${groups.length}명 · 고객 ${targets.length}명${changedN ? ` · 오늘 바뀜 ${changedN}명` : ""}</span>
+          <span class="grow"></span><a href="#" id="to-settings" class="tiny" title="${esc(ruleText)}">보고 문구 설정</a><span class="muted thin">전체 요약 복사</span><button class="b xs" id="copy-all" ${groups.length ? "" : "disabled"}>접수자별</button><button class="b xs p" id="copy-stages" ${groups.length ? "" : "disabled"} title="접수부터 기표예정까지 대출 절차 순서로 복사">절차순</button></div>
+        ${
+          repOpen
+            ? `${repGrid("직접", groups)}
+          <div class="broker"><div class="broker-h"><b>중개 보고 · 접수자별</b>
+            <span class="muted thin">접수자 ${brokerGroups.length}명 · 고객 ${brokerGroups.reduce((n, [, cs]) => n + cs.length, 0)}명</span></div>
+          ${repGrid("중개", brokerGroups)}</div>
+`
+            : ""
         }
       </section>
       </div>
@@ -995,7 +1025,7 @@ async function renderDash() {
           <span class="muted thin">${ds.on ? `오늘 옮긴 서류 ${docs.moved.length}개 · 확인 필요 ${docs.pending.length}개` : "꺼짐"}${fMoves.length ? ` · 옮긴 폴더 ${fMoves.length}개` : ""}${fBad.length ? ` · <b class="bad">못 옮긴 폴더 ${fBad.length}개</b>` : ""}</span><span class="grow"></span>
           ${ds.on ? `<button class="b xs" id="doc-open">다운로드 폴더 열기</button>` : `<button class="b xs p" id="doc-on">켜기</button>`}</div>
         ${
-          isOpen("docs") && (ds.on || docs.pending.length || fMoves.length || fBad.length)
+          isOpen("docs") && (docs.moved.length || docs.pending.length || fMoves.length || fBad.length)
             ? `<div class="files"><div><div class="sub-h">오늘 옮긴 서류</div>${
                 docs.moved.length
                   ? docs.moved
@@ -1032,25 +1062,6 @@ async function renderDash() {
             : ""
         }
       </section>
-      <div class="dash-2">
-        <section class="box">
-        <div class="bh">${foldBtn("report", "아침 보고 · 접수자별")}
-          <span class="chip dark">${esc(directNow().map(headName).join("·"))} 직접 진행</span>
-          <span class="muted thin">접수자 ${groups.length}명 · 고객 ${targets.length}명 · 오늘 바뀜 ${changedN}명</span>
-          <span class="grow"></span><button class="b xs" id="copy-all" ${groups.length ? "" : "disabled"}>전체 요약 복사</button></div>
-        ${
-          repOpen
-            ? `${repGrid("직접", groups)}
-          <div class="broker"><div class="broker-h"><b>중개 보고 · 접수자별</b><span class="chip j-chip">중개</span>
-            <span class="muted thin">접수자 ${brokerGroups.length}명 · 고객 ${brokerGroups.reduce((n, [, cs]) => n + cs.length, 0)}명</span></div>
-          ${repGrid("중개", brokerGroups)}</div>
-          <div class="rep-foot"><span class="muted tiny">보고 문구: ${ruleText} · <a href="#" id="to-settings">문구 설정</a></span>
-            <span class="grow"></span><span id="copy-msg" class="saved"></span></div>
-        </div>`
-            : ""
-        }
-      </section>
-      </div>
     </div>`;
 
   const content = $("#content");
@@ -1130,6 +1141,10 @@ async function renderDash() {
       $<HTMLButtonElement>(`[data-ssort="${k}"]`, content)?.focus({ preventScroll: true });
     }),
   );
+  $<HTMLButtonElement>("#settle-list", content)?.addEventListener("click", () => {
+    settleListOpen = !settleListOpen;
+    renderDash();
+  });
   $$<HTMLButtonElement>("[data-sm]", content).forEach((b) =>
     b.addEventListener("click", () => {
       settleMonth = addMonths((settleMonth || today().slice(0, 7)) + "-01", Number(b.dataset.sm)).slice(0, 7);
@@ -1208,6 +1223,14 @@ async function renderDash() {
       await copyText(repText(kind, g[1]));
       for (const c of g[1])
         await addHistoryOnce(c.id, now, kind === "직접" ? `아침 보고 (${g[0]}): ${reportStatus(c, rules, planDates)}` : `중개 보고 (${g[0]}): ${reportStatus(c, rules, planDates)}${c.lender ? ` (${headName(c.lender)})` : ""}`);
+      // 다시 그리지 않고 이 카드에만 "보냄 09:10"을 붙임
+      const key = b.dataset.rcopy!;
+      const t = new Date();
+      sent[key] = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+      await setSetting("report_sent", JSON.stringify({ date: now, at: sent }));
+      const head = b.closest(".rg-h")!;
+      head.querySelector(".rg-sent")?.remove();
+      head.querySelector("b")!.insertAdjacentHTML("afterend", sentTag(key));
       b.textContent = "복사됨";
       setTimeout(() => (b.textContent = "카톡 복사"), 1500);
     }),
@@ -1306,8 +1329,15 @@ async function renderDash() {
     renderDash();
   });
   $<HTMLButtonElement>("#hol-phones")?.addEventListener("click", async (e) => {
-    await copyText(executed.map((c) => c.phone).filter(Boolean).join("\n"));
-    (e.currentTarget as HTMLButtonElement).textContent = "복사됨";
+    const b = e.currentTarget as HTMLButtonElement;
+    // 같은 번호는 한 번만 (12-29 숨형). 적은 모양이 달라도 숫자가 같으면 같은 번호
+    const phones = new Map<string, string>();
+    for (const c of executed) {
+      const k = c.phone.replace(/\D/g, "");
+      if (k && !phones.has(k)) phones.set(k, c.phone);
+    }
+    await copyText([...phones.values()].join("\n"));
+    b.textContent = `${phones.size}개 복사됨`;
   });
   // 받은 서류
   $<HTMLButtonElement>("#doc-on")?.addEventListener("click", async () => {
@@ -1373,36 +1403,19 @@ async function renderDash() {
       renderDash();
     });
   });
-  $<HTMLButtonElement>("#copy-all")?.addEventListener("click", async () => {
-    await copyText(summaryText(groups, rules, planDates));
-    $("#copy-msg").textContent = "복사됨";
-  });
+  // 전체 요약: 접수자별 / 대출 절차 순 (12-29 숨형). 절차 순서 = 진행 칸 순서
+  const copyBtn = (sel: string, label: string, text: () => string) =>
+    $<HTMLButtonElement>(sel, content)?.addEventListener("click", async (e) => {
+      const b = e.currentTarget as HTMLButtonElement;
+      await copyText(text());
+      b.textContent = "복사됨";
+      setTimeout(() => (b.textContent = label), 1500);
+    });
+  copyBtn("#copy-all", "접수자별", () => summaryText(groups, rules, planDates));
+  copyBtn("#copy-stages", "절차순", () => stageSummaryText(targets, statuses(), rules, planDates));
 }
 
-/* ================= 기표일·진행금액 ================= */
 
-/** 고객별 기표일: 직접 적은 날 → 접수 이력 '기표' 단계의 날짜.
- *  "26.12.02 접수> … > 18(금) 기표"는 줄 맨 앞 접수일이 아니라 기표 단계의 날짜(12-18)가 기표일 */
-type FundedRow = { customer_id: number; date: string; text: string };
-const fundedRows = () =>
-  cachedSelect<FundedRow>(
-    "SELECT customer_id, date, text FROM history WHERE text LIKE '%기표%' AND text NOT LIKE '%예정%' AND text NOT LIKE '아침 보고%' AND text NOT LIKE '중개 보고%' AND text NOT LIKE '사후관리%'",
-  );
-function fundedDates(list: Customer[], rows: FundedRow[]): Map<number, string> {
-  const m = new Map<number, string>();
-  for (const r of rows) {
-    const d = pyoDate(r);
-    if (d && d > (m.get(r.customer_id) ?? "")) m.set(r.customer_id, d);
-  }
-  for (const c of list) if (c.funded_at) m.set(c.id, c.funded_at);
-  return m;
-}
-/** 기표일 하나. 이력에 없으면 내 메모 상태의 "18(금) 기표"에서 */
-const fundedOf = (c: Customer, dates: Map<number, string>): string =>
-  dates.get(c.id) || parseSchedule(c.sub_status || "", baseOf(c.changed_at || c.updated_at)).find((e) => e.kind === "기표")?.date || "";
-/** 화면에 보일 기표일. 기표 완료인데 메모에 날짜가 없으면 완료로 바뀐 날 */
-const fundedShown = (c: Customer, dates: Map<number, string>): string =>
-  fundedOf(c, dates) || (isDone(c.status) ? (c.changed_at || "").slice(0, 10) : "");
 
 /* ================= 고객 목록 ================= */
 
@@ -2578,9 +2591,9 @@ async function renderDetail(id: number) {
     const rec = i === 0 ? recs[0] : "같은 고객으로 묶임 (이름·전화번호 일치)";
     return `<section class="dsticky" data-note="${n.id}" style="--bar:${col.bar};--body:${col.body}" aria-label="${esc(who)} 스티커 메모">
       <div class="dbar"><b class="who">${esc(who)} <span data-nwhere>${board ? `(${esc(board.title)})` : ""}</span></b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
-        <button data-nnew title="새 메모">＋</button><button data-nfolder title="고객 서류 폴더 열기">폴더</button><button data-ncolor title="메모 색 바꾸기">색</button><button data-ndel title="이 메모 삭제">삭제</button></div>
+        <button data-nnew title="새 메모">＋</button><button data-nfolder title="고객 서류 폴더 열기">폴더</button><button data-ncolor title="메모 색 바꾸기">색</button><button data-nprev title="이 메모의 이전 내용 보기·되살리기">이전</button><button data-ndel title="이 메모 삭제">삭제</button></div>
       <textarea data-nbody spellcheck="false" style="${memoFont}">${esc(n.body)}</textarea>
-      <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span><button class="guide" data-nguide title="직접 건의 한도 안내 문구 복사" hidden>한도 안내 복사</button></div>
+      <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span><button class="guide" data-nguide title="신용조회 결과(한도 안내) 문구 복사" hidden>신조결과</button></div>
     </section>`;
   };
 
@@ -2844,10 +2857,15 @@ async function renderDetail(id: number) {
   /** 한도 안내 문구: 직접 담당 금융사의 한도가 있는 메모만 단추가 보임 */
   const guideOf = async (sec: HTMLElement) => {
     const n = notes.find((x) => x.id === Number(sec.dataset.note));
-    return n ? guideText($<HTMLTextAreaElement>("[data-nbody]", sec).value, n.color, n.created_at, await loadAliases()) : "";
+    return n ? guideText($<HTMLTextAreaElement>("[data-nbody]", sec).value, n.color, n.created_at, await loadAliases(), await loadFeedbacks()) : "";
   };
   const showGuides = async () => {
-    for (const sec of $$<HTMLElement>(".dsticky[data-note]", content)) $<HTMLButtonElement>("[data-nguide]", sec).hidden = !(await guideOf(sec));
+    for (const sec of $$<HTMLElement>(".dsticky[data-note]", content)) {
+      const g = await guideOf(sec);
+      const btn = $<HTMLButtonElement>("[data-nguide]", sec);
+      btn.hidden = !g;
+      btn.title = g ? `누르면 복사:\n\n${g}` : ""; // 마우스를 올리면 복사될 문구 (12-29 숨형)
+    }
   };
 
   /** 메모 색과 진행 금융사가 다르면 물어봄 (스티커 메모와 같음, 가장 새 메모만) */
@@ -2929,6 +2947,7 @@ async function renderDetail(id: number) {
       void fillRoad();
     });
     ta.addEventListener("dblclick", () => toggleMark(ta, "dblclick"));
+    linkClicks(ta, (m) => toast(m, true));
     ta.addEventListener("keydown", (e) => {
       if (e.ctrlKey && e.key === "Enter") {
         e.preventDefault();
@@ -2947,7 +2966,7 @@ async function renderDetail(id: number) {
       const text = await guideOf(sec);
       if (!text) return;
       await copyText(text);
-      toast("한도 안내 문구를 복사했습니다");
+      toast("신조결과 문구를 복사했습니다");
     });
     $("[data-nfolder]", sec).addEventListener("click", () => $("#folder").click());
     $("[data-ncolor]", sec).addEventListener("click", async (e) => {
@@ -2965,6 +2984,16 @@ async function renderDetail(id: number) {
       const made = await createNote({ board_id: n?.board_id, color: n?.color });
       notifyChanged("all");
       await openNoteWindow(made);
+    });
+    $("[data-nprev]", sec).addEventListener("click", async () => {
+      await save();
+      await openPrev(sec, nid, ta.value, async (body) => {
+        setTextKeepCaret(ta, body);
+        fixedBody = body; // 되살린 옛 날짜 줄은 고치지 않음
+        dirtyNotes.add(nid);
+        await save();
+        toast("이전 내용으로 되살렸습니다");
+      });
     });
     $("[data-ndel]", sec).addEventListener("click", () =>
       askBar(sec, "s-del-ask", "이 메모를 지울까요? 휴지통에 30일 보관됩니다.\n(고객 정보는 고객 목록에 남습니다)", "삭제", "취소", async () => {
@@ -3218,6 +3247,8 @@ async function renderSettings() {
   const content = $("#content");
   const fDirs = await folderDirs();
   const ds = await docSettings();
+  const fbTpls = await loadFeedbacks();
+  const fbNames = await loadFeedbackNames();
   setTop("설정");
   content.innerHTML = `
     <section class="page settings">
@@ -3246,6 +3277,13 @@ async function renderSettings() {
           <h2>보드 칸 이름 → 보고 문구</h2>
           <table class="t rules"><thead><tr><th style="width:45%">보드 칸 이름</th><th>보고 문구 <span class="muted">(비우면 칸 이름 그대로)</span></th></tr></thead>
           <tbody id="rules-body"></tbody></table>
+        </div>
+        <div class="card">
+          <h2>피드백 문구</h2>
+          ${((t) => FEEDBACKS.map((f) => `<div class="row fb-row"><span class="lbl"><input class="fb-name" data-fbname="${f.key}" value="${esc(fbNames[f.key])}" maxlength="10" title="단추 이름 (기본: ${f.label})" aria-label="${f.label} 단추 이름" /></span><textarea data-fbtpl="${f.key}" rows="${Math.max(3, t[f.key].split("\n").length)}" spellcheck="false">${esc(t[f.key])}</textarea></div>`).join(""))(fbTpls)}
+          <div class="row"><span class="lbl"></span><button id="fb-save" class="btn-primary">저장</button><button id="fb-reset" class="mini">처음대로</button><span id="fb-msg" class="muted"></span></div>
+          <details class="more"><summary>자세히</summary><p>스티커 메모 아래 "피드백" 줄의 단추를 누르면 복사되는 문구입니다. 왼쪽 칸은 단추 이름입니다. 직접 담당 금융사 한도 줄이 있는 메모에만 단추가 보입니다. 아래 이름표는 메모에서 읽은 값으로 바뀝니다.</p>
+          <p>${FEEDBACK_TAGS.map(([k, d]) => `<code>${k}</code> ${esc(d)}`).join("<br>")}</p></details>
         </div>
         <div class="card">
           <h2>도로명 주소 자동 넣기</h2>
@@ -3882,6 +3920,21 @@ async function renderSettings() {
       toast("저장했습니다");
     }),
   );
+  // 피드백 문구 (12-29 숨형: 설정에서 바꿔 쓰기)
+  $("#fb-save").addEventListener("click", async () => {
+    const v = Object.fromEntries($$<HTMLTextAreaElement>("[data-fbtpl]").map((t) => [t.dataset.fbtpl!, t.value]));
+    await saveFeedbacks(v);
+    await saveFeedbackNames(Object.fromEntries($$<HTMLInputElement>("[data-fbname]").map((t) => [t.dataset.fbname!, t.value])));
+    $("#fb-msg").textContent = "저장했습니다";
+    notifyChanged("all");
+  });
+  $("#fb-reset").addEventListener("click", () => {
+    for (const f of FEEDBACKS) {
+      $<HTMLTextAreaElement>(`[data-fbtpl="${f.key}"]`).value = f.tpl;
+      $<HTMLInputElement>(`[data-fbname="${f.key}"]`).value = f.label;
+    }
+    $("#fb-msg").textContent = "기본 문구로 바꿨습니다. [저장]을 눌러야 적용됩니다";
+  });
   $("#rv-pick").addEventListener("click", async () => {
     try {
       const p = await (await import("./review-ui")).pickForm();
@@ -4347,6 +4400,15 @@ window.addEventListener("beforeunload", () => {
       await w.unminimize().catch(() => {});
       await w.setFocus().catch(() => {});
       await go({ kind: "detail", id: e.payload.id });
+    });
+    // 스티커 메모의 [심사의뢰서] (12-29 숨형): 그 고객 화면을 열고 확인 창을 띄움
+    await listen<{ id: number }>("wm-open-review", async (e) => {
+      const w = getCurrentWindow();
+      await w.unminimize().catch(() => {});
+      await w.show().catch(() => {});
+      await w.setFocus().catch(() => {});
+      if (!(state.view.kind === "detail" && state.view.id === e.payload.id)) await go({ kind: "detail", id: e.payload.id });
+      document.querySelector<HTMLButtonElement>("#review")?.click();
     });
   } catch (e) {
     $("#content").innerHTML = `<p class="empty">데이터를 열지 못했습니다: ${esc(e)}</p>`;

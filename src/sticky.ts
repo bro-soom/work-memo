@@ -1,6 +1,7 @@
 /* 바탕화면에 띄우는 스티커 메모 창과 목록 메모 창 */
 import { toggleMark, addBox, setTextKeepCaret } from "./marks";
 import { withRoadAddr, roadAddrFailed } from "./roadaddr";
+import { linkClicks } from "./links";
 import { getCurrentWindow, LogicalSize, LogicalPosition, PhysicalPosition } from "@tauri-apps/api/window";
 import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
@@ -23,6 +24,7 @@ import {
   syncNote,
   recognizedText,
   listBoards,
+  dashBoards,
   getBoard,
   updateBoard,
   notesOfBoard,
@@ -45,7 +47,10 @@ import type { Note, Board } from "./notes-db";
 import type { Customer, Quote } from "./types";
 import type { AliasMap } from "./lender";
 import { parseNote } from "./parse";
-import { guideText } from "./guide";
+import { openPrev } from "./note-prev";
+import { fundedDates, fundedDay, fundedRows } from "./funded";
+import { FEEDBACKS, feedbackTexts, loadFeedbackNames, loadFeedbacks } from "./guide";
+import type { FeedbackKey } from "./guide";
 import { copyText } from "./clip";
 import { magnet } from "./magnet";
 import { openNoteWindow, prepareSpare, preparePeekWindow, prepareMenuWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
@@ -460,7 +465,11 @@ async function noteView(id: number, ready?: () => Promise<void>) {
     <div class="foot">
       <select id="board" title="이 메모가 들어갈 목록"></select>
       <span id="rec" class="rec"></span>
-      <button class="guide" id="guide" title="직접 건의 한도 안내 문구 복사" hidden>한도 안내 복사</button>
+      <button class="guide" id="review" title="이 메모로 BNK 심사의뢰서 엑셀 만들기 (관리 창에서 확인 창이 열림)" hidden>심사의뢰서</button>
+      <div class="foot-btns" id="foot-btns" hidden>
+        <span class="fb-lbl">피드백</span>
+        ${FEEDBACKS.map((f) => `<button class="guide" data-fb="${f.key}" hidden>${f.label}</button>`).join("")}
+      </div>
     </div>`;
   const ta = document.querySelector<HTMLTextAreaElement>("#body")!;
   const rec = document.querySelector<HTMLSpanElement>("#rec")!;
@@ -533,18 +542,43 @@ async function noteView(id: number, ready?: () => Promise<void>) {
 
   // 메모 색(노랑=직접, 보라=중개)과 메모에 적힌 진행 금융사가 다르면 위에 띄워 물어봄. 색이 우선
   /** 한도 안내 문구: 직접 담당 금융사의 한도가 있을 때만 단추가 보임 */
-  const guideBtn = document.querySelector<HTMLButtonElement>("#guide")!;
-  const guide = async () => guideText(ta.value, note.color, note.created_at, await loadAliases());
-  const showGuide = async () => (guideBtn.hidden = !(await guide()));
-  guideBtn.addEventListener("click", async () => {
-    const text = await guide();
-    if (!text) return;
-    await copyText(text);
-    toast("한도 안내 문구를 복사했습니다");
+  // 메모 아래 둘째 줄: 피드백 복사 단추 (12-29 숨형: 신조결과·심사접수·심사결과·기표완료, 문구는 설정에서 바꿈)
+  const footBtns = document.querySelector<HTMLElement>("#foot-btns")!;
+  const fbBtns = [...footBtns.querySelectorAll<HTMLButtonElement>("[data-fb]")];
+  const texts = async () => feedbackTexts(ta.value, note.color, note.created_at, await loadAliases(), await loadFeedbacks());
+  const showGuide = async () => {
+    const [t, names] = await Promise.all([texts(), loadFeedbackNames()]);
+    for (const b of fbBtns) {
+      const v = t[b.dataset.fb as FeedbackKey];
+      b.textContent = names[b.dataset.fb as FeedbackKey];
+      b.hidden = !v;
+      b.title = v ? `누르면 복사:\n\n${v}` : ""; // 마우스를 올리면 복사될 문구 (12-29 숨형)
+    }
+    footBtns.hidden = fbBtns.every((b) => b.hidden);
+  };
+  for (const b of fbBtns) {
+    // 쓰는 중이면 문구가 바뀌었을 수 있어 마우스를 올릴 때 다시 만듦
+    b.addEventListener("mouseenter", () => void showGuide());
+    b.addEventListener("click", async () => {
+      const v = (await texts())[b.dataset.fb as FeedbackKey];
+      if (!v) return;
+      await copyText(v);
+      toast(`${b.textContent} 문구를 복사했습니다`);
+    });
+  }
+  // 심사의뢰서 (12-29 숨형): 스티커 창은 작아서 확인 창은 관리 창의 고객 화면에서 띄움
+  const reviewBtn = document.querySelector<HTMLButtonElement>("#review")!;
+  const showReview = () => (reviewBtn.hidden = !note.customer_id);
+  reviewBtn.addEventListener("click", async () => {
+    await save();
+    note = ((await getNote(id)) as Note) ?? note;
+    if (!note.customer_id) return toast("아직 고객으로 인식되지 않았습니다");
+    await emitTo("main", "wm-open-review", { id: note.customer_id });
   });
 
   async function askColor() {
     void showGuide();
+    showReview();
     const old = document.querySelector<HTMLElement>(".s-color-ask");
     const c = note.customer_id ? await getCustomer(note.customer_id) : null;
     const latest = c ? await noteOfCustomer(c.id) : null; // 고객의 가장 새 메모만 기준
@@ -646,6 +680,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
 
   // □ ↔ ▣ : 그 줄을 두 번 누르면 바뀜 (Ctrl+Z로 되돌리기 가능)
   ta.addEventListener("dblclick", () => toggleMark(ta, "dblclick"));
+  linkClicks(ta, toast);
 
   // Ctrl+S: 바로 저장, Ctrl+Enter: □ 넣기/체크, Ctrl+B: 줄 앞에 □ 넣기
   ta.addEventListener("keydown", (e) => {
@@ -730,6 +765,19 @@ async function noteView(id: number, ready?: () => Promise<void>) {
           note = (await getNote(id)) as Note;
           if (!note.customer_id) return toast("아직 고객으로 인식되지 않았습니다");
           await emitTo("main", "wm-open-customer", { id: note.customer_id });
+        },
+      },
+      {
+        label: "이전 내용 보기…",
+        run: async () => {
+          await save();
+          await openPrev(document.body, id, ta.value, async (body) => {
+            setTextKeepCaret(ta, body);
+            fixedBody = body; // 되살린 옛 날짜 줄은 고치지 않음
+            dirty = true;
+            await save();
+            toast("이전 내용으로 되살렸습니다");
+          });
         },
       },
       "-",
@@ -1170,7 +1218,15 @@ async function kanbanView(only = 0) {
     return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}${right}</div></li>`;
   }
   // 마지막으로 그린 줄: 메모 id → 그 줄 (메모 하나만 바뀐 알림이면 이것과 비교해 같으면 다시 그리지 않음)
-  let shown = new Map<number, { bid: number; html: string; cid: number | null }>();
+  let shown = new Map<number, { bid: number; html: string; cid: number | null; old: boolean }>();
+  // 기표 완료 칸(대시보드 맨 끝 칸)은 이번 달만 보이고 지난달 이전은 한 줄로 접음 (12-29 숨형)
+  let doneBid = 0;
+  let oldOpen = false;
+  const isOld = (n: Note, cu: Customer | undefined, bid: number, dates: Map<number, string>) => {
+    if (bid !== doneBid || !cu || !n.customer_id) return false;
+    const day = fundedDay(cu, dates);
+    return !!day && day < today().slice(0, 7);
+  };
   let autoShown = new Set<number>();
   let lastAliases: AliasMap = new Map();
   let lastBoards: Board[] = [];
@@ -1188,10 +1244,16 @@ async function kanbanView(only = 0) {
     if (!mine || !before || before.bid !== mine.id || before.cid !== n.customer_id) return true;
     const names = new Map(lastBoards.map((b) => [b.id, b.title]));
     if (n.customer_id == null) return rowHtml(n, mine, undefined, [], lastAliases, names) !== before.html;
+    // 기표일이 바뀌어 이번 달 ↔ 지난달 이전으로 넘어가면 다시 그림
+    if (mine.id === doneBid) {
+      const cu = await getCustomer(n.customer_id);
+      if (isOld(n, cu ?? undefined, mine.id, fundedDates(cu ? [cu] : [], await fundedRows())) !== before.old) return true;
+      if (before.old && !oldOpen) return false; // 접혀서 안 보이는 줄
+    }
     // 고객 정보(금액·이름표)가 바뀌면 같은 고객의 다른 줄도 달라지므로 그 줄들도 같이 비교
     const [cu, qs] = await Promise.all([getCustomer(n.customer_id), listQuotes(n.customer_id)]);
     for (const [nid, r] of shown) {
-      if (r.cid !== n.customer_id) continue;
+      if (r.cid !== n.customer_id || (r.old && !oldOpen)) continue;
       const m = nid === id ? n : await getNote(nid);
       const mb = m && lastBoards.find((b) => b.id === m.board_id);
       if (!m || !mb || mb.id !== r.bid || rowHtml(m, mb, cu ?? undefined, qs, lastAliases, names) !== r.html) return true;
@@ -1213,34 +1275,46 @@ async function kanbanView(only = 0) {
     // 자동으로 모으는 칸(용도증빙 등): 그 칸 메모 + 다른 칸에 있으면서 "□ 용증" 줄이 있는 메모(옮기지 않고 함께 보임)
     const lists: (Note & { auto?: boolean; done?: boolean })[][] = await Promise.all(boards.map((b) => (b.auto_kw ? notesOfAutoBoard(b) : notesOfBoard(b.id))));
     const boardName = new Map(all.map((b) => [b.id, b.title]));
+    const dash = await dashBoards();
+    const doneId = dash[dash.length - 1]?.id ?? 0;
+    const dates = boards.some((b) => b.id === doneId) ? fundedDates([...custs.values()], await fundedRows()) : new Map<number, string>();
     if (my !== drawing) return; // 더 나중에 시작한 그리기가 있으면 옛 내용으로 덮지 않음
     if (busy()) return rerender();
     shown = new Map();
     autoShown = new Set();
     lastAliases = aliases;
     lastBoards = boards;
-    const total = lists.reduce((n, l) => n + l.filter((x) => !x.auto).length, 0);
+    doneBid = doneId;
+    const olds = new Set(lists.flatMap((l, i) => l.filter((n) => !n.auto && isOld(n, n.customer_id ? custs.get(n.customer_id) : undefined, boards[i].id, dates)).map((n) => n.id)));
+    const total = lists.reduce((n, l) => n + l.filter((x) => !x.auto && !olds.has(x.id)).length, 0);
     titleEl.textContent = `진행 보드 · ${total}명`;
     const keepScroll = new Map([...colsEl.querySelectorAll<HTMLElement>(".kb-col")].map((c) => [c.dataset.bid, c.querySelector(".kb-list")!.scrollTop]));
     const sx = colsEl.scrollLeft;
     colsEl.innerHTML = boards
       .map((b, i) => {
         const c = colorOf(b.color);
-        const rows = lists[i]
+        const now = lists[i].filter((n) => n.auto || !olds.has(n.id));
+        const old = lists[i].filter((n) => !n.auto && olds.has(n.id));
+        const draw = (l: typeof now) => l
           .map((n) => {
             const html = rowHtml(n, b, n.customer_id ? custs.get(n.customer_id) : undefined, n.customer_id ? (quotes.get(n.customer_id) ?? []) : [], aliases, boardName);
-            if (!n.auto) shown.set(n.id, { bid: b.id, html, cid: n.customer_id });
+            if (!n.auto) shown.set(n.id, { bid: b.id, html, cid: n.customer_id, old: olds.has(n.id) });
             else autoShown.add(n.id);
             return html;
           })
           .join("");
+        const rows = draw(now);
+        // 접혀 있으면 줄을 만들지 않음 (수백 명이라 느려지지 않게)
+        const oldRows = oldOpen ? draw(old) : "";
+        if (!oldOpen) for (const n of old) shown.set(n.id, { bid: b.id, html: "", cid: n.customer_id, old: true });
+        const fold = old.length ? `<li class="kb-fold"><button data-oldfold aria-expanded="${oldOpen}">지난달 이전 ${old.length}명 <span aria-hidden="true">${oldOpen ? "▴" : "▾"}</span></button></li>${oldRows}` : "";
         return `<section class="kb-col" data-bid="${b.id}"${b.auto_kw ? ` data-auto="1"` : ""} style="--bar:${c.bar};--body:${c.body};--row:${c.row}">
           <header class="kb-head" draggable="true" title="끌어서 칸 순서 바꾸기 · 이름 두 번 눌러 바꾸기">
-            <span class="kb-grip" data-tauri-drag-region draggable="false" title="끌어서 보드 옮기기">⠿</span><span class="kb-t">${esc(b.title)}</span>${b.auto_kw ? `<span class="kb-autoic" title="자동으로 모음: 메모에 □ ${esc(autoWords(b.auto_kw).join(" / □ "))} 줄">자동</span>` : ""}<span class="kb-n">${lists[i].length}</span>
+            <span class="kb-grip" data-tauri-drag-region draggable="false" title="끌어서 보드 옮기기">⠿</span><span class="kb-t">${esc(b.title)}</span>${b.auto_kw ? `<span class="kb-autoic" title="자동으로 모음: 메모에 □ ${esc(autoWords(b.auto_kw).join(" / □ "))} 줄">자동</span>` : ""}<span class="kb-n">${now.length}</span>
             <button class="ic" data-add="${b.id}" title="이 칸에 새 고객 메모">＋</button>
             <button class="ic" data-more="${b.id}" title="칸 설정">⋯</button>
           </header>
-          <ul class="kb-list">${rows}<li class="drop-end" aria-hidden="true"></li></ul>
+          <ul class="kb-list">${rows}<li class="drop-end" aria-hidden="true"></li>${fold}</ul>
         </section>`;
       })
       .join("") || `<p class="s-empty">칸이 없습니다. <button class="ic kb-txt" data-addcol>＋ 칸 추가</button></p>`;
@@ -1325,6 +1399,10 @@ async function kanbanView(only = 0) {
   colsEl.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     if (t.closest("[data-addcol]")) return void document.querySelector<HTMLButtonElement>("#kb-addcol")!.click();
+    if (t.closest("[data-oldfold]")) {
+      oldOpen = !oldOpen;
+      return void render();
+    }
     const add = t.closest<HTMLElement>("[data-add]");
     if (add) return void newNoteIn(Number(add.dataset.add));
     const more = t.closest<HTMLElement>("[data-more]");
@@ -1761,7 +1839,7 @@ async function kanbanView(only = 0) {
     if (!spot) return;
     e.preventDefault();
     mag.land();
-    colsEl.querySelectorAll<HTMLElement>(".kb-col[data-bid]").forEach((c) => (c.querySelector(".kb-n")!.textContent = String(c.querySelectorAll("li[data-id]").length)));
+    colsEl.querySelectorAll<HTMLElement>(".kb-col[data-bid]").forEach((c) => (c.querySelector(".kb-n")!.textContent = String(c.querySelectorAll("li[data-id]:not(.kb-fold ~ li)").length)));
     if (nid !== null) void saveInOrder(() => moveNote(nid, spot.boardId, spot.beforeId));
     else if (text.trim())
       void saveInOrder(async () => {
@@ -1859,6 +1937,7 @@ async function peekView() {
     await syncNote(id);
     notifyChanged("note", id);
   };
+  linkClicks(ta, toast);
   ta.addEventListener("input", () => {
     dirty = true;
     clearTimeout(t);
@@ -1928,7 +2007,7 @@ function escToClose(closeWin: boolean) {
     e.preventDefault();
     const cancel = document.querySelector<HTMLButtonElement>(".s-confirm .no");
     if (cancel) return cancel.click();
-    const pop = document.querySelector(".s-menu, .s-pop");
+    const pop = document.querySelector(".s-menu, .s-pop, .s-prev");
     if (pop) return pop.remove();
     const editing = document.querySelector<HTMLElement>('[contenteditable="true"]');
     if (editing) return editing.blur();

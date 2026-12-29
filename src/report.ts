@@ -76,3 +76,24 @@ export function brokerText(list: Customer[], rules: Rule[], dates: PlanDates): s
 export function summaryText(groups: [string, Customer[]][], rules: Rule[], dates: PlanDates): string {
   return groups.map(([w, cs]) => cs.map((c) => `${c.name} - ${reportStatus(c, rules, dates)} / ${w}`).join("\n")).join("\n\n");
 }
+
+/** 대출 절차 순 전체 요약 (12-29 숨형): 단계마다 "[접수] 2건" 머리 아래 "고객명 / 접수자".
+ *  자서·기표 예정일은 이름 뒤에, 고객별로 직접 고친 보고 문구가 있으면 그것을 붙임. 고객이 없는 단계는 뺌 */
+export function stageSummaryText(list: Customer[], stages: string[], rules: Rule[], dates: PlanDates): string {
+  return stages
+    .map((s) => {
+      // 같은 단계 안: 예정일 빠른 순(날짜 없으면 뒤), 그다음 이름순
+      const cs = list
+        .filter((c) => c.status === s)
+        .sort((a, b) => (dates.get(a.id) || "9999").localeCompare(dates.get(b.id) || "9999") || a.name.localeCompare(b.name, "ko"));
+      if (!cs.length) return "";
+      const row = (c: Customer) => {
+        const date = dates.get(c.id);
+        const more = c.report_text.trim() ? ` - ${c.report_text.trim()}` : date ? ` ${mdLabel(date)}` : "";
+        return `${c.name}${more}${c.partner.trim() ? ` / ${c.partner.trim()}` : ""}`;
+      };
+      return `[${boardReport(s, rules)}] ${cs.length}건\n${cs.map(row).join("\n")}`;
+    })
+    .filter(Boolean)
+    .join("\n\n");
+}
