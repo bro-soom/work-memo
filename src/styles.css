@@ -1122,3 +1122,6 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 /* 새로 넣는 칸(예: 농협캐피탈)은 보통 입력칸 모양 */
 .settings #new-lender, .settings #new-alias { border: 1px solid var(--line); background: #fff; }
 .rg-sent b { color: var(--blue); font-weight: 700; }
+/* 창이 좁으면 단추 글자·숫자가 줄바꿈되어 잘리지 않게: 단추는 한 줄 그대로, 모자라면 단추째 다음 줄로 */
+.filterbar { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 6px; padding-top: 7px; padding-bottom: 7px; }
+.filterbar .filter { white-space: nowrap; flex-shrink: 0; }
