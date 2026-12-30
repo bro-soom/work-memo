@@ -81,6 +81,11 @@ export async function createFolder(c: Customer): Promise<string> {
   return path;
 }
 
+/** 새로 만들었을 때 안내. 만들기만 하고 열지 않음 (12-30 숨형) → 다시 누르면 열림 */
+export function madeText(path: string): string {
+  return `폴더를 만들었습니다: ${path.split(/[\\/]/).pop()}`;
+}
+
 /** 물어보지 않고 새로 만들어도 되는지: 번호를 쓰는 고객이고 아직 폴더를 만든 적이 없음 */
 export function canAutoCreate(c: Customer): boolean {
   return !!c.folder_num && !c.folder_path;
