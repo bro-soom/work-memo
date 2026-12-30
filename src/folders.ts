@@ -88,7 +88,7 @@ export function canAutoCreate(c: Customer): boolean {
 
 /* ---------- 상태에 맞는 자리로 옮기기 ---------- */
 
-const STOP = /보류|취소|부결|종료/;
+export const STOP = /보류|취소|부결|종료/;
 
 /** 고객의 폴더가 있어야 할 자리. null = 지금 자리 그대로 (참고사항·관리필요 같은 목록, 보드에 없는 고객) */
 async function placeFinder(): Promise<(c: Customer) => Place | null> {
