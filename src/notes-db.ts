@@ -575,6 +575,11 @@ export function noteMatches(body: string, q: string): boolean {
     .every((w) => low.includes(w) || (/^[\d-]+$/.test(w) && w.replace(/\D/g, "").length >= 3 && digits.includes(w.replace(/\D/g, ""))));
 }
 
+/** 보드 검색용: 모든 메모 (읽은 것을 다시 씀 — 쓰기·다른 창 바뀜 알림이 오면 새로 읽음) */
+export function allNotesCached(): Promise<Note[]> {
+  return cachedSelect<Note>("SELECT * FROM notes ORDER BY updated_at DESC, id DESC");
+}
+
 export async function searchNotes(q: string): Promise<Note[]> {
   const all = await db().select<Note[]>("SELECT * FROM notes ORDER BY updated_at DESC, id DESC");
   return all.filter((n) => noteMatches(n.body, q));

@@ -603,3 +603,76 @@ body.sticky > .s-prev { position: fixed; }
   padding: 0 8px;
   line-height: 18px;
 }
+
+/* 보드 검색 칸 (12-30 숨형 A안): 맨 왼쪽, 떼어 내면 따로 창 */
+.kb-boards {
+  display: contents;
+}
+.kb-col.kb-sx {
+  --bar: #e4e8ef;
+  --row: #f4f6f9;
+  flex: 0 0 210px;
+  max-width: 210px;
+}
+body.kanban .kb-col.kb-sx[hidden] {
+  display: none;
+}
+.kb-sx .kb-head {
+  cursor: default;
+}
+.kb-sx .kb-st {
+  font-weight: 700;
+  font-size: 12px;
+}
+.kb-sx-box {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px;
+  background: #fff;
+  flex: none;
+}
+.kb-sx-box input {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  border-radius: 4px;
+  padding: 0 5px;
+  outline: none;
+}
+.kb-sx-box input:focus {
+  border-color: #2448b8;
+}
+.kb-sx .kb-sub.twin {
+  color: rgba(0, 0, 0, 0.8);
+  font-weight: 600;
+}
+.kb-where {
+  margin-left: auto;
+  flex: none;
+  max-width: 76px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.7);
+  border-left: 6px solid var(--where, #c9ced8);
+  color: rgba(0, 0, 0, 0.7);
+}
+.kb-sx-none {
+  padding: 6px 8px;
+  font-size: 11px;
+  color: #777;
+  background: #fff;
+}
+/* 떼어 낸 검색 창에서는 칸이 창 너비를 다 씀 */
+body.kanban.sx-only .kb-col.kb-sx {
+  flex: 1 1 auto;
+  max-width: none;
+}

@@ -43,6 +43,8 @@ import {
   mismatchText,
   colorLabel,
   noteOfCustomer,
+  allNotesCached,
+  noteMatches,
 } from "./notes-db";
 import type { Note, Board } from "./notes-db";
 import type { Customer, Quote } from "./types";
@@ -55,7 +57,7 @@ import type { FeedbackKey } from "./guide";
 import { copyText } from "./clip";
 import { askDeleteNotes } from "./del-ask";
 import { magnet } from "./magnet";
-import { openNoteWindow, prepareSpare, preparePeekWindow, prepareMenuWindow, openColWindow, notifyChanged, CHANGED } from "./windows";
+import { openNoteWindow, prepareSpare, preparePeekWindow, prepareMenuWindow, openColWindow, openSearchWindow, notifyChanged, CHANGED } from "./windows";
 
 const win = getCurrentWindow();
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -1166,11 +1168,15 @@ const DOUBLE_MS = 1000;
 /** 숫자 1,234 꼴 (한 번 만들어 계속 씀: toLocaleString은 부를 때마다 느림) */
 const KR_NUM = new Intl.NumberFormat("ko-KR");
 
-/** 진행 보드. only가 있으면 보드에서 떼어 낸 그 칸 하나만 보여 주는 창 (라벨 col-칸번호) */
+/** 진행 보드. only가 있으면 보드에서 떼어 낸 그 칸 하나만 보여 주는 창 (라벨 col-칸번호). only = -1 이면 떼어 낸 검색 칸 창 (라벨 col-search) */
 async function kanbanView(only = 0) {
   document.body.classList.add("kanban");
   const me = win.label;
   applyColor("yellow");
+  // 검색 칸 (12-30 숨형 A안): 보드 맨 왼쪽. 떼어 내면 따로 창(only = -1)
+  const SX = only === -1;
+  const withSx = SX || !only;
+  if (SX) document.body.classList.add("sx-only");
   app.innerHTML = `
     <div class="bar" data-tauri-drag-region>
       <span class="title" data-tauri-drag-region id="kb-title">진행 보드</span>
@@ -1178,8 +1184,21 @@ async function kanbanView(only = 0) {
       <button class="ic" id="kb-min" title="작게 내리기">—</button>
       <button class="ic" id="close" title="보드 닫기 (관리 창 '스티커 메모'에서 다시 열기)">✕</button>
     </div>
-    <div id="cols" class="kb-cols"></div>`;
+    <div id="cols" class="kb-cols">${
+      withSx
+        ? `<section class="kb-col kb-sx"${SX ? "" : " hidden"}>
+          <header class="kb-head">
+            <span class="kb-grip" data-tauri-drag-region draggable="false" title="끌어서 ${SX ? "창" : "보드"} 옮기기">⠿</span><span class="kb-st">검색</span><span class="kb-n" id="sx-n"></span>
+            <button class="ic" id="sx-out" title="${SX ? "보드에 다시 붙이기" : "떼어 내기 (따로 두기)"}">${SX ? "⇤" : "⇱"}</button>
+          </header>
+          <div class="kb-sx-box"><input id="sx-q" placeholder="이름·전화·메모 (Ctrl+F)" spellcheck="false" autocomplete="off"><button class="ic" id="sx-x" title="지우기" hidden>✕</button></div>
+          <ul class="kb-list" id="sx-list"></ul>
+        </section>`
+        : ""
+    }<div id="kb-boards" class="kb-boards"></div></div>`;
   const colsEl = document.querySelector<HTMLDivElement>("#cols")!;
+  const boardsEl = document.querySelector<HTMLDivElement>("#kb-boards")!;
+  const sxEl = document.querySelector<HTMLElement>(".kb-sx");
   const titleEl = document.querySelector<HTMLSpanElement>("#kb-title")!;
   /** 팝업이 방금 닫힌 메모 (같은 줄을 다시 눌러 닫을 때 바로 다시 열리지 않게) */
   let peekClosed = { id: 0, at: 0 };
@@ -1271,9 +1290,106 @@ async function kanbanView(only = 0) {
     }
     return false;
   }
+  /* ---------- 검색 칸 ---------- */
+  const sxQ = document.querySelector<HTMLInputElement>("#sx-q");
+  let sxTurn = 0;
+  /** 검색 결과 그리기. 동명이인은 전화 뒷자리로, 그래도 같으면 접수자까지 붙여 구분 */
+  async function runSearch() {
+    if (!sxEl || !sxQ) return;
+    const my = ++sxTurn;
+    const q = sxQ.value.trim();
+    document.querySelector<HTMLElement>("#sx-x")!.hidden = !q;
+    const listEl = document.querySelector<HTMLUListElement>("#sx-list")!;
+    const nEl = document.querySelector<HTMLElement>("#sx-n")!;
+    if (!q) {
+      listEl.innerHTML = "";
+      nEl.textContent = "";
+      return;
+    }
+    const [notes, custs, boards] = await Promise.all([allNotesCached(), allCustomers(), listBoards()]);
+    if (my !== sxTurn) return;
+    const cmap = new Map(custs.map((c) => [c.id, c]));
+    const bname = new Map(boards.map((b) => [b.id, b]));
+    const hits = notes.filter((n) => noteMatches(`${n.title || ""}\n${n.body}`, q));
+    const rows = hits.slice(0, 100).map((n) => {
+      const cu = n.customer_id ? cmap.get(n.customer_id) : undefined;
+      const p = parseNote(n.body);
+      const name = (n.title || "").trim() || (p.isCustomer && p.name) || cu?.name || firstLine(n.body) || "(빈 메모)";
+      const tel = (cu?.phone || p.phone || "").replace(/\D/g, "");
+      return { n, cu, name, tail: tel.length >= 4 ? tel.slice(-4) : "", who: cu ? cu.partner || cu.referrer || "" : "" };
+    });
+    const sameName = new Map<string, number>();
+    for (const r of rows) sameName.set(r.name, (sameName.get(r.name) ?? 0) + 1);
+    const sameTail = new Map<string, number>();
+    for (const r of rows) sameTail.set(`${r.name}|${r.tail}`, (sameTail.get(`${r.name}|${r.tail}`) ?? 0) + 1);
+    nEl.textContent = hits.length > 100 ? `100+` : String(hits.length);
+    listEl.innerHTML =
+      rows
+        .map(({ n, name, tail, who }) => {
+          const b = n.board_id ? bname.get(n.board_id) : undefined;
+          const c = b ? colorOf(b.color) : null;
+          const twin = (sameName.get(name) ?? 0) > 1;
+          // 전화 뒷자리는 늘 보임(이름이 같아도 바로 구분). 이름·뒷자리까지 같으면 접수자도
+          const extra = [tail && `‥${tail}`, twin && ((sameTail.get(`${name}|${tail}`) ?? 0) > 1 || !tail) && who].filter(Boolean).join(" · ");
+          return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="${esc(firstLine(n.body))} · 한 번: 내용 보기 · 두 번: 스티커"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${extra ? `<span class="kb-sub${twin ? " twin" : ""}">${esc(extra)}</span>` : ""}<span class="kb-where"${c ? ` style="--where:${c.bar}"` : ""}>${esc(b ? b.title : "보드 밖")}</span></div></li>`;
+        })
+        .join("") || `<li class="kb-sx-none">찾는 메모가 없습니다</li>`;
+  }
+  if (sxQ) {
+    let t: number | undefined;
+    sxQ.addEventListener("input", () => {
+      clearTimeout(t);
+      t = window.setTimeout(() => void runSearch(), 120);
+    });
+    sxQ.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && sxQ.value) {
+        e.stopPropagation();
+        e.preventDefault();
+        sxQ.value = "";
+        void runSearch();
+      }
+    });
+    document.querySelector("#sx-x")!.addEventListener("click", () => {
+      sxQ.value = "";
+      void runSearch();
+      sxQ.focus();
+    });
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && sxEl && !sxEl.hidden) {
+        e.preventDefault();
+        sxQ.focus();
+        sxQ.select();
+      }
+    });
+    document.querySelector("#sx-out")!.addEventListener("click", async () => {
+      if (SX) {
+        // 보드에 다시 붙이기
+        await setSetting("kb_search_out", "0");
+        notifyChanged("all");
+        return void win.destroy();
+      }
+      const at = await rowScreen(sxEl!);
+      const r = sxEl!.getBoundingClientRect();
+      await setSetting("kb_search_geo", JSON.stringify({ x: at.x, y: at.y, w: Math.max(200, Math.round(r.width) + 8), h: 520 }));
+      await setSetting("kb_search_out", "1");
+      sxEl!.hidden = true;
+      await openSearchWindow();
+      notifyChanged("all");
+    });
+  }
+
   let drawing = 0;
   async function render() {
+    if (SX) {
+      // 떼어 낸 검색 창: 보드에 다시 붙였으면 닫고, 아니면 결과만 새로
+      if ((await getSetting("kb_search_out")) !== "1") return void win.destroy();
+      return void runSearch();
+    }
     const my = ++drawing;
+    if (sxEl) {
+      sxEl.hidden = (await getSetting("kb_search_out")) === "1";
+      if (sxQ?.value.trim()) void runSearch();
+    }
     const all = await listBoards();
     // 떼어 낸 칸은 보드에서 빼고 자기 창에만
     const boards = only ? all.filter((b) => b.id === only) : all.filter((b) => !b.detached);
@@ -1299,9 +1415,9 @@ async function kanbanView(only = 0) {
     const olds = new Set(lists.flatMap((l, i) => l.filter((n) => !n.auto && isOld(n, n.customer_id ? custs.get(n.customer_id) : undefined, boards[i].id, dates)).map((n) => n.id)));
     const total = lists.reduce((n, l) => n + l.filter((x) => !x.auto && !olds.has(x.id)).length, 0);
     titleEl.textContent = `진행 보드 · ${total}명`;
-    const keepScroll = new Map([...colsEl.querySelectorAll<HTMLElement>(".kb-col")].map((c) => [c.dataset.bid, c.querySelector(".kb-list")!.scrollTop]));
+    const keepScroll = new Map([...colsEl.querySelectorAll<HTMLElement>(".kb-col[data-bid]")].map((c) => [c.dataset.bid, c.querySelector(".kb-list")!.scrollTop]));
     const sx = colsEl.scrollLeft;
-    colsEl.innerHTML = boards
+    boardsEl.innerHTML = boards
       .map((b, i) => {
         const c = colorOf(b.color);
         const now = lists[i].filter((n) => n.auto || !olds.has(n.id));
@@ -1329,7 +1445,7 @@ async function kanbanView(only = 0) {
         </section>`;
       })
       .join("") || `<p class="s-empty">칸이 없습니다. <button class="ic kb-txt" data-addcol>＋ 칸 추가</button></p>`;
-    colsEl.querySelectorAll<HTMLElement>(".kb-col").forEach((c) => {
+    colsEl.querySelectorAll<HTMLElement>(".kb-col[data-bid]").forEach((c) => {
       const st = keepScroll.get(c.dataset.bid);
       if (st) c.querySelector(".kb-list")!.scrollTop = st;
     });
@@ -1815,7 +1931,7 @@ async function kanbanView(only = 0) {
       if (mag.pull(e.clientX, e.clientY, dragNote)) e.preventDefault();
       return;
     }
-    const col = (e.target as HTMLElement).closest<HTMLElement>(".kb-col");
+    const col = (e.target as HTMLElement).closest<HTMLElement>(".kb-col[data-bid]");
     if (!col) return;
     e.preventDefault();
     clearOver();
@@ -1829,7 +1945,7 @@ async function kanbanView(only = 0) {
     const text = e.dataTransfer?.getData("text/plain") ?? "";
     const mb = text.match(/^wm-board:(\d+)$/);
     if (mb) {
-      const col = (e.target as HTMLElement).closest<HTMLElement>(".kb-col");
+      const col = (e.target as HTMLElement).closest<HTMLElement>(".kb-col[data-bid]");
       if (!col) return;
       e.preventDefault();
       clearOver();
@@ -1902,7 +2018,7 @@ async function kanbanView(only = 0) {
     await win.destroy();
   });
 
-  rememberGeometry((g) => (only ? updateBoard(only, g) : setSetting("kanban_geo", JSON.stringify(g))));
+  rememberGeometry((g) => (SX ? setSetting("kb_search_geo", JSON.stringify(g)) : only ? updateBoard(only, g) : setSetting("kanban_geo", JSON.stringify(g))));
   await listen(CHANGED, async (e) => {
     const p = e.payload as { kind: string; id?: number };
     if (p.kind === "font") return;

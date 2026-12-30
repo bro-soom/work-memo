@@ -94,10 +94,35 @@ export async function openColWindow(id: number): Promise<void> {
   });
 }
 
+/** 보드에서 떼어 낸 검색 칸 창 (12-30 숨형) */
+export async function openSearchWindow(): Promise<void> {
+  let g: { x?: number; y?: number; w?: number; h?: number } = {};
+  try {
+    g = JSON.parse((await getSetting("kb_search_geo")) || "{}");
+  } catch {
+    g = {};
+  }
+  await invoke("open_sticky", {
+    opts: {
+      label: "col-search",
+      url: "index.html?kanban=1&only=-1",
+      title: "보드 검색",
+      x: g.x ?? null,
+      y: g.y ?? null,
+      w: g.w ?? 240,
+      h: g.h ?? 520,
+      min_w: 160,
+      min_h: 80,
+      transparent: true,
+    },
+  });
+}
+
 /** 떼어 낸 칸 창들을 모두 엶 */
 export async function openDetachedCols(): Promise<void> {
   const { listBoards } = await import("./notes-db");
   for (const b of await listBoards()) if (b.detached) await openColWindow(b.id);
+  if ((await getSetting("kb_search_out")) === "1") await openSearchWindow();
 }
 
 /** 진행 보드 창 (목록들을 한 창에 칸으로) */
