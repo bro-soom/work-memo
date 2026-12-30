@@ -70,6 +70,9 @@ export async function locateFolder(c: Customer): Promise<string> {
   return hit[0] ?? "";
 }
 
+/** 폴더를 막 만들어 먼저 받아 둔 서류를 모아야 하는 고객 (설정 이름 앞부분, 뒤에 고객 id) */
+export const SWEEP = "doc_sweep:";
+
 /** 번호 붙은 새 폴더를 지금 상태에 맞는 자리에 만듦 */
 export async function createFolder(c: Customer): Promise<string> {
   const d = await folderDirs();
@@ -77,6 +80,8 @@ export async function createFolder(c: Customer): Promise<string> {
   const at: Place = d[want] ? want : "work";
   const path = await invoke<string>("ensure_customer_folder", { base: d[at], name: folderName(c) });
   await saveFolder(c, { folder_path: path, folder_at: at, folder_num: 1 });
+  // 지켜볼 폴더에 먼저 받아 둔 이 고객 서류를 다음 확인 때 옮김 (docs.ts). 스티커 창에서 만들어도 관리 창이 알도록 설정에 적어 둠
+  if ((await getSetting("doc_auto")) === "1") await setSetting(SWEEP + c.id, "1");
   wakeDocRetry();
   return path;
 }

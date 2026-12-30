@@ -3375,7 +3375,7 @@ async function renderSettings() {
           <div class="row"><span class="lbl">심사의뢰서 양식</span><input id="rv-form" readonly value="${esc((await getSetting("review_form")) ?? "")}" placeholder="BNK 심사의뢰서 엑셀(.xlsx)을 골라 주세요" /><button class="mini" id="rv-pick">파일 고르기</button></div>
           <details class="more"><summary>자세히</summary><p>새 고객은 [서류 폴더]를 처음 누르거나 첫 서류를 받을 때 <code>차주, 담보제공자 (접수자) C-0012</code> 폴더를 만듭니다. 만들기만 하고 열지는 않으며, 다시 누르면 열립니다. 끝의 고객번호만 그대로 두면 폴더를 옮겨도 다시 찾습니다.</p>
           <p>기표 완료 칸으로 옮기면 "기표 고객"으로, 이름에 보류·취소·부결이 든 칸으로 옮기면 "부결·보류"로 폴더도 옮깁니다. 다시 진행 칸에 넣으면 "새 고객 폴더"로 돌아옵니다. 되돌리기는 대시보드의 받은 서류 칸에 있습니다. 전부터 있던 고객의 옛 폴더는 건드리지 않습니다.</p>
-          <p>받은 서류는 파일 이름 맨 앞의 고객 이름(예: 김수민 부가세)으로 찾아 옮깁니다. 켠 뒤에 받은 PDF·사진만 옮깁니다.</p></details>
+          <p>받은 서류는 파일 이름 맨 앞의 고객 이름(예: 김수민 부가세)으로 찾아 옮깁니다. 켠 뒤에 받은 PDF·사진만 옮기고, 고객 폴더를 새로 만들면 그전에 받아 둔 그 고객 서류도 함께 옮깁니다.</p></details>
         </div>
         <div class="card">
           <h2>자동 백업</h2>

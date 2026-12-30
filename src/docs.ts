@@ -2,7 +2,7 @@
 // 파일 이름 예: "김수민 부가세.pdf", "김수민 소금원.pdf", "김수민 사업자.pdf"
 import { invoke } from "@tauri-apps/api/core";
 import { getDb, getSetting, setSetting, getCustomer } from "./db";
-import { canAutoCreate, createFolder, docRetryDue, inTurn, locateFolder } from "./folders";
+import { canAutoCreate, createFolder, docRetryDue, inTurn, locateFolder, SWEEP } from "./folders";
 import type { Customer } from "./types";
 
 const db = () => getDb();
@@ -82,6 +82,66 @@ export async function moveDocTo(src: string, name: string, key: string, c: Custo
 }
 
 let busy = false;
+interface Found {
+  name: string;
+  path: string;
+  mtime: number;
+}
+const keyOf = (f: Found) => f.path + "|" + f.mtime;
+
+/** 폴더를 막 만든 고객: 그전에 받아 둔 서류도 모두 옮김 (12-30 숨형). 자동 정리를 켜기 전에 받은 것도 포함.
+ *  동명이인은 그대로 두어 숨형이 고르고, 무시했거나 되돌린 서류는 다시 옮기지 않음 */
+async function sweepNew(dir: string): Promise<number> {
+  const marks = await db().select<{ key: string }[]>(`SELECT key FROM settings WHERE key LIKE '${SWEEP}%'`);
+  if (!marks.length) return 0;
+  const files = await invoke<Found[]>("list_new_files", { dir, since: 0 });
+  let n = 0;
+  for (const m of marks) {
+    const c = await getCustomer(Number(m.key.slice(SWEEP.length)));
+    let later = false;
+    if (c && (await customersNamed(c.name)).length === 1)
+      for (const f of files) {
+        if (leadName(f.name) !== c.name) continue;
+        if (Date.now() - f.mtime < 2000) {
+          later = true;
+          continue;
+        }
+        const row = (await db().select<DocFile[]>("SELECT * FROM doc_files WHERE file_key = $1 ORDER BY id DESC LIMIT 1", [keyOf(f)]))[0];
+        if (row && (row.state !== "pending" || row.reason === "undone")) continue;
+        try {
+          await moveDocTo(f.path, f.name, keyOf(f), c, row?.id);
+          n++;
+        } catch {
+          later = true; // 열려 있는 파일 등은 다음 확인 때 다시
+        }
+      }
+    if (!later) await db().execute("DELETE FROM settings WHERE key = $1", [m.key]);
+  }
+  return n;
+}
+
+/** 고객을 등록하기 전에 받아 "고객을 못 찾음"으로 남은 서류: 이제 그 이름의 고객이 한 명 있으면 옮김 (12-30) */
+async function retryNoMatch(files: Found[]): Promise<number> {
+  const here = new Set(files.map(keyOf));
+  const rows = (await db().select<DocFile[]>("SELECT * FROM doc_files WHERE state='pending' AND reason='nomatch'")).filter((r) => leadName(r.name) && here.has(r.file_key));
+  if (!rows.length) return 0;
+  const names = [...new Set(rows.map((r) => leadName(r.name)))];
+  const custs = await db().select<{ id: number; name: string }[]>(`SELECT id, name FROM customers WHERE name IN (${names.map((_, i) => `$${i + 1}`).join(",")})`, names);
+  let n = 0;
+  for (const r of rows) {
+    const same = custs.filter((c) => c.name === leadName(r.name));
+    if (!same.length) continue;
+    try {
+      if (same.length > 1) await db().execute("UPDATE doc_files SET reason = $1 WHERE id = $2", ["dup:" + same[0].name, r.id]);
+      else await moveDocManualNow(r.id, same[0].id, false);
+      n++;
+    } catch {
+      /* 옮기지 못하면 그대로 둠 */
+    }
+  }
+  return n;
+}
+
 /** 다운로드 폴더 한 번 살펴보기. 돌려주는 값: 새로 처리한 파일 수 */
 export async function scanDownloads(): Promise<number> {
   if (busy) return 0;
@@ -94,10 +154,10 @@ export async function scanDownloads(): Promise<number> {
       await startFrom(s.dir);
       return 0;
     }
-    const files = await invoke<{ name: string; path: string; mtime: number }[]>("list_new_files", { dir: s.dir, since: s.since });
+    const files = await invoke<Found[]>("list_new_files", { dir: s.dir, since: s.since });
     let n = 0;
     for (const f of files) {
-      const key = f.path + "|" + f.mtime;
+      const key = keyOf(f);
       const seen = await db().select<{ n: number }[]>("SELECT COUNT(*) AS n FROM doc_files WHERE file_key = $1", [key]);
       if (seen[0].n) continue;
       // 내려받는 중인 파일은 다음 번에 (2초 안에 바뀐 파일)
@@ -117,7 +177,9 @@ export async function scanDownloads(): Promise<number> {
       }
     }
     // 폴더가 없어 기다리던 서류: 그 고객 폴더가 생겼으면(같은 고객의 다른 서류로 [번호 붙은 새 폴더 만들기]를 눌렀을 때 등) 이어서 옮김 (12-28 숨형)
+    n += await sweepNew(s.dir);
     if (!docRetryDue()) return n;
+    n += await retryNoMatch(files);
     const waiting = await db().select<DocFile[]>(`SELECT * FROM doc_files WHERE state='pending' AND reason LIKE '${NO_FOLDER}%'`);
     for (const r of waiting) {
       const c = await getCustomer(Number(r.reason.slice(NO_FOLDER.length)));
