@@ -1125,3 +1125,7 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 /* 창이 좁으면 단추 글자·숫자가 줄바꿈되어 잘리지 않게: 단추는 한 줄 그대로, 모자라면 단추째 다음 줄로 */
 .filterbar { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 6px; padding-top: 7px; padding-bottom: 7px; }
 .filterbar .filter { white-space: nowrap; flex-shrink: 0; }
+/* 숨형(12-30): 단추를 작게 해서 좁은 창에서도 한 줄에 */
+.filterbar { min-height: 30px; gap: 3px; row-gap: 4px; padding: 4px 12px; }
+.filterbar .filter { height: 20px; padding: 0 6px; border-radius: 10px; font-size: 11px; }
+.filterbar .fsep { height: 14px; margin: 0 4px; }
