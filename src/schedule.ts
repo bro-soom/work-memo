@@ -21,7 +21,7 @@ function ymd(d: Date): string {
 }
 
 /** 일(day)만 있는 날짜를 실제 날짜로. 요일이 있으면 그 요일과 맞는 달(지난달·이번 달·다음 달 중 오늘과 가까운 쪽),
- *  없으면 오늘보다 15일 넘게 지난 날은 다음 달로 봄 */
+ *  그 안에 없으면 지난 1년에서 요일이 맞는 날. 요일이 없으면 오늘보다 15일 넘게 지난 날은 다음 달로 봄 */
 export function resolveDay(day: number, dow: string | undefined, base = new Date()): Date | null {
   if (day < 1 || day > 31) return null;
   const y = base.getFullYear();
@@ -36,6 +36,11 @@ export function resolveDay(day: number, dow: string | undefined, base = new Date
   if (dow) {
     const hit = cands.filter((d) => DOW[d.getDay()] === dow).sort((a, b) => dist(a) - dist(b));
     if (hit.length && dist(hit[0]) <= 45 * 86400000) return hit[0];
+    // 가까운 달에 맞는 요일이 없으면 옛 메모에 남은 줄: 지난 1년에서 요일이 맞는 가장 가까운 날 (12-30 숨형: 새 일정으로 되살아나지 않게)
+    for (let dm = -1; dm >= -12; dm--) {
+      const d = new Date(y, m + dm, day);
+      if (d.getDate() === day && DOW[d.getDay()] === dow) return d;
+    }
   }
   const thisMonth = new Date(y, m, day);
   if (thisMonth.getDate() === day && day >= base.getDate() - 15) return thisMonth;

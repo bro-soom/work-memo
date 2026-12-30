@@ -1121,3 +1121,4 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .lname:hover .pen-ic { opacity: 1; }
 /* 새로 넣는 칸(예: 농협캐피탈)은 보통 입력칸 모양 */
 .settings #new-lender, .settings #new-alias { border: 1px solid var(--line); background: #fff; }
+.rg-sent b { color: var(--blue); font-weight: 700; }

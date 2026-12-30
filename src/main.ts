@@ -100,7 +100,7 @@ import { parseNote } from "./parse";
 import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDays, addMonths, upcomingHoliday, AFTER_MSGS } from "./schedule";
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc, NO_FOLDER } from "./docs";
-import { PLACE_LABEL, canAutoCreate, createFolder, folderDirs, folderMovesToday, folderProblems, folderRetryDue, locateFolder, setFolderDir, syncFolders, undoFolderMove } from "./folders";
+import { STOP, PLACE_LABEL, canAutoCreate, createFolder, folderDirs, folderMovesToday, folderProblems, folderRetryDue, locateFolder, setFolderDir, syncFolders, undoFolderMove } from "./folders";
 import type { Place } from "./folders";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
 import { openPrev } from "./note-prev";
@@ -554,19 +554,29 @@ async function renderDash() {
   const repText = (kind: DealKind, cs: Customer[]) => (kind === "직접" ? kakaoText(cs, rules, planDates) : brokerText(cs, rules, planDates));
   // 오늘 카톡 복사한 접수자와 시각 (12-29 숨형). 하루가 지나면 비움
   let sent: Record<string, string> = {};
+  // 보낸 문구: 카드 → 고객 id → 그때 상태. 지금과 다르면 "바뀜"으로 표시 (12-30 숨형)
+  let sentText: Record<string, Record<string, string>> = {};
   try {
-    const s = JSON.parse(sentRaw || "{}") as { date?: string; at?: Record<string, string> };
-    if (s.date === now) sent = s.at ?? {};
+    const s = JSON.parse(sentRaw || "{}") as { date?: string; at?: typeof sent; text?: typeof sentText };
+    if (s.date === now) {
+      sent = s.at ?? {};
+      sentText = s.text ?? {};
+    }
   } catch {
     /* 깨졌으면 아직 안 보낸 것으로 */
   }
-  const sentTag = (key: string) => (sent[key] ? `<span class="muted thin rg-sent" title="오늘 ${sent[key]}에 카톡 복사함">보냄 ${sent[key]}</span>` : "");
+  const movedSince = (key: string, c: Customer) => !!sent[key] && !!sentText[key] && sentText[key][c.id] !== reportStatus(c, rules, planDates);
+  const sentTag = (key: string, cs: Customer[]) => {
+    if (!sent[key]) return "";
+    const n = cs.filter((c) => movedSince(key, c)).length;
+    return `<span class="muted thin rg-sent" title="오늘 ${sent[key]}에 카톡 복사함${n ? ` · 그 뒤 ${n}명 바뀜` : ""}">보냄 ${sent[key]}${n ? ` <b>바뀜 ${n}</b>` : ""}</span>`;
+  };
   const repGrid = (kind: DealKind, gs: [string, Customer[]][]) => {
     const card = ([w, cs]: [string, Customer[]]) => {
       const key = `${kind}|${w}`;
       const open = reportOpenCard.has(key);
       return `<div class="rg ${open ? "open" : ""}">
-              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b>${sentTag(key)}<span class="muted thin">${cs.length}</span>${cs.some(lateC) ? `<span class="late-tag">날짜 지남 ${cs.filter(lateC).length}</span>` : ""}
+              <div class="rg-h"><b title="${esc(w)}">${esc(w)}</b>${sentTag(key, cs)}<span class="muted thin">${cs.length}</span>${cs.some(lateC) ? `<span class="late-tag">날짜 지남 ${cs.filter(lateC).length}</span>` : ""}
                 <button class="b xs" data-rtoggle="${esc(key)}" title="보낼 카톡 문구 보기" aria-expanded="${open}"><span class="chev sm${open ? " on" : ""}" aria-hidden="true"></span></button>
                 <button class="b xs p" data-rcopy="${esc(key)}">카톡 복사</button></div>
               ${cs
@@ -574,7 +584,7 @@ async function renderDash() {
                   (c) => `<div class="rg-row"><a href="#" data-open="${c.id}">${esc(c.name)}</a>
                 <span class="memo-edit" contenteditable="plaintext-only" spellcheck="false" data-memo="${c.id}" title="눌러서 이 고객의 보고 문구만 고치기 (지우면 자동 문구로)">${lateC(c) ? esc(reportStatus(c, rules, planDates)).replace(/\S+$/, `<b class="late">$&</b>`) : esc(reportStatus(c, rules, planDates))}</span>${lateC(c) ? `<span class="late-tag">지남</span>` : ""}${
                     kind === "중개" && c.lender ? `<span class="muted tiny">${esc(headName(c.lender))}</span>` : ""
-                  }${c.changed_at === now ? `<span class="dot-new" title="오늘 바뀜">●</span>` : ""}</div>`,
+                  }${(sentText[key] ? movedSince(key, c) : c.changed_at === now) ? `<span class="dot-new" title="${sentText[key] ? "보낸 뒤 바뀜" : "오늘 바뀜"}">●</span>` : ""}</div>`,
                 )
                 .join("")}
               ${open ? `<div class="kk">${esc(repText(kind, cs))}</div>` : ""}</div>`;
@@ -600,6 +610,8 @@ async function renderDash() {
     for (const e of parseSchedule(n.body, baseOf(n.updated_at))) {
       const k = `${c.id}|${e.kind}|${e.date}|${e.time}`;
       if (e.date < now || e.date > weekEnd || evSeen.has(k)) continue;
+      // 이미 기표한 고객의 메모에 남은 옛 일정 줄은 새 일정이 아님 (12-30 숨형)
+      if (isDone(c.status) && gpOf(c) < now) continue;
       evSeen.add(k);
       events.push({ ...e, c });
     }
@@ -1241,10 +1253,12 @@ async function renderDash() {
       const key = b.dataset.rcopy!;
       const t = new Date();
       sent[key] = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
-      await setSetting("report_sent", JSON.stringify({ date: now, at: sent }));
+      sentText[key] = Object.fromEntries(g[1].map((c) => [c.id, reportStatus(c, rules, planDates)]));
+      await setSetting("report_sent", JSON.stringify({ date: now, at: sent, text: sentText }));
+      b.closest(".rg")!.querySelectorAll(".dot-new").forEach((x) => x.remove());
       const head = b.closest(".rg-h")!;
       head.querySelector(".rg-sent")?.remove();
-      head.querySelector("b")!.insertAdjacentHTML("afterend", sentTag(key));
+      head.querySelector("b")!.insertAdjacentHTML("afterend", sentTag(key, g[1]));
       b.textContent = "복사됨";
       setTimeout(() => (b.textContent = "카톡 복사"), 1500);
     }),
@@ -1435,6 +1449,9 @@ async function renderDash() {
 
 /** 고객 목록을 그릴 때 채우는 고객별 기표일 */
 let listFunded = new Map<number, string>();
+/** 보류·취소 칸에 있는 고객 id → 그 칸 이름. 고객의 진행 상태는 옛 값으로 남아 있어 목록에는 칸 이름을 보임 (12-30 숨형) */
+let listStopped = new Map<number, string>();
+const listStatus = (c: Customer): string => listStopped.get(c.id) ?? c.status;
 
 /** 고객 목록 열: 제목을 끌어서 순서를 바꾸고, 순서는 설정에 저장 */
 const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }> = {
@@ -1447,7 +1464,7 @@ const LIST_COLS: Record<string, { label: string; cell: (c: Customer) => string }
   },
   phone: { label: "연락처", cell: (c) => esc(c.phone) },
   partner: { label: "접수자", cell: (c) => esc(partnerText(c)) },
-  status: { label: "진행 상태", cell: (c) => chip(c.status) },
+  status: { label: "진행 상태", cell: (c) => chip(listStatus(c)) },
   sub: { label: "내 메모 상태", cell: (c) => esc(c.sub_status) },
   reaction: { label: "반응도", cell: (c) => dots(c.reaction) },
   last: {
@@ -1479,7 +1496,7 @@ const SORT_VAL: Record<string, (c: Customer, kind: string) => string | number> =
   phone: (c) => c.phone,
   partner: (c) => (partnerText(c) === "-" ? "" : partnerText(c)),
   // 글자순이 아니라 진행 순서대로. 진행 칸에 없는 상태(부결·보류 등)는 그 뒤에 이름끼리 모음
-  status: (c) => (c.status ? `${statuses().indexOf(c.status) + 1 || 999} ${c.status}` : ""),
+  status: (c) => (listStatus(c) ? `${statuses().indexOf(listStatus(c)) + 1 || 999} ${listStatus(c)}` : ""),
   sub: (c) => c.sub_status,
   reaction: (c) => Number(c.reaction) || 0,
   last: (c) => c.last_contact,
@@ -1689,12 +1706,14 @@ function applyColWidths(order: string[], w: Record<string, number>): void {
 async function renderList() {
   const filter = state.filter === "전체" ? "" : state.filter;
   // 자료는 한꺼번에 읽음. 고객 전체를 이미 읽으므로 검색어가 있을 때만 따로 찾음 (12-28 숨형)
-  const [aliases, colorsNow, all, pyoRows, hits, fullOrder, hidden, widths] = await Promise.all([
+  const [aliases, colorsNow, all, pyoRows, hits, boards, inBoard, fullOrder, hidden, widths] = await Promise.all([
     loadAliases(),
     customerColors(),
     allCustomers(),
     fundedRows(),
-    state.query.trim() ? listCustomers(state.query, filter) : null,
+    state.query.trim() ? listCustomers(state.query, "") : null,
+    listBoards(),
+    customerBoards(),
     listColOrder(), // 숨긴 칸까지 모두
     listHidden(),
     listColWidths(),
@@ -1702,11 +1721,13 @@ async function renderList() {
   if (state.view.kind !== "list") return; // 읽는 사이 다른 탭으로 넘어갔으면 그 화면을 덮지 않음
   noteColors = colorsNow;
   listFunded = fundedDates(all, pyoRows);
+  const stops = new Map(boards.filter((b) => b.on_dash === 0 && STOP.test(b.title)).map((b) => [b.id, b.title.trim()]));
+  listStopped = new Map([...inBoard].filter(([, b]) => stops.has(b)).map(([c, b]) => [c, stops.get(b)!]));
   // listCustomers와 같은 순서: 최근에 고친 고객 먼저
   const base =
-    hits ??
+    hits?.filter((c) => !filter || listStatus(c) === filter) ??
     all
-      .filter((c) => !filter || c.status === filter)
+      .filter((c) => !filter || listStatus(c) === filter)
       .sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : b.id - a.id));
   const kOf = (c: Customer) => kindOfC(c, aliases);
   // 거르기: 직접 / 중개 / 자건(빨강 메모, 직접 담당 건은 직접과 겹침)
@@ -1724,7 +1745,7 @@ async function renderList() {
     });
   }
   const order = fullOrder.filter((k) => !hidden.has(k));
-  const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => c.status === s).length);
+  const countOf = (s: string) => (s === "전체" ? all.length : all.filter((c) => listStatus(c) === s).length);
   // 고객이 수천 명이어도 바로 뜨게 앞쪽 줄만 먼저 그리고, 아래로 내리면 이어서 그림 (다시 그릴 땐 보던 데까지)
   let shown = Math.min(rows.length, Math.max(200, $$("[data-row]").length));
   const rowsHtml = (from: number, to: number) =>
@@ -1734,7 +1755,7 @@ async function renderList() {
       .join("");
   setTop("고객 목록", `${all.length}명 중 ${rows.length}명${state.query ? ` · "${state.query}"` : ""}`);
   $("#content").innerHTML = `
-    <div class="filterbar">${["전체", ...statuses()]
+    <div class="filterbar">${["전체", ...statuses(), ...new Set(stops.values())]
       .map(
         (s) =>
           `<button class="filter ${state.filter === s ? "on" : ""}" data-filter="${s}">${s} <span class="n">${countOf(s)}</span></button>`,
