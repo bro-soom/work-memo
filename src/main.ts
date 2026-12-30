@@ -100,7 +100,7 @@ import { parseNote } from "./parse";
 import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDays, addMonths, upcomingHoliday, AFTER_MSGS } from "./schedule";
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc, NO_FOLDER } from "./docs";
-import { STOP, PLACE_LABEL, canAutoCreate, createFolder, folderDirs, folderMovesToday, folderProblems, folderRetryDue, locateFolder, setFolderDir, syncFolders, undoFolderMove } from "./folders";
+import { STOP, PLACE_LABEL, canAutoCreate, createFolder, folderDirs, folderMovesToday, folderProblems, folderRetryDue, locateFolder, madeText, setFolderDir, syncFolders, undoFolderMove } from "./folders";
 import type { Place } from "./folders";
 import { listTrash, restore, deleteForever, purgeTrash, TRASH_DAYS } from "./trash";
 import { openPrev } from "./note-prev";
@@ -1609,7 +1609,8 @@ async function customerMenu(e: MouseEvent, cid: number): Promise<void> {
     {
       label: "서류 폴더 열기",
       run: async () => {
-        const path = (await locateFolder(c)) || (canAutoCreate(c) ? await createFolder(c) : "");
+        const path = await locateFolder(c);
+        if (!path && canAutoCreate(c)) return toast(madeText(await createFolder(c)));
         if (!path) return toast("연결된 폴더가 없습니다. 고객 정보의 '서류 폴더'에서 새로 만들 수 있습니다", true);
         await invoke("open_folder", { path });
       },
@@ -2616,7 +2617,7 @@ async function renderDetail(id: number) {
     const rec = i === 0 ? recs[0] : "같은 고객으로 묶임 (이름·전화번호 일치)";
     return `<section class="dsticky" data-note="${n.id}" style="--bar:${col.bar};--body:${col.body}" aria-label="${esc(who)} 스티커 메모">
       <div class="dbar"><b class="who">${esc(who)} <span data-nwhere>${board ? `(${esc(board.title)})` : ""}</span></b><span class="dt">${esc(n.created_at.slice(0, 16))}</span>
-        <button data-nnew title="새 메모">＋</button><button data-nfolder title="고객 서류 폴더 열기">폴더</button><button data-ncolor title="메모 색 바꾸기">색</button><button data-nprev title="이 메모의 이전 내용 보기·되살리기">이전</button><button data-ndel title="이 메모 삭제">삭제</button></div>
+        <button data-nnew title="새 메모">＋</button><button data-nfolder title="고객 서류 폴더 열기 (없으면 만들기)">폴더</button><button data-ncolor title="메모 색 바꾸기">색</button><button data-nprev title="이 메모의 이전 내용 보기·되살리기">이전</button><button data-ndel title="이 메모 삭제">삭제</button></div>
       <textarea data-nbody spellcheck="false" style="${memoFont}">${esc(n.body)}</textarea>
       <div class="dfoot"><select data-nboard title="이 메모가 들어갈 목록" aria-label="목록">${boardOptions(n)}</select><span class="rec" title="${esc(rec)}">${esc(rec)}</span><button class="guide" data-nreview title="이 메모로 BNK 심사의뢰서 엑셀 만들기">심사의뢰서</button>
         <div class="dfoot-btns" data-nfbrow hidden><span class="fb-lbl">피드백</span>${FEEDBACKS.map((f) => `<button class="guide" data-nfb="${f.key}" hidden>${f.label}</button>`).join("")}</div></div>
@@ -3101,6 +3102,7 @@ async function renderDetail(id: number) {
   $("#open-note").addEventListener("click", openOrMakeNote);
   content.querySelector("#make-note")?.addEventListener("click", openOrMakeNote);
 
+  let disarmFolder: (() => void) | null = null;
   $("#folder").addEventListener("click", async () => {
     await flushCustomer();
     try {
@@ -3109,16 +3111,29 @@ async function renderDetail(id: number) {
       let path = await locateFolder(cur);
       if (!path && !canAutoCreate(cur) && btn.dataset.armed !== "1") {
         // 옛 폴더가 따로 있을 수 있어 한 번 더 확인
+        // 메모가 있으면 #folder는 숨어 있고 메모 위 [폴더]가 보이므로 둘 다 바꿈
+        const label = (t: string) => $$<HTMLButtonElement>("[data-nfolder]", content).forEach((b) => (b.textContent = t));
         btn.dataset.armed = "1";
-        btn.textContent = "연결된 폴더 없음 · 한 번 더 누르면 새로 만듦";
-        setTimeout(() => {
+        btn.textContent = "한 번 더 누르면 만들기";
+        label("한 번 더 누르면 만들기");
+        toast("연결된 폴더가 없습니다. 옛 폴더가 있으면 직접 열어 주세요");
+        disarmFolder = () => {
+          clearTimeout(t);
+          disarmFolder = null;
           btn.dataset.armed = "";
           btn.textContent = "서류 폴더";
-        }, 4000);
+          label("폴더");
+        };
+        const t = setTimeout(disarmFolder, 4000);
         return;
       }
-      path ||= await createFolder(cur);
-      await invoke("open_folder", { path });
+      if (path) await invoke("open_folder", { path });
+      else {
+        path = await createFolder(cur);
+        disarmFolder?.();
+        $$(".toast").forEach((x) => (x.hidden = true)); // 앞 안내와 겹치지 않게
+        toast(madeText(path));
+      }
       c.folder_path = path;
       $("#folder").title = path;
       $("#folder-path").textContent = path;
@@ -3358,9 +3373,9 @@ async function renderSettings() {
           <div class="row"><span class="lbl">지켜볼 폴더</span><input id="doc-dir" value="${esc(ds.dir)}" /><button class="mini" data-pick="doc-dir">폴더 고르기</button><button id="save-doc-dir" class="btn-primary">저장</button></div>
           <div class="row"><span class="lbl"></span><label class="sw"><input type="checkbox" id="doc-auto" ${ds.on ? "checked" : ""} /> 지켜볼 폴더에 받은 서류 자동 정리</label></div>
           <div class="row"><span class="lbl">심사의뢰서 양식</span><input id="rv-form" readonly value="${esc((await getSetting("review_form")) ?? "")}" placeholder="BNK 심사의뢰서 엑셀(.xlsx)을 골라 주세요" /><button class="mini" id="rv-pick">파일 고르기</button></div>
-          <details class="more"><summary>자세히</summary><p>새 고객은 [서류 폴더]를 처음 누르거나 첫 서류를 받을 때 <code>차주, 담보제공자 (접수자) C-0012</code> 폴더가 만들어집니다. 끝의 고객번호만 그대로 두면 폴더를 옮겨도 다시 찾습니다.</p>
+          <details class="more"><summary>자세히</summary><p>새 고객은 [서류 폴더]를 처음 누르거나 첫 서류를 받을 때 <code>차주, 담보제공자 (접수자) C-0012</code> 폴더를 만듭니다. 만들기만 하고 열지는 않으며, 다시 누르면 열립니다. 끝의 고객번호만 그대로 두면 폴더를 옮겨도 다시 찾습니다.</p>
           <p>기표 완료 칸으로 옮기면 "기표 고객"으로, 이름에 보류·취소·부결이 든 칸으로 옮기면 "부결·보류"로 폴더도 옮깁니다. 다시 진행 칸에 넣으면 "새 고객 폴더"로 돌아옵니다. 되돌리기는 대시보드의 받은 서류 칸에 있습니다. 전부터 있던 고객의 옛 폴더는 건드리지 않습니다.</p>
-          <p>받은 서류는 파일 이름 맨 앞의 고객 이름(예: 김수민 부가세)으로 찾아 옮깁니다. 켠 뒤에 받은 PDF·사진만 옮깁니다.</p></details>
+          <p>받은 서류는 파일 이름 맨 앞의 고객 이름(예: 김수민 부가세)으로 찾아 옮깁니다. 켠 뒤에 받은 PDF·사진만 옮기고, 고객 폴더를 새로 만들면 그전에 받아 둔 그 고객 서류도 함께 옮깁니다.</p></details>
         </div>
         <div class="card">
           <h2>자동 백업</h2>

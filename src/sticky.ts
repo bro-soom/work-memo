@@ -9,7 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isLate, planDate } from "./report";
 import { today } from "./types";
 import { normalizeScheduleText, mdLabel } from "./schedule";
-import { canAutoCreate, createFolder, folderName, locateFolder } from "./folders";
+import { canAutoCreate, createFolder, folderName, locateFolder, madeText } from "./folders";
 import { openDb, loadStatuses, getCustomer, getSetting, setSetting, allCustomers, allQuotes, listQuotes } from "./db";
 import { colorForKind, loadAliases, customerAmount, shortLender } from "./lender";
 import {
@@ -459,7 +459,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
       <button class="ic" id="new" title="새 메모">＋</button>
       <span class="title who" data-tauri-drag-region id="who"></span>
       <span class="date" data-tauri-drag-region id="date"></span>
-      <button class="ic" id="folder" title="고객 서류 폴더 열기">📁</button>
+      <button class="ic" id="folder" title="고객 서류 폴더 열기 (없으면 만들기)">📁</button>
       <button class="ic" id="color" title="메모 색 바꾸기">🎨</button>
       <button class="ic" id="pin" title="항상 위에 두기">📌</button>
       <button class="ic" id="more" title="더 보기">⋯</button>
@@ -749,11 +749,12 @@ async function noteView(id: number, ready?: () => Promise<void>) {
       return;
     }
     try {
-      let path = await locateFolder(c);
+      const path = await locateFolder(c);
       if (!path) {
         const lost = canAutoCreate(c) ? "폴더가 없습니다." : "연결된 폴더가 없습니다. 옛 폴더가 있으면 직접 열어 주세요.";
-        if (!(await confirmBar(`${lost} 새로 만들까요?\n${folderName(c)}`, "만들고 열기"))) return;
-        path = await createFolder(c);
+        if (!(await confirmBar(`${lost} 새로 만들까요?\n${folderName(c)}`, "만들기"))) return;
+        toast(madeText(await createFolder(c)));
+        return;
       }
       await invoke("open_folder", { path });
     } catch (err) {
