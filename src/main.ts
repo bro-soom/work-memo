@@ -267,6 +267,7 @@ function setTop(title: string, count = "", html = "", extra = "") {
 
 /** 고객 화면에서 되돌아갈 곳 = 고객 화면을 열기 전에 보던 화면 */
 let backView: View = { kind: "list" };
+let backSpot: (() => void) | null = null;
 const VIEW_NAMES: Record<View["kind"], string> = { dash: "대시보드", list: "목록", memos: "스티커 메모", detail: "목록", settings: "설정" };
 
 async function go(v: View) {
@@ -276,8 +277,11 @@ async function go(v: View) {
     flushCurrent = null;
     await f();
   }
+  // 고객 화면에서 들어오기 전 화면으로 돌아가면 보던 자리(스크롤·펼침)를 되살림
+  const restore = state.view.kind === "detail" && v.kind === backView.kind && v.kind !== "detail" ? backSpot : null;
   if (v.kind === "detail" && state.view.kind !== "detail") {
     backView = state.view;
+    backSpot = viewSpot();
     history.pushState(null, ""); // 뒤로 가기 신호(popstate)를 받을 수 있게
   }
   state.view = v;
@@ -291,6 +295,7 @@ async function go(v: View) {
   else if (v.kind === "memos") await renderMemos();
   else if (v.kind === "detail") await renderDetail(v.id);
   else await renderSettings();
+  if (restore && state.view === v) restore();
 }
 
 /** 누르고 있거나 끄는 중 (이때 다시 그리면 잡은 줄이 없어짐) */
@@ -311,23 +316,30 @@ function midWork(): boolean {
   return document.hasFocus() || el.value !== el.defaultValue;
 }
 
-/** 다른 창에서 메모가 바뀌었을 때: 보던 자리(스크롤)와 펼쳐 둔 설명을 그대로 두고 내용만 새로 그림 */
-async function refreshView() {
-  const kind = state.view.kind;
-  const draw = kind === "dash" ? renderDash : kind === "list" ? renderList : kind === "memos" ? renderMemos : null;
-  if (!draw) return;
+/** 지금 화면의 보던 자리(스크롤 위치·펼쳐 둔 칸)를 기억 → 돌려받은 함수를 다시 그린 뒤 부르면 그 자리로 */
+function viewSpot(): () => void {
   const box = $("#content");
   const parts = () => [box, ...$$<HTMLElement>(".memo-scroll, .stage-body, .box-scroll, .settle-scroll", box)];
   const was = parts().map((el) => [el.scrollTop, el.scrollLeft]);
   const opened = $$<HTMLDetailsElement>("details", box).map((d) => d.open);
   const help = document.querySelector<HTMLElement>("#m-help-text")?.hidden === false;
+  return () => {
+    $$<HTMLDetailsElement>("details", box).forEach((d, i) => (d.open = opened[i] ?? d.open));
+    if (help) $("#m-help").click();
+    parts().forEach((el, i) => {
+      if (was[i]) [el.scrollTop, el.scrollLeft] = was[i];
+    });
+  };
+}
+/** 다른 창에서 메모가 바뀌었을 때: 보던 자리(스크롤)와 펼쳐 둔 설명을 그대로 두고 내용만 새로 그림 */
+async function refreshView() {
+  const kind = state.view.kind;
+  const draw = kind === "dash" ? renderDash : kind === "list" ? renderList : kind === "memos" ? renderMemos : null;
+  if (!draw) return;
+  const spot = viewSpot();
   await draw();
   if (state.view.kind !== kind) return;
-  $$<HTMLDetailsElement>("details", box).forEach((d, i) => (d.open = opened[i] ?? d.open));
-  if (help) $("#m-help").click();
-  parts().forEach((el, i) => {
-    if (was[i]) [el.scrollTop, el.scrollLeft] = was[i];
-  });
+  spot();
 }
 
 /* ================= 영업 대시보드 ================= */
