@@ -4083,7 +4083,7 @@ async function renderSettings() {
     let plan: TextPlan | null = null;
     const busy = (on: boolean) => {
       pick.disabled = undo.disabled = on;
-      goBtn.disabled = on || !(plan?.items.length || plan?.overlaps.some((o) => o.to !== ""));
+      goBtn.disabled = on || !(plan?.items.length || plan?.reactions.length || plan?.overlaps.some((o) => o.to !== ""));
     };
     const showDone = async () => {
       const d = await textImported();
@@ -4107,6 +4107,7 @@ async function renderSettings() {
           `${esc(p.files.join(", "))}<br>나눈 글 <b>${p.total}</b>개 · 고객 <b>${p.customer}</b> · 고객으로 못 알아본 글 <b>${p.other.length}</b>` +
           `<br>가져올 글 <b>${p.items.length}</b>개 (새로 ${p.fresh} · 파일에서 고친 것 ${p.changed}) → 스티커 메모 <b>${p.notes}</b>개` +
           (p.known ? `<br>이미 프로그램에 있는 고객 <b>${p.known}</b>건은 고객 정보를 바꾸지 않고 지난 메모로만 붙입니다` : "") +
+          (p.reactions.length ? `<br>이미 가져온 고객 중 비어 있는 반응도를 채울 고객 <b>${p.reactions.length}</b>명` : "") +
           (p.noDate ? `<br>날짜를 못 찾은 글 <b>${p.noDate}</b>개` : "") +
           (skip.length ? `<br>건너뜀: ${esc(skip.join(" · "))}` : "") +
           (p.other.length
@@ -4130,7 +4131,7 @@ async function renderSettings() {
         const r = await importText(p, (d, t) => (msg.textContent = `가져오는 중… ${d} / ${t}`));
         const sorted = await sortImported();
         notifyChanged("all");
-        toast(`메모장 글 ${r.items}개를 가져왔습니다 (스티커 메모 ${r.notes}개 · 새 고객 ${r.customers}명${r.remarks ? ` · 특이사항 넣은 고객 ${r.remarks}명` : ""}${sorted})`);
+        toast(`메모장 글 ${r.items}개를 가져왔습니다 (스티커 메모 ${r.notes}개 · 새 고객 ${r.customers}명${r.remarks ? ` · 특이사항 넣은 고객 ${r.remarks}명` : ""}${r.reactions ? ` · 반응도 채운 고객 ${r.reactions}명` : ""}${sorted})`);
         await showDone();
       } catch (err) {
         msg.textContent = "가져오다 멈췄습니다: " + String(err) + " (파일을 다시 고르면 이어서 가져옵니다)";
@@ -4186,7 +4187,7 @@ function overlapBox(list: Overlap[], changed: () => void): HTMLElement {
   const head = () => {
     const n = (f: (o: Overlap) => boolean) => list.filter(f).length;
     const left = n((o) => o.to === "");
-    return `이미 있는 고객 <b>${list.length}</b>건 → 특이사항만 넣음 <b>${n((o) => typeof o.to === "number")}</b> · 새 고객으로 <b>${n((o) => o.to === "new")}</b>${left ? ` · <b class="late">넣지 않음 ${left}</b>` : ""}`;
+    return `이미 있는 고객 <b>${list.length}</b>건 → 특이사항·반응도만 넣음 <b>${n((o) => typeof o.to === "number")}</b> · 새 고객으로 <b>${n((o) => o.to === "new")}</b>${left ? ` · <b class="late">넣지 않음 ${left}</b>` : ""}`;
   };
   box.innerHTML =
     `<div data-sum>${head()}</div><p class="muted">이름만 같은 고객은 맨 위에 있습니다. 같은 사람인지 보고 골라 주세요. 고르지 않으면 넣지 않습니다.</p>` +

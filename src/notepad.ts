@@ -106,6 +106,8 @@ export interface Overlap {
 }
 export interface TextPlan {
   overlaps: Overlap[];
+  /** 이미 가져온 엑셀 고객 가운데 반응도가 비어 있어 채울 고객 (12-30 숨형) */
+  reactions: { id: number; value: number }[];
   files: string[];
   total: number; // 나눈 덩이
   customer: number;
@@ -144,12 +146,14 @@ const hasCellMemo = (r: Roster) => r.memo.split("\n").filter((l) => l.trim()).le
 const dayOf = (ms: number) => localTime(new Date(ms)).slice(0, 10);
 
 export async function scanText(files: { name: string; mtime: number; bytes: Uint8Array }[]): Promise<TextPlan> {
-  const plan: TextPlan = { files: files.map((f) => f.name), total: 0, customer: 0, other: [], known: 0, noDate: 0, fresh: 0, changed: 0, same: 0, editedHere: 0, notes: 0, items: [], overlaps: [] };
+  const plan: TextPlan = { files: files.map((f) => f.name), total: 0, customer: 0, other: [], known: 0, noDate: 0, fresh: 0, changed: 0, same: 0, editedHere: 0, notes: 0, items: [], overlaps: [], reactions: [] };
   const tracked = await db().select<Tracked[]>(`SELECT * FROM smemo_files WHERE ${MINE}`);
   const done = new Set(tracked.map((t) => t.hash));
   const have = new Set((await db().select<{ body: string }[]>("SELECT body FROM notes")).map((n) => hashOf(cleanText(n.body))));
   const index = await customerIndex();
   let rows: Awaited<ReturnType<typeof rosterRows>> | null = null;
+  const added = await loadRemarks();
+  const notesOf = new Map(tracked.map((t) => [t.hash, idsOf(t)]));
   const seen = new Set<string>();
   for (const f of files) {
     const blocks = splitBlocks(decodeText(f.bytes)).map((text) => ({ text, hash: hashOf(text) }));
@@ -189,6 +193,14 @@ export async function scanText(files: { name: string; mtime: number; bytes: Uint
 
       if (seen.has(b.hash) || done.has(b.hash) || (rounds.length === 1 && have.has(b.hash))) {
         plan.same++;
+        // 전에 특이사항만 넣은 고객: 그때 넣은 고객을 다시 찾아 빈 반응도를 채움
+        const value = roster && !seen.has(b.hash) && done.has(b.hash) ? reactionOf(roster) : 0;
+        if (roster && value) {
+          const list = matchRoster(roster, p, (rows ??= await rosterRows()));
+          const id = await importedTo(notesOf.get(b.hash) ?? [], roster, list, added);
+          if (id !== null && !(await reactionNow(id))) plan.reactions.push({ id, value });
+        }
+        seen.add(b.hash);
         continue;
       }
       seen.add(b.hash);
@@ -235,6 +247,7 @@ export interface TextResult {
   notes: number;
   customers: number;
   remarks: number; // 특이사항을 덧붙인 고객
+  reactions: number; // 반응도를 채운 고객
 }
 
 /** 특이사항 칸에 덧붙인 기록 (되돌리기용) */
@@ -254,6 +267,29 @@ async function addRemark(id: number, text: string): Promise<boolean> {
   return true;
 }
 
+const reactionOf = (r: Roster) => Number(rosterFields(r).reaction) || 0;
+/** 지금 반응도 (0 = 비어 있음). 없는 고객이면 1을 돌려줘 채우지 않게 함 */
+const reactionNow = async (id: number) => (await db().select<{ reaction: number }[]>("SELECT reaction FROM customers WHERE id = $1", [id]))[0]?.reaction ?? 1;
+
+/** 전에 가져온 엑셀 글을 어느 고객에게 넣었는지: 붙인 메모 → 덧붙인 특이사항 기록 → 자동으로 찾은 고객. 확실하지 않으면 null */
+async function importedTo(noteIds: number[], r: Roster, match: Match, added: AddedRemark[]): Promise<number | null> {
+  for (const id of noteIds) {
+    const n = await getNote(id);
+    if (n?.customer_id) return n.customer_id;
+  }
+  const hit = match.list.filter((c) => r.remark && added.some((a) => a.id === c.id && a.text === r.remark));
+  return hit.length === 1 ? hit[0].id : match.auto;
+}
+
+/** 비어 있는 반응도만 채움. 숨형이 고른 반응도는 그대로 */
+async function fillReaction(id: number, value: number): Promise<boolean> {
+  if (!value || (await reactionNow(id))) return false;
+  const log = JSON.parse((await getSetting("notepad_reactions")) || "[]") as { id: number; value: number }[];
+  await setSetting("notepad_reactions", JSON.stringify([...log, { id, value }]));
+  await db().execute("UPDATE customers SET reaction = $1 WHERE id = $2", [value, id]);
+  return true;
+}
+
 export async function importText(plan: TextPlan, onProgress?: (done: number, total: number) => void): Promise<TextResult> {
   const aliases = await loadAliases();
   const index = await customerIndex();
@@ -265,6 +301,8 @@ export async function importText(plan: TextPlan, onProgress?: (done: number, tot
   let i = 0;
   // 새 글부터: 고객은 가장 새 글로 만들고, 옛 글은 붙이기만 함
   let remarks = 0;
+  let reactions = 0;
+  for (const x of plan.reactions) if (await fillReaction(x.id, x.value)) reactions++;
   const target = new Map<Item, Overlap>();
   for (const o of plan.overlaps) if (o.to !== "") target.set(o.item, o);
   const items = [...plan.items, ...target.keys()].sort((a, b) => b.rounds[0].day.localeCompare(a.rounds[0].day));
@@ -275,6 +313,7 @@ export async function importText(plan: TextPlan, onProgress?: (done: number, tot
     if (over && over.to !== "new") {
       cid = over.to as number;
       if (await addRemark(cid, it.roster!.remark)) remarks++;
+      if (await fillReaction(cid, reactionOf(it.roster!))) reactions++;
       if (!over.withMemo) {
         await track(it, []);
         continue;
@@ -344,7 +383,7 @@ export async function importText(plan: TextPlan, onProgress?: (done: number, tot
   }
   onProgress?.(items.length, items.length);
   await setSetting("notepad_last", localTime(new Date()));
-  return { items: items.length, notes, customers, remarks };
+  return { items: items.length, notes, customers, remarks, reactions };
 }
 
 /* ---------- 되돌리기 ---------- */
@@ -364,6 +403,9 @@ export async function undoText(): Promise<{ notes: number[]; customers: number }
     await db().execute("UPDATE customers SET remark = $1 WHERE id = $2", [left, a.id]);
   }
   await setSetting("notepad_remarks", "[]");
+  for (const x of JSON.parse((await getSetting("notepad_reactions")) || "[]") as { id: number; value: number }[])
+    await db().execute("UPDATE customers SET reaction = 0 WHERE id = $1 AND reaction = $2", [x.id, x.value]);
+  await setSetting("notepad_reactions", "[]");
   const ids = (await db().select<Tracked[]>(`SELECT * FROM smemo_files WHERE ${MINE}`)).flatMap(idsOf);
   for (const id of ids) await db().execute("DELETE FROM notes WHERE id = $1", [id]);
   let customers = 0;
