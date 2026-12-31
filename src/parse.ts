@@ -98,8 +98,8 @@ function readQuote(line: string, lender: string, at?: number): ParsedQuote {
   };
 }
 
-const DONE_MARKS = "▣■☑✔✅";
-const TODO_MARKS = "□☐";
+export const DONE_MARKS = "▣■☑✔✅";
+export const TODO_MARKS = "□☐";
 /** 한도 줄 모양: "2순위 80% 4,900 …". 앞에 ▣·□ 표시가 있어도 됨 */
 const QUOTE_LINE = new RegExp(`^(?:[${DONE_MARKS}${TODO_MARKS}]\\s*)?(?:선순위|후순위|[1-9]\\s*순위).*\\d\\s*%`);
 /** 금융사까지 한 줄에 쓴 한도: "OK저축 : 4순위 65%이하 9,900 / 7.83%" */
