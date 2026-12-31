@@ -611,6 +611,12 @@ fn migrations() -> Vec<Migration> {
         description: "note_prev",
         sql: include_str!("../migrations/017_note_prev.sql"),
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 18,
+        description: "provider_info",
+        sql: include_str!("../migrations/018_provider_info.sql"),
+        kind: MigrationKind::Up,
     }]
 }
 

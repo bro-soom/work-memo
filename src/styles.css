@@ -530,17 +530,29 @@ dl.kv dt, dl.kv dd { height: 28px; }
 .detail .dsticky { flex: 0 1 420px; min-width: 310px; }
 .autoinfo .bh { gap: 8px; white-space: nowrap; }
 .autoinfo .bh .muted { font-weight: 400; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
-.autoinfo dl.kv { grid-template-columns: 68px minmax(0, 1fr); }
-@container (min-width: 520px) { .autoinfo dl.kv { grid-template-columns: 68px minmax(0, 1fr) 68px minmax(0, 1fr); column-gap: 10px; } }
+.autoinfo dl.kv { grid-template-columns: 84px minmax(0, 1fr); }
+/* 차주 / 담보제공자 묶음: 좁으면 위아래, 넓으면 나란히 */
+.autoinfo .people { border: solid var(--line-soft); border-width: 6px 0; }
+.autoinfo .people dl + dl { border-top: 1px solid var(--line-soft); }
+.autoinfo dd .part { flex: 3; min-width: 0; display: flex; align-items: center; }
+.autoinfo dd .part + .muted + .part { flex: 1; }
+@container (min-width: 520px) {
+  .autoinfo > dl.kv { grid-template-columns: 84px minmax(0, 1fr) 84px minmax(0, 1fr); column-gap: 10px; }
+  .autoinfo .people { display: grid; grid-template-columns: 1fr 1fr; }
+  .autoinfo .people dl + dl { border-top: 0; border-left: 1px solid var(--line-soft); }
+}
 .autoinfo dd .in { flex: 1; min-width: 0; border-color: transparent; background: transparent; padding: 0 4px; }
 .autoinfo dd .in:hover { background: #f4f6f9; }
 .autoinfo dd .in:focus { background: #fff; border-color: transparent; }
 .autoinfo dd > span { flex: none; }
-.autoinfo dd.mine .in { color: var(--blue); font-weight: 600; }
+.autoinfo .mine .in { color: var(--blue); font-weight: 600; }
 .autoinfo dd.tall { height: auto; min-height: 28px; grid-column: 2 / -1; }
 .autoinfo dt:has(+ dd.tall) { align-self: start; }
 .autoinfo dd textarea.in { height: auto; resize: none; line-height: 1.5; padding: 4px; border: 0; }
 .undo-auto { flex: none; border: 0; background: none; padding: 0 2px; font-size: 11px; color: var(--muted); text-decoration: underline; }
+/* 한 줄에 두 칸일 때는 번호가 잘리지 않게 ↺ 만 */
+.part .undo-auto { font-size: 0; text-decoration: none; }
+.part .undo-auto::before { content: "↺"; font-size: 13px; }
 .undo-auto:hover { color: var(--ink, #222); }
 .remark { padding: 0 14px 14px; }
 .remark textarea { border-color: var(--line); border-radius: 6px; }

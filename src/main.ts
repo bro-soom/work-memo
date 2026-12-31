@@ -98,7 +98,7 @@ import {
   syncStatuses,
 } from "./notes-db";
 import type { ColorMismatch } from "./notes-db";
-import { parseNote } from "./parse";
+import { parseNote, providerInfo } from "./parse";
 import { normalizeScheduleText, parseSchedule, baseOf, dayLabel, mdLabel, addDays, addMonths, upcomingHoliday, AFTER_MSGS } from "./schedule";
 import type { SchedEvent } from "./schedule";
 import { docSettings, setDocAuto, setDocDir, scanDownloads, docLists, undoDoc, moveDocManual, ignoreDoc, NO_FOLDER } from "./docs";
@@ -2573,20 +2573,22 @@ function pickColor(anchor: HTMLElement, current: string, onPick: (k: string) => 
   setTimeout(() => document.addEventListener("click", () => pop.remove(), { once: true }), 0);
 }
 
-/** 고객 화면 "메모에서 읽은 정보" 칸 [고객 정보 이름, 화면 이름] */
-const AUTO_FIELDS: [keyof Customer, string][] = [
+/** 고객 화면 "메모에서 읽은 정보" 칸 [고객 정보 이름, 화면 이름]. 묶음 = 진행 / 차주 / 담보제공자 / 그 밖 (12-31 숨형) */
+type AutoField = [keyof Customer, string];
+const AUTO_DEAL: AutoField[] = [
   ["received_at", "접수일"],
   ["funded_at", "기표일"],
   ["lender", "진행 금융사"],
   ["deal_amt", "진행금액"],
   ["partner", "접수자"],
   ["wrapper", "소개자"],
-  ["name", "차주"],
-  ["provider", "담보제공자"],
-  ["rrn", "주민번호"],
-  ["ownership", "소유"],
-  ["phone", "전화"],
-  ["carrier", "통신사"],
+];
+/** 연락처 / 통신사는 한 줄에 */
+const AUTO_PEOPLE: AutoField[][][] = [
+  [[["name", "차주"]], [["rrn", "주민번호"]], [["phone", "연락처"], ["carrier", "통신사"]]],
+  [[["provider", "담보제공자"]], [["provider_rrn", "주민번호"]], [["provider_phone", "연락처"], ["provider_carrier", "통신사"]]],
+];
+const AUTO_REST: AutoField[] = [
   ["nice", "NICE"],
   ["kcb", "KCB"],
   ["addr_jibun", "지번 주소"],
@@ -2619,6 +2621,21 @@ async function renderDetail(id: number) {
   const boardOptions = (n: (typeof notes)[number]) =>
     `<option value="">목록 없음</option>` +
     allBoards.map((b) => `<option value="${b.id}" ${b.id === n.board_id ? "selected" : ""}>${esc(b.title)}</option>`).join("");
+  /** "메모에서 읽은 정보" 한 줄. 칸이 둘이면(연락처 / 통신사) 한 줄에 나란히 */
+  const autoRow = (fields: AutoField[]) => {
+    const cell = ([k, label]: AutoField) => {
+      const input =
+        k === "existing_loans"
+          ? `<textarea id="au-${k}" class="in" data-auto="${k}" spellcheck="false"></textarea>`
+          : `<input id="au-${k}" class="in" data-auto="${k}" aria-label="${label}" ${k === "received_at" || k === "funded_at" ? 'type="date" max="2099-12-31"' : 'autocomplete="off" spellcheck="false"'} />`;
+      const tail = k === "lender" ? `<span id="deal-tags">${dealTags()}</span>` : k === "deal_amt" ? '<span class="muted">만원</span>' : "";
+      return `${input}${tail}<button type="button" class="undo-auto" data-reset="${k}" title="직접 고친 값을 지우고 메모에 적힌 값으로" hidden>메모대로</button>`;
+    };
+    const [k] = fields[0];
+    const dt = `<dt><label for="au-${k}">${fields.map((f) => f[1]).join(" / ")}</label></dt>`;
+    if (fields.length === 1) return `${dt}<dd class="${k === "existing_loans" ? "tall" : ""}" data-au="${k}">${cell(fields[0])}</dd>`;
+    return `${dt}<dd>${fields.map((f) => `<div class="part" data-au="${f[0]}">${cell(f)}</div>`).join('<span class="muted">/</span>')}</dd>`;
+  };
   const dealTags = () => dealTag(kindWithColor(c, notes[0]?.color)) + ownTag(c, notes[0]?.color);
 
   const stickyHtml = (n: (typeof notes)[number], i: number) => {
@@ -2682,14 +2699,9 @@ async function renderDetail(id: number) {
       </aside>
       <aside class="box autoinfo">
         <div class="bh">메모에서 읽은 정보<span class="muted">직접 고친 칸은 메모가 바뀌어도 그대로 둡니다</span></div>
-        <dl class="kv">${AUTO_FIELDS.map(
-          ([k, label]) =>
-            `<dt><label for="au-${k}">${label}</label></dt><dd class="${k === "existing_loans" ? "tall" : ""}" data-au="${k}">${
-              k === "existing_loans"
-                ? `<textarea id="au-${k}" class="in" data-auto="${k}" spellcheck="false"></textarea>`
-                : `<input id="au-${k}" class="in" data-auto="${k}" ${k === "received_at" || k === "funded_at" ? 'type="date" max="2099-12-31"' : 'autocomplete="off" spellcheck="false"'} />`
-            }${k === "lender" ? `<span id="deal-tags">${dealTags()}</span>` : k === "deal_amt" ? '<span class="muted">만원</span>' : ""}<button type="button" class="undo-auto" data-reset="${k}" title="직접 고친 값을 지우고 메모에 적힌 값으로" hidden>메모대로</button></dd>`,
-        ).join("")}</dl>
+        <dl class="kv">${AUTO_DEAL.map((f) => autoRow([f])).join("")}</dl>
+        <div class="people">${AUTO_PEOPLE.map((rows) => `<dl class="kv">${rows.map(autoRow).join("")}</dl>`).join("")}</div>
+        <dl class="kv">${AUTO_REST.map((f) => autoRow([f])).join("")}</dl>
       </aside>
     </div>`;
 
@@ -2740,14 +2752,19 @@ async function renderDetail(id: number) {
   });
 
   /* --- 메모에서 읽은 정보: 고친 칸은 표시해 두고, 메모를 다시 읽어도 그대로 둠 --- */
-  /** 기표일·진행금액은 고객 정보에 따로 저장된 값이 아니라 메모에서 계산한 값 */
+  /** 기표일·진행금액·담보제공자 정보는 고객 정보에 따로 저장된 값이 아니라 메모에서 계산한 값 */
+  let memoBody = notes[0]?.body ?? ""; // 가장 새 메모 (refreshState가 새로 읽음)
   const autoVals = async (): Promise<Record<string, string>> => {
     const amt = customerAmount(c, await listQuotes(id), await loadAliases());
+    const prov = providerInfo(memoBody, c.provider);
     return {
       ...(c as unknown as Record<string, string>),
       wrapper: c.wrapper || c.referrer,
       funded_at: fundedShown(c, fundedDates([c], await fundedRows())),
       deal_amt: amt ? amt.toLocaleString("ko-KR") : "",
+      provider_rrn: c.provider_rrn || prov.rrn,
+      provider_phone: c.provider_phone || prov.phone,
+      provider_carrier: c.provider_carrier || prov.carrier,
     };
   };
   const showAuto = async () => {
@@ -2771,8 +2788,8 @@ async function renderDetail(id: number) {
       // 날짜는 연도까지 다 친 뒤에만 저장 (치는 중에는 0002년 같은 값이 들어옴)
       if (el.type === "date" && v && !/^(19|20)\d\d-/.test(v)) return;
       const mine = manualKeys({ manual: pending.manual ?? c.manual });
-      // 기표일·진행금액을 비우면 메모에서 읽은 값으로
-      if ((k === "funded_at" || k === "deal_amt") && !v) mine.delete(k);
+      // 기표일·진행금액·담보제공자 정보를 비우면 메모에서 읽은 값으로
+      if ((k === "funded_at" || k === "deal_amt" || k.startsWith("provider_")) && !v) mine.delete(k);
       else mine.add(k);
       const patch: Partial<Customer> = { [k]: k === "deal_amt" ? String(amountNum(v) || "") : v, manual: JSON.stringify([...mine]) };
       if (k === "deal_amt" && !patch.deal_amt) patch.manual = JSON.stringify([...mine].filter((x) => x !== k));
@@ -2829,6 +2846,7 @@ async function renderDetail(id: number) {
     if (!cur || !aside.isConnected) return;
     Object.assign(c, cur, pending);
     allBoards = bs;
+    memoBody = fresh[0]?.body ?? "";
     for (const n of notes) {
       const f = fresh.find((x) => x.id === n.id);
       if (f) Object.assign(n, { board_id: f.board_id, color: f.color });

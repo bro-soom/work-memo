@@ -170,6 +170,11 @@ export function readReview(body: string, c: Customer, aliases: AliasMap): Review
       for (const n of names) others.push(old.find((o) => o.name === n) ?? { name: n, rrn: "", self: false, ...person(lines, n) });
     }
   }
+  // 고객 화면에서 직접 고친 담보제공자 정보 (한 명일 때만: 여러 명이면 누구 것인지 모름)
+  if (others.length === 1) {
+    if (mine.has("provider_rrn") && c.provider_rrn) others[0].rrn = c.provider_rrn;
+    if (mine.has("provider_phone") && c.provider_phone) others[0].phone = c.provider_phone;
+  }
   const coOwner = others.length > 0 && first >= 0 && (SHARED.test(lines[first]) || /\((?:소유자|공유자|공동명의)\)/.test(lines[first]));
   const providers: Provider[] = others.slice(0, 2).map(({ rel: _r, ...x }) => x);
   if (coOwner && providers.length < 2) providers.push({ name, rrn: "", phone: "", self: true });
