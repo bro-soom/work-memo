@@ -653,7 +653,7 @@ export async function resetManual(customerId: number, key: string): Promise<void
   const mine = manualKeys(c);
   mine.delete(key);
   const patch: Record<string, unknown> = { manual: JSON.stringify([...mine]) };
-  if (key === "funded_at" || key === "deal_amt") patch[key] = "";
+  if (key === "funded_at" || key === "deal_amt" || key.startsWith("provider_")) patch[key] = "";
   else {
     const n = await db().select<{ body: string }[]>("SELECT body FROM notes WHERE customer_id = $1 ORDER BY id DESC LIMIT 1", [customerId]);
     if (n[0]) {

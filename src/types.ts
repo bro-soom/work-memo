@@ -108,6 +108,12 @@ export interface Customer {
   funded_at: string;
   /** 직접 적은 진행금액, 만원 (비어 있으면 메모의 한도) */
   deal_amt: string;
+  /** 직접 적은 담보제공자 주민번호·연락처·통신사·점수 (비어 있으면 메모에서 읽은 값) */
+  provider_rrn: string;
+  provider_phone: string;
+  provider_carrier: string;
+  provider_nice: string;
+  provider_kcb: string;
   changed_at: string;
   created_at: string;
   updated_at: string;

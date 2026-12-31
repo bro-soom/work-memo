@@ -7,6 +7,8 @@ import { FAKE_CUSTOMERS } from "./seed";
 
 let db: Database;
 
+const ALL_CUSTOMERS = "SELECT * FROM customers ORDER BY id";
+
 /* 큰 자료 읽기 저장해 두기 (12-28 숨형: 대시보드·고객 목록 탭이 느림)
  * 탭을 옮길 때마다 고객 전체·메모 전체를 다시 읽던 것을, 바뀐 것이 없으면 저장해 둔 것을 씀.
  * 이 창에서 무엇이든 쓰거나(execute) 다른 창이 바꿨다고 알리면(markChanged) 모두 버림 */
@@ -27,6 +29,8 @@ export async function cachedSelect<T extends object>(sql: string, args: unknown[
   return (await p).map((r) => ({ ...r }));
 }
 let heard = false;
+/** 저장해 둔 읽기를 버리지 않는 쓰기 (무엇이 바뀌는지 정확히 아는 때만) */
+let rawExecute: (sql: string, args?: unknown[]) => Promise<unknown>;
 /** 쓰기가 일어나면 저장해 둔 읽기를 버리게 (창마다 연결을 열 때 한 번). 다른 창의 바뀜 알림(windows.ts CHANGED)도 */
 function watchWrites(d: Database): Database {
   if (!heard) {
@@ -34,6 +38,7 @@ function watchWrites(d: Database): Database {
     void listen("wm-changed", () => readCache.clear()).catch(() => {});
   }
   const orig = d.execute.bind(d);
+  rawExecute = orig;
   d.execute = (async (sql: string, args?: unknown[]) => {
     readCache.clear();
     try {
@@ -134,7 +139,9 @@ export async function setSetting(key: string, value: string): Promise<void> {
 /* ---------- 고객 ---------- */
 
 export async function allCustomers(): Promise<Customer[]> {
-  return cachedSelect<Customer>("SELECT * FROM customers ORDER BY id");
+  const rows = await cachedSelect<Customer>(ALL_CUSTOMERS);
+  if (contacting.size) for (const c of rows) Object.assign(c, contacting.get(c.id));
+  return rows;
 }
 
 /** 검색어: 이름·담보제공자·전화(숫자만 비교)·주소·거래처·래퍼·소개자·상태·메모·고객번호 어디서나.
@@ -193,6 +200,27 @@ export async function updateCustomer(id: number, patch: Partial<Customer>): Prom
     `UPDATE customers SET ${sets}, updated_at = datetime('now','localtime') WHERE id = $${keys.length + 1}`,
     [...keys.map((k) => (patch as Record<string, unknown>)[k]), id],
   );
+}
+
+/** 저장 중인 "오늘 연락함": 저장이 끝나기 전에 목록을 열어도 새 날짜로 보이게 */
+const contacting = new Map<number, Pick<Customer, "last_contact" | "updated_at">>();
+
+/** 오늘 연락함: 마지막 연락일만 바뀌므로 읽어 둔 자료를 버리지 않고 그 고객 줄만 고침 (12-31 숨형: 누른 뒤 고객 목록이 느리게 열림) */
+export async function markCalled(id: number, date: string): Promise<void> {
+  const t = new Date();
+  const two = (n: number) => String(n).padStart(2, "0");
+  const patch = { last_contact: date, updated_at: `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())} ${two(t.getHours())}:${two(t.getMinutes())}:${two(t.getSeconds())}` };
+  contacting.set(id, patch);
+  try {
+    await rawExecute("UPDATE customers SET last_contact = $1, updated_at = $2 WHERE id = $3", [patch.last_contact, patch.updated_at, id]);
+    for (const [k, p] of [...readCache]) {
+      const sql = k.split("\u0000")[0];
+      if (sql === ALL_CUSTOMERS) await p.then((rows) => Object.assign((rows as Customer[]).find((c) => c.id === id) ?? {}, patch)).catch(() => {});
+      else if (/\bcustomers\b/i.test(sql)) readCache.delete(k);
+    }
+  } finally {
+    contacting.delete(id);
+  }
 }
 
 /** 고객 삭제 = 휴지통으로 (30일 안에 되살리기) */
