@@ -17,6 +17,7 @@ import {
   listQuotes,
   listHistory,
   addHistoryOnce,
+  markCalled,
   removeHistory,
   cachedSelect,
   markChanged,
@@ -1312,8 +1313,15 @@ async function renderDash() {
     b.addEventListener("click", async (e) => {
       e.stopPropagation();
       const { id, text } = careHist(b.dataset.cdone!);
-      await addHistoryOnce(id, now, text);
-      await updateCustomer(id, { last_contact: now });
+      b.disabled = true; // 저장하고 다시 그리기 전에 먼저 눌린 것을 보여 줌
+      b.textContent = "✓ 오늘 연락함";
+      try {
+        await addHistoryOnce(id, now, text);
+        await updateCustomer(id, { last_contact: now });
+      } catch (err) {
+        toast("저장하지 못했습니다: " + err, true);
+        return renderDash();
+      }
       if (careOpen === b.dataset.cdone) careOpen = null;
       renderDash();
     }),
@@ -2647,7 +2655,7 @@ async function renderDetail(id: number) {
     <button class="b p" id="open-note" title="이 고객의 스티커 메모를 바탕화면에 띄우기">메모 띄우기</button>
     <button class="b" id="folder" title="${esc(c.folder_path)}" ${notes.length ? "hidden" : ""}>서류 폴더</button>
     <button class="b" id="review" hidden>심사의뢰서</button>
-    <button class="b" id="called">오늘 연락함</button>
+    <button class="b${c.last_contact === today() ? " called" : ""}" id="called">${c.last_contact === today() ? "✓ " : ""}오늘 연락함</button>
     <button class="b" id="merge" title="같은 사람인데 고객이 둘로 따로 생겼을 때 하나로 합치기&#10;누르면 합칠 고객을 고르는 칸이 열립니다.&#10;고른 고객의 메모·이력이 이 고객으로 옮겨지고, 빈 칸은 그 고객 값으로 채우고 특이사항은 이어 붙입니다.&#10;고른 고객은 휴지통으로 갑니다(30일 안에 되살리기).">합치기</button>
     <button class="b danger" id="del" aria-label="고객 삭제">삭제</button>`,
   );
@@ -3100,11 +3108,25 @@ async function renderDetail(id: number) {
   /* --- 버튼들 --- */
   $("#back").addEventListener("click", () => go(backView));
 
-  $("#called").addEventListener("click", async () => {
-    await flushCustomer();
-    await updateCustomer(c.id, { last_contact: today() });
-    c.last_contact = today();
+  // 누르는 즉시 화면에 표시하고 저장은 뒤에서 (12-31 숨형: 반응이 느림. 메모를 쓰다 누르면 메모 저장이 끝날 때까지 아무 반응이 없었음)
+  $("#called").addEventListener("click", () => {
+    const old = c.last_contact;
+    const now = today();
+    if (old === now) return toast("이미 오늘 연락함으로 표시했습니다");
+    const show = () => {
+      const b = document.querySelector<HTMLButtonElement>("#called");
+      if (!b || state.view.kind !== "detail" || state.view.id !== c.id) return;
+      b.textContent = `${c.last_contact === now ? "✓ " : ""}오늘 연락함`;
+      b.classList.toggle("called", c.last_contact === now);
+    };
+    c.last_contact = now;
+    show();
     toast("마지막 연락일을 오늘로 바꿨어요");
+    markCalled(c.id, now).catch((e) => {
+      c.last_contact = old;
+      show();
+      toast("저장하지 못했습니다: " + e, true);
+    });
   });
 
   const openOrMakeNote = async () => {
