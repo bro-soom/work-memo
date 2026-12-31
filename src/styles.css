@@ -531,15 +531,14 @@ dl.kv dt, dl.kv dd { height: 28px; }
 .autoinfo .bh { gap: 8px; white-space: nowrap; }
 .autoinfo .bh .muted { font-weight: 400; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .autoinfo dl.kv { grid-template-columns: 84px minmax(0, 1fr); }
-/* 차주 / 담보제공자 묶음: 좁으면 위아래, 넓으면 나란히 */
+/* 차주 / 담보제공자 묶음: 늘 위아래 (12-31 숨형) */
 .autoinfo .people { border: solid var(--line-soft); border-width: 6px 0; }
 .autoinfo .people dl + dl { border-top: 1px solid var(--line-soft); }
 .autoinfo dd .part { flex: 3; min-width: 0; display: flex; align-items: center; }
 .autoinfo dd .part + .muted + .part { flex: 1; }
 @container (min-width: 520px) {
   .autoinfo > dl.kv { grid-template-columns: 84px minmax(0, 1fr) 84px minmax(0, 1fr); column-gap: 10px; }
-  .autoinfo .people { display: grid; grid-template-columns: 1fr 1fr; }
-  .autoinfo .people dl + dl { border-top: 0; border-left: 1px solid var(--line-soft); }
+  .autoinfo dd .part { flex: 0 0 130px; }
 }
 .autoinfo dd .in { flex: 1; min-width: 0; border-color: transparent; background: transparent; padding: 0 4px; }
 .autoinfo dd .in:hover { background: #f4f6f9; }

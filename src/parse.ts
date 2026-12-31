@@ -235,25 +235,41 @@ const phoneOf = (line: string) =>
   (line.match(/01[016789][\s-]?\d{3,4}[\s-]?\d{4}/)?.[0] ?? "").replace(/[\s-]/g, "").replace(/^(\d{3})(\d{3,4})(\d{4})$/, "$1-$2-$3");
 const carrierOf = (line: string) => (line.match(/\b(SKT?|KT|LGU?\+?|LG)\b/i)?.[1] ?? line.match(/알뜰폰?/)?.[0] ?? "").toUpperCase();
 
-/** 담보제공자의 주민번호·연락처·통신사: 그 이름으로 시작하는 줄에서 읽음. 여러 명이면 값 앞에 이름을 붙임 */
-export function providerInfo(body: string, provider: string): { rrn: string; phone: string; carrier: string } {
+/** 점수가 바뀌면 "> N769 K735"처럼 뒤에 덧붙이므로 마지막 것을 씀. 소문자·순서 반대(k741n788)도 읽음 */
+const scoresOf = (line: string) => {
+  const last = (re: RegExp) => [...line.matchAll(re)].pop()?.[1] ?? "";
+  return {
+    nice: last(/(?<![A-Za-z])[Nn]\s?(\d{3,4})(?!\d)/g) || last(/[Nn]\s?(\d{3,4})(?!\d)/g),
+    kcb: last(/(?<![A-Za-z])[Kk]\s?(\d{3,4})(?!\d)/g) || last(/[Kk]\s?(\d{3,4})(?!\d)/g),
+  };
+};
+
+export interface ProviderInfo {
+  rrn: string;
+  phone: string;
+  carrier: string;
+  nice: string;
+  kcb: string;
+}
+/** 담보제공자의 주민번호·연락처·통신사·점수: 그 이름으로 시작하는 줄("담제 김영희 010-…"도)에서 읽음. 여러 명이면 값 앞에 이름을 붙임 */
+export function providerInfo(body: string, provider: string): ProviderInfo {
   const names = provider.split(/[,/·]/).map((s) => s.trim()).filter(Boolean);
   const all = body.replace(/\r/g, "").split("\n").map((l) => l.trim());
   const end = all.findIndex((l) => ROSTER_MARK.test(l));
   const lines = end >= 0 ? all.slice(0, end) : all;
   const people = names.map((name) => {
     const mine = lines
-      .map((l) => l.replace(/^\[?[^\]\s]{1,20}\]\s*/, ""))
+      .map((l) => l.replace(/^\[?[^\]\s]{1,20}\]\s*/, "").replace(/^(?:담제|담보\s*제공자|공담)\s*[:：]?\s+/, ""))
       .filter((l) => l.startsWith(name) && !/^[가-힣]/.test(l.slice(name.length)));
     const h = empty();
     const head = mine.find((l) => personLine(l) === name);
     if (head) parseHeader(head, h);
     const call = mine.find((l) => phoneOf(l)) ?? "";
-    return { name, rrn: h.rrn, phone: phoneOf(call), carrier: call && carrierOf(call) };
+    return { name, rrn: h.rrn, phone: phoneOf(call), carrier: call && carrierOf(call), ...scoresOf(mine.find((l) => /[NnKk]\s?\d{3,4}(?!\d)/.test(l)) ?? "") };
   });
-  const join = (k: "rrn" | "phone" | "carrier") =>
+  const join = (k: keyof ProviderInfo) =>
     people.length === 1 ? people[0][k] : people.filter((x) => x[k]).map((x) => `${x.name} ${x[k]}`).join(", ");
-  return { rrn: join("rrn"), phone: join("phone"), carrier: join("carrier") };
+  return { rrn: join("rrn"), phone: join("phone"), carrier: join("carrier"), nice: join("nice"), kcb: join("kcb") };
 }
 
 /** 고객관리 엑셀에서 옮긴 칸이 시작되는 줄 (roster.ts). 여기부터는 풀어 쓴 글이라 메모 정보로 읽지 않음 */
@@ -409,11 +425,8 @@ export function parseNote(body: string, base = new Date()): Parsed {
       ownPhone = own;
       p.phone = phoneOf(line);
       p.carrier = carrierOf(line);
-      // 점수가 바뀌면 "> N769 K735"처럼 뒤에 덧붙이므로 마지막 것을 씀. 소문자·순서 반대(k741n788)도 읽음
-      const last = (re: RegExp) => [...line.matchAll(re)].pop()?.[1] ?? "";
-      p.nice = last(/(?<![A-Za-z])[Nn]\s?(\d{3,4})(?!\d)/g) || last(/[Nn]\s?(\d{3,4})(?!\d)/g);
-      p.kcb = last(/(?<![A-Za-z])[Kk]\s?(\d{3,4})(?!\d)/g) || last(/[Kk]\s?(\d{3,4})(?!\d)/g);
-      p.grade = last(/(\d{1,2}\s?등급)/g).replace(/\s/g, "");
+      Object.assign(p, scoresOf(line));
+      p.grade = ([...line.matchAll(/(\d{1,2}\s?등급)/g)].pop()?.[1] ?? "").replace(/\s/g, "");
       phoneIdx = i;
       continue;
     }

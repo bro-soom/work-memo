@@ -2583,14 +2583,12 @@ const AUTO_DEAL: AutoField[] = [
   ["partner", "접수자"],
   ["wrapper", "소개자"],
 ];
-/** 연락처 / 통신사는 한 줄에 */
+/** 연락처 / 통신사, NICE / KCB는 한 줄에 */
 const AUTO_PEOPLE: AutoField[][][] = [
-  [[["name", "차주"]], [["rrn", "주민번호"]], [["phone", "연락처"], ["carrier", "통신사"]]],
-  [[["provider", "담보제공자"]], [["provider_rrn", "주민번호"]], [["provider_phone", "연락처"], ["provider_carrier", "통신사"]]],
+  [[["name", "차주"]], [["rrn", "주민번호"]], [["phone", "연락처"], ["carrier", "통신사"]], [["nice", "NICE"], ["kcb", "KCB"]]],
+  [[["provider", "담보제공자"]], [["provider_rrn", "주민번호"]], [["provider_phone", "연락처"], ["provider_carrier", "통신사"]], [["provider_nice", "NICE"], ["provider_kcb", "KCB"]]],
 ];
 const AUTO_REST: AutoField[] = [
-  ["nice", "NICE"],
-  ["kcb", "KCB"],
   ["addr_jibun", "지번 주소"],
   ["addr_road", "도로명"],
   ["kb_price", "KB시세"],
@@ -2765,6 +2763,8 @@ async function renderDetail(id: number) {
       provider_rrn: c.provider_rrn || prov.rrn,
       provider_phone: c.provider_phone || prov.phone,
       provider_carrier: c.provider_carrier || prov.carrier,
+      provider_nice: c.provider_nice || prov.nice,
+      provider_kcb: c.provider_kcb || prov.kcb,
     };
   };
   const showAuto = async () => {

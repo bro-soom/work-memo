@@ -2,3 +2,5 @@
 ALTER TABLE customers ADD COLUMN provider_rrn TEXT NOT NULL DEFAULT '';
 ALTER TABLE customers ADD COLUMN provider_phone TEXT NOT NULL DEFAULT '';
 ALTER TABLE customers ADD COLUMN provider_carrier TEXT NOT NULL DEFAULT '';
+ALTER TABLE customers ADD COLUMN provider_nice TEXT NOT NULL DEFAULT '';
+ALTER TABLE customers ADD COLUMN provider_kcb TEXT NOT NULL DEFAULT '';
