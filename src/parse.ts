@@ -278,7 +278,7 @@ export function parseNote(body: string, base = new Date()): Parsed {
     const red = reducedPart(line);
     if (red && lastLender) {
       const l = lender || lastLender;
-      const q: ParsedQuote = { ...readQuote(red, l), reduced: true };
+      const q: ParsedQuote = { ...readQuote(red, l, i), reduced: true };
       if (!q.limit_amt) {
         // LTV 없이 금액만: "감액승인 > 5,000 / 8.86%"
         q.limit_amt = red.match(/^감액\s*(?:승인)?[\s>:]*(?:선순위|후순위)?\s*(\d[\d,]{2,})(?![\d,.\-/년]|\s*%)/)?.[1] ?? "";

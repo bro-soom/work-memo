@@ -4,6 +4,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { num } from "./review";
 import type { Review } from "./review";
+import type { BnkTable } from "./bnkrate";
 
 type Files = Record<string, Uint8Array>;
 export interface RateCol {
@@ -112,17 +113,69 @@ export function freshRates(form: Form, bytes: Uint8Array): RateCol[] {
     if (!(Number(v) > 0 && Number(v) < 1)) throw new Error("조견표에 금리가 없습니다");
     return v;
   };
-  return form.rates.map((r, i) => ({ ...r, low: read(COLS[i] + "7"), high: read(COLS[i] + "11") }));
+  const cols = form.rates.map((r, i) => ({ ...r, low: read(COLS[i] + "7"), high: read(COLS[i] + "11") }));
+  // 칸의 LTV는 양식 제목이 아니라 조견표를 따름: 27년 1월부터 82%의 1·2급지 구분이 없어지고 그 칸이 85%가 됨 (12-31 숨형)
+  let t: BnkTable;
+  try {
+    t = readBnkTable(bytes);
+  } catch {
+    return cols;
+  }
+  const same = (a: string, b?: number) => b !== undefined && Math.abs(Number(a) - b) < 1e-9;
+  if (t.ltv.length !== cols.length || !cols.every((c, i) => same(c.low, t.grades[0].rate[i]) && same(c.high, t.grades[4].rate[i]))) return cols;
+  return cols.map((c, i) => ({ ...c, ltv: t.ltv[i], zone: t.ltv.filter((x) => x === t.ltv[i]).length > 1 ? c.zone : "" }));
 }
 
-/** LTV·등급에 맞는 금리. 82%는 급지까지 맞아야 함. 없으면 "" */
+/** BNK 조견표 엑셀에서 등급 기준 점수·LTV별 금리 읽기 (12-31). 칸 자리가 조금 바뀌어도 "구간 … LTV 74% …" 줄을 찾아 읽음.
+ *  숨형이 직접 고치는 "내부조견 (배포용)" 시트만 봄 (12-31 숨형). 다른 시트에는 옛 LTV 제목이 남아 있음 */
+export function readBnkTable(bytes: Uint8Array): BnkTable {
+  let f: Files;
+  try {
+    f = unzipSync(bytes, { filter: (x) => /^xl\/(?:workbook\.xml|_rels\/|sharedStrings\.xml|worksheets\/[^/]+\.xml$)/.test(x.name) });
+  } catch {
+    throw new Error("조견표 엑셀을 열 수 없습니다");
+  }
+  const strings = shared(f);
+  const names = [...text(f, "xl/workbook.xml").matchAll(/<sheet\s[^>]*>/g)].map((m) => unesc(m[0].match(/\sname="([^"]*)"/)?.[1] ?? ""));
+  for (const name of names.filter((n) => /배포용/.test(n))) {
+    const s = text(f, sheetPath(f, name));
+    const rows = [...s.matchAll(/<row [^>]*?r="(\d+)"[^>]*>([\s\S]*?)<\/row>/g)].map((m) => {
+      const cells = [...m[2].matchAll(/<c r="([A-Z]+)\d+"/g)].map((c) => [c[1], valueOf(s, strings, c[1] + m[1]).trim()] as const);
+      return new Map(cells.filter((c) => c[1]));
+    });
+    const h = rows.findIndex((r) => [...r.values()].filter((v) => /^LTV\s*[\d.]+\s*%/.test(v)).length >= 4);
+    if (h < 0) continue;
+    const cols = [...rows[h]].filter(([, v]) => /^LTV\s*[\d.]+\s*%/.test(v));
+    const col = (label: string) => [...(rows[h + 1] ?? [])].find(([, v]) => v === label)?.[0] ?? "";
+    const g = [...rows[h]].find(([, v]) => v === "구간" || v === "등급")?.[0] ?? "";
+    const [n, k] = [col("NICE"), col("KCB")];
+    const grades = rows
+      .slice(h + 2, h + 14)
+      .map((r) => ({ grade: Number(r.get(g)), nice: Number(r.get(n)), kcb: Number(r.get(k)), rate: cols.map(([c]) => Number(r.get(c))) }))
+      .filter((x) => x.grade >= 1 && x.nice > 300 && x.kcb > 300);
+    const month = rows.flatMap((r) => [...r.values()]).map((v) => v.match(/(\d{2})년\s*(\d{1,2})월\s*조견/)).find(Boolean);
+    const ok = grades.length >= 5 && grades.every((x, i) => x.grade === i + 1 && x.rate.every((v) => v > 0 && v < 0.3) && (!i || (x.nice < grades[i - 1].nice && x.kcb < grades[i - 1].kcb)));
+    if (!ok || !month) continue;
+    return { month: `20${month[1]}-${month[2].padStart(2, "0")}`, ltv: cols.map(([, v]) => Number(v.match(/([\d.]+)\s*%/)![1])), grades };
+  }
+  throw new Error('조견표의 "내부조견 (배포용)" 시트에서 적용 달(예: 27년 1월 조견)이나 금리 표를 읽지 못했습니다');
+}
+
+/** 이 LTV가 들어가는 칸 (73.3% → 74% 칸). 82%처럼 칸이 둘이면 둘 다.
+ *  조견표를 못 읽어 양식의 옛 제목(1·2급지)을 쓸 때는 85%가 88% 칸으로 잘못 가지 않게 똑같은 LTV만 */
+const colsFor = (rates: RateCol[], ltv: number) => {
+  if (rates.some((r) => r.zone)) return rates.filter((r) => r.ltv === ltv);
+  const at = Math.min(...rates.map((r) => r.ltv).filter((x) => x >= ltv));
+  return ltv > 0 ? rates.filter((r) => r.ltv === at) : [];
+};
+/** LTV·등급에 맞는 금리. 급지로 나뉜 옛 조견은 급지까지 맞아야 함. 없으면 "" */
 export function rateFor(rates: RateCol[], ltv: number, grade: number, zone: string): string {
   if (!grade || grade > 7) return "";
-  const hit = rates.filter((r) => r.ltv === ltv);
+  const hit = colsFor(rates, ltv);
   const r = hit.length > 1 ? hit.find((x) => x.zone === zone.replace(/\D/g, "")) : hit[0];
   return r ? (grade <= 4 ? r.low : r.high) : "";
 }
-export const zoneNeeded = (rates: RateCol[], ltv: number) => rates.filter((r) => r.ltv === ltv).length > 1;
+export const zoneNeeded = (rates: RateCol[], ltv: number) => colsFor(rates, ltv).length > 1;
 
 export interface FormValues extends Omit<Review, "notes" | "memoRate" | "grade"> {
   /** 0.0943처럼 엑셀에 넣을 글자 */
