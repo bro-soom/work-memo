@@ -4,6 +4,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { num } from "./review";
 import type { Review } from "./review";
+import type { BnkTable } from "./bnkrate";
 
 type Files = Record<string, Uint8Array>;
 export interface RateCol {
@@ -113,6 +114,42 @@ export function freshRates(form: Form, bytes: Uint8Array): RateCol[] {
     return v;
   };
   return form.rates.map((r, i) => ({ ...r, low: read(COLS[i] + "7"), high: read(COLS[i] + "11") }));
+}
+
+/** BNK 조견표 엑셀에서 등급 기준 점수·LTV별 금리 읽기 (12-31). 칸 자리가 조금 바뀌어도 "구간 … LTV 74% …" 줄을 찾아 읽음.
+ *  LTV 이름이 새것인 배포용 시트를 먼저 봄 (계산기용은 옛 이름이 남아 있을 수 있음) */
+export function readBnkTable(bytes: Uint8Array): BnkTable {
+  let f: Files;
+  try {
+    f = unzipSync(bytes, { filter: (x) => /^xl\/(?:workbook\.xml|_rels\/|sharedStrings\.xml|worksheets\/[^/]+\.xml$)/.test(x.name) });
+  } catch {
+    throw new Error("조견표 엑셀을 열 수 없습니다");
+  }
+  const strings = shared(f);
+  const names = [...text(f, "xl/workbook.xml").matchAll(/<sheet\s[^>]*>/g)].map((m) => unesc(m[0].match(/\sname="([^"]*)"/)?.[1] ?? ""));
+  names.sort((a, b) => Number(/배포용/.test(b)) - Number(/배포용/.test(a)));
+  for (const name of names) {
+    const s = text(f, sheetPath(f, name));
+    const rows = [...s.matchAll(/<row [^>]*?r="(\d+)"[^>]*>([\s\S]*?)<\/row>/g)].map((m) => {
+      const cells = [...m[2].matchAll(/<c r="([A-Z]+)\d+"/g)].map((c) => [c[1], valueOf(s, strings, c[1] + m[1]).trim()] as const);
+      return new Map(cells.filter((c) => c[1]));
+    });
+    const h = rows.findIndex((r) => [...r.values()].filter((v) => /^LTV\s*[\d.]+\s*%/.test(v)).length >= 4);
+    if (h < 0) continue;
+    const cols = [...rows[h]].filter(([, v]) => /^LTV\s*[\d.]+\s*%/.test(v));
+    const col = (label: string) => [...(rows[h + 1] ?? [])].find(([, v]) => v === label)?.[0] ?? "";
+    const g = [...rows[h]].find(([, v]) => v === "구간" || v === "등급")?.[0] ?? "";
+    const [n, k] = [col("NICE"), col("KCB")];
+    const grades = rows
+      .slice(h + 2, h + 14)
+      .map((r) => ({ grade: Number(r.get(g)), nice: Number(r.get(n)), kcb: Number(r.get(k)), rate: cols.map(([c]) => Number(r.get(c))) }))
+      .filter((x) => x.grade >= 1 && x.nice > 300 && x.kcb > 300);
+    const month = rows.flatMap((r) => [...r.values()]).map((v) => v.match(/(\d{2})년\s*(\d{1,2})월\s*조견/)).find(Boolean);
+    const ok = grades.length >= 5 && grades.every((x, i) => x.grade === i + 1 && x.rate.every((v) => v > 0 && v < 0.3) && (!i || (x.nice < grades[i - 1].nice && x.kcb < grades[i - 1].kcb)));
+    if (!ok || !month) continue;
+    return { month: `20${month[1]}-${month[2].padStart(2, "0")}`, ltv: cols.map(([, v]) => Number(v.match(/([\d.]+)\s*%/)![1])), grades };
+  }
+  throw new Error("조견표에서 등급·LTV별 금리 표를 찾지 못했습니다");
 }
 
 /** LTV·등급에 맞는 금리. 82%는 급지까지 맞아야 함. 없으면 "" */

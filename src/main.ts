@@ -1,4 +1,5 @@
 import { withRoadAddr, testRoadAddr, roadAddrFailed } from "./roadaddr";
+import { RATE_FILE, readTable, withBnkRate } from "./bnkrate";
 import { toggleMark, addBox, setTextKeepCaret } from "./marks";
 import {
   openDb,
@@ -2940,6 +2941,20 @@ async function renderDetail(id: number) {
     noteSavers.set(nid, save);
     // 일정 줄 글자 고치기 (메모에서 나갈 때·Ctrl+S): 새로 쓰거나 고친 줄만
     let fixedBody = ta.value;
+    // 신용점수 → 등급, 등급·LTV → BNK 금리 (스티커 메모와 같음)
+    let rateBody = ta.value;
+    const fillRate = async () => {
+      const before = ta.value;
+      const r = await withBnkRate(before, rateBody, id).catch((e) => ({ body: null, error: String(e) }));
+      if (ta.value !== before) return;
+      if (r.error) foot.textContent = `등급·금리 못 넣음: ${r.error}`;
+      else rateBody = r.body ?? before;
+      if (r.body === null) return;
+      setTextKeepCaret(ta, r.body);
+      fixedBody = normalizeScheduleText(r.body, fixedBody);
+      dirtyNotes.add(nid);
+      await save();
+    };
     const fixSchedule = () => {
       const nb = normalizeScheduleText(ta.value, fixedBody);
       if (nb !== ta.value) {
@@ -2948,7 +2963,7 @@ async function renderDetail(id: number) {
       }
       fixedBody = nb;
     };
-    (ta as HTMLTextAreaElement & { _resetFixed?: (b: string) => void })._resetFixed = (b) => (fixedBody = b);
+    (ta as HTMLTextAreaElement & { _resetFixed?: (b: string) => void })._resetFixed = (b) => (fixedBody = rateBody = b);
     ta.addEventListener("input", () => {
       dirtyNotes.add(nid);
       foot.textContent = "저장 중…";
@@ -2970,7 +2985,7 @@ async function renderDetail(id: number) {
     ta.addEventListener("blur", () => {
       fixSchedule();
       save();
-      void fillRoad();
+      void fillRate().then(fillRoad);
     });
     ta.addEventListener("dblclick", () => toggleMark(ta, "dblclick"));
     linkClicks(ta, (m) => toast(m, true));
@@ -2982,7 +2997,7 @@ async function renderDetail(id: number) {
         e.preventDefault();
         fixSchedule();
         save();
-        void fillRoad();
+        void fillRate().then(fillRoad);
       } else if (e.ctrlKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         addBox(ta);
@@ -3019,7 +3034,7 @@ async function renderDetail(id: number) {
       await save();
       await openPrev(sec, nid, ta.value, async (body) => {
         setTextKeepCaret(ta, body);
-        fixedBody = body; // 되살린 옛 날짜 줄은 고치지 않음
+        fixedBody = rateBody = body; // 되살린 옛 날짜 줄은 고치지 않음
         dirtyNotes.add(nid);
         await save();
         toast("이전 내용으로 되살렸습니다");
@@ -3373,6 +3388,7 @@ async function renderSettings() {
           <div class="row"><span class="lbl">지켜볼 폴더</span><input id="doc-dir" value="${esc(ds.dir)}" /><button class="mini" data-pick="doc-dir">폴더 고르기</button><button id="save-doc-dir" class="btn-primary">저장</button></div>
           <div class="row"><span class="lbl"></span><label class="sw"><input type="checkbox" id="doc-auto" ${ds.on ? "checked" : ""} /> 지켜볼 폴더에 받은 서류 자동 정리</label></div>
           <div class="row"><span class="lbl">심사의뢰서 양식</span><input id="rv-form" readonly value="${esc((await getSetting("review_form")) ?? "")}" placeholder="BNK 심사의뢰서 엑셀(.xlsx)을 골라 주세요" /><button class="mini" id="rv-pick">파일 고르기</button></div>
+          <div class="row"><span class="lbl">BNK 조견표</span><input id="bnk-form" readonly value="${esc((await getSetting(RATE_FILE)) ?? "")}" placeholder="비워 두면 심사의뢰서 양식에 연결된 조견표를 씁니다" /><button class="mini" id="bnk-pick">파일 고르기</button></div>
           <details class="more"><summary>자세히</summary><p>새 고객은 [서류 폴더]를 처음 누르거나 첫 서류를 받을 때 <code>차주, 담보제공자 (접수자) C-0012</code> 폴더를 만듭니다. 만들기만 하고 열지는 않으며, 다시 누르면 열립니다. 끝의 고객번호만 그대로 두면 폴더를 옮겨도 다시 찾습니다.</p>
           <p>기표 완료 칸으로 옮기면 "기표 고객"으로, 이름에 보류·취소·부결이 든 칸으로 옮기면 "부결·보류"로 폴더도 옮깁니다. 다시 진행 칸에 넣으면 "새 고객 폴더"로 돌아옵니다. 되돌리기는 대시보드의 받은 서류 칸에 있습니다. 전부터 있던 고객의 옛 폴더는 건드리지 않습니다.</p>
           <p>받은 서류는 파일 이름 맨 앞의 고객 이름(예: 김수민 부가세)으로 찾아 옮깁니다. 켠 뒤에 받은 PDF·사진만 옮기고, 고객 폴더를 새로 만들면 그전에 받아 둔 그 고객 서류도 함께 옮깁니다.</p></details>
@@ -4008,6 +4024,18 @@ async function renderSettings() {
       if (!p) return;
       $<HTMLInputElement>("#rv-form").value = p;
       toast("심사의뢰서 양식을 저장했습니다");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), true);
+    }
+  });
+  $("#bnk-pick").addEventListener("click", async () => {
+    try {
+      const p = await openDialog({ multiple: false, title: "BNK 조견표 엑셀 고르기", filters: [{ name: "엑셀", extensions: ["xlsx"] }] });
+      if (!p || Array.isArray(p)) return;
+      const t = await readTable(p);
+      await setSetting(RATE_FILE, p);
+      $<HTMLInputElement>("#bnk-form").value = p;
+      toast(`${Number(t.month.slice(5))}월 조견을 읽었습니다 (${t.grades.length}등급까지, LTV ${t.ltv.join("·")}%)`);
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), true);
     }

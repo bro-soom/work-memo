@@ -1,6 +1,7 @@
 /* 바탕화면에 띄우는 스티커 메모 창과 목록 메모 창 */
 import { toggleMark, addBox, setTextKeepCaret } from "./marks";
 import { withRoadAddr, roadAddrFailed } from "./roadaddr";
+import { withBnkRate } from "./bnkrate";
 import { linkClicks } from "./links";
 import { getCurrentWindow, LogicalSize, LogicalPosition, PhysicalPosition } from "@tauri-apps/api/window";
 import { emit, emitTo } from "@tauri-apps/api/event";
@@ -663,6 +664,20 @@ async function noteView(id: number, ready?: () => Promise<void>) {
     }
     fixedBody = nb;
   }
+  // 신용점수 → 등급, 등급·LTV → BNK 금리 (12-31 숨형, 메모에서 나갈 때·Ctrl+S). 고칠 것이 없으면 바로 끝남
+  let rateBody = note.body;
+  async function fillRate() {
+    const before = ta.value;
+    const r = await withBnkRate(before, rateBody, note.customer_id).catch((e) => ({ body: null, error: String(e) }));
+    if (ta.value !== before) return; // 그 사이 글을 더 썼으면 다음에
+    if (r.error) rec.textContent = `등급·금리 못 넣음: ${r.error}`;
+    else rateBody = r.body ?? before;
+    if (r.body === null) return;
+    setTextKeepCaret(ta, r.body);
+    fixedBody = normalizeScheduleText(r.body, fixedBody);
+    dirty = true;
+    await save();
+  }
   // 도로명 주소 자동 넣기: 지번 주소만 있으면 찾아서 다음 줄에 (승인키가 있을 때, 메모에서 나갈 때·Ctrl+S)
   async function fillRoad() {
     const before = ta.value;
@@ -678,7 +693,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
   ta.addEventListener("blur", () => {
     fixSchedule();
     save();
-    void fillRoad();
+    void fillRate().then(fillRoad);
   });
   window.addEventListener("beforeunload", () => void save());
 
@@ -693,7 +708,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
       clearTimeout(t);
       fixSchedule();
       save();
-      void fillRoad();
+      void fillRate().then(fillRoad);
     } else if (e.ctrlKey && e.key === "Enter") {
       e.preventDefault();
       toggleMark(ta, "ctrl-enter");
@@ -778,7 +793,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
           await save();
           await openPrev(document.body, id, ta.value, async (body) => {
             setTextKeepCaret(ta, body);
-            fixedBody = body; // 되살린 옛 날짜 줄은 고치지 않음
+            fixedBody = rateBody = body; // 되살린 옛 날짜 줄은 고치지 않음
             dirty = true;
             await save();
             toast("이전 내용으로 되살렸습니다");
@@ -843,6 +858,8 @@ async function noteView(id: number, ready?: () => Promise<void>) {
       await win.destroy();
       return;
     }
+    // 점수를 쓰고 바로 닫아도 등급·금리가 들어가게. 조견표를 읽는 데 오래 걸리면 기다리지 않음
+    await Promise.race([fillRate(), new Promise((r) => setTimeout(r, 800))]);
     await save();
     await updateNote(id, { is_open: 0 });
     notifyChanged("note", id);
@@ -875,7 +892,7 @@ async function noteView(id: number, ready?: () => Promise<void>) {
       if (fresh.body !== ta.value) {
         const pos = ta.selectionStart;
         ta.value = fresh.body;
-        fixedBody = fresh.body;
+        fixedBody = rateBody = fresh.body;
         ta.setSelectionRange(pos, pos);
         showDate(note.updated_at);
         await refreshRecognized();
