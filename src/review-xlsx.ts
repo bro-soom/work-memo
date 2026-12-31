@@ -113,7 +113,17 @@ export function freshRates(form: Form, bytes: Uint8Array): RateCol[] {
     if (!(Number(v) > 0 && Number(v) < 1)) throw new Error("조견표에 금리가 없습니다");
     return v;
   };
-  return form.rates.map((r, i) => ({ ...r, low: read(COLS[i] + "7"), high: read(COLS[i] + "11") }));
+  const cols = form.rates.map((r, i) => ({ ...r, low: read(COLS[i] + "7"), high: read(COLS[i] + "11") }));
+  // 칸의 LTV는 양식 제목이 아니라 조견표를 따름: 27년 1월부터 82%의 1·2급지 구분이 없어지고 그 칸이 85%가 됨 (12-31 숨형)
+  let t: BnkTable;
+  try {
+    t = readBnkTable(bytes);
+  } catch {
+    return cols;
+  }
+  const same = (a: string, b?: number) => b !== undefined && Math.abs(Number(a) - b) < 1e-9;
+  if (t.ltv.length !== cols.length || !cols.every((c, i) => same(c.low, t.grades[0].rate[i]) && same(c.high, t.grades[4].rate[i]))) return cols;
+  return cols.map((c, i) => ({ ...c, ltv: t.ltv[i], zone: t.ltv.filter((x) => x === t.ltv[i]).length > 1 ? c.zone : "" }));
 }
 
 /** BNK 조견표 엑셀에서 등급 기준 점수·LTV별 금리 읽기 (12-31). 칸 자리가 조금 바뀌어도 "구간 … LTV 74% …" 줄을 찾아 읽음.
@@ -152,14 +162,21 @@ export function readBnkTable(bytes: Uint8Array): BnkTable {
   throw new Error("조견표에서 등급·LTV별 금리 표를 찾지 못했습니다");
 }
 
-/** LTV·등급에 맞는 금리. 82%는 급지까지 맞아야 함. 없으면 "" */
+/** 이 LTV가 들어가는 칸 (73.3% → 74% 칸). 82%처럼 칸이 둘이면 둘 다.
+ *  조견표를 못 읽어 양식의 옛 제목(1·2급지)을 쓸 때는 85%가 88% 칸으로 잘못 가지 않게 똑같은 LTV만 */
+const colsFor = (rates: RateCol[], ltv: number) => {
+  if (rates.some((r) => r.zone)) return rates.filter((r) => r.ltv === ltv);
+  const at = Math.min(...rates.map((r) => r.ltv).filter((x) => x >= ltv));
+  return ltv > 0 ? rates.filter((r) => r.ltv === at) : [];
+};
+/** LTV·등급에 맞는 금리. 급지로 나뉜 옛 조견은 급지까지 맞아야 함. 없으면 "" */
 export function rateFor(rates: RateCol[], ltv: number, grade: number, zone: string): string {
   if (!grade || grade > 7) return "";
-  const hit = rates.filter((r) => r.ltv === ltv);
+  const hit = colsFor(rates, ltv);
   const r = hit.length > 1 ? hit.find((x) => x.zone === zone.replace(/\D/g, "")) : hit[0];
   return r ? (grade <= 4 ? r.low : r.high) : "";
 }
-export const zoneNeeded = (rates: RateCol[], ltv: number) => rates.filter((r) => r.ltv === ltv).length > 1;
+export const zoneNeeded = (rates: RateCol[], ltv: number) => colsFor(rates, ltv).length > 1;
 
 export interface FormValues extends Omit<Review, "notes" | "memoRate" | "grade"> {
   /** 0.0943처럼 엑셀에 넣을 글자 */
