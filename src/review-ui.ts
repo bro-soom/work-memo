@@ -59,7 +59,9 @@ export async function openReview(o: ReviewOpts): Promise<void> {
   // 금리는 연결된 조견표에서 바로 읽음. 못 읽으면 양식에 저장돼 있던 금리
   let rates: RateCol[] = form.rates;
   let linked = "";
-  for (const p of form.linked) {
+  // 설정에서 고른 BNK 조견표가 있으면 그것부터
+  const own = (await getSetting("bnk_rate_file")) ?? "";
+  for (const p of own ? [own, ...form.linked] : form.linked) {
     try {
       const b = await readFile(p);
       linked ||= p;

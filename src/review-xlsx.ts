@@ -127,7 +127,7 @@ export function freshRates(form: Form, bytes: Uint8Array): RateCol[] {
 }
 
 /** BNK 조견표 엑셀에서 등급 기준 점수·LTV별 금리 읽기 (12-31). 칸 자리가 조금 바뀌어도 "구간 … LTV 74% …" 줄을 찾아 읽음.
- *  LTV 이름이 새것인 배포용 시트를 먼저 봄 (계산기용은 옛 이름이 남아 있을 수 있음) */
+ *  숨형이 직접 고치는 "내부조견 (배포용)" 시트만 봄 (12-31 숨형). 다른 시트에는 옛 LTV 제목이 남아 있음 */
 export function readBnkTable(bytes: Uint8Array): BnkTable {
   let f: Files;
   try {
@@ -137,8 +137,7 @@ export function readBnkTable(bytes: Uint8Array): BnkTable {
   }
   const strings = shared(f);
   const names = [...text(f, "xl/workbook.xml").matchAll(/<sheet\s[^>]*>/g)].map((m) => unesc(m[0].match(/\sname="([^"]*)"/)?.[1] ?? ""));
-  names.sort((a, b) => Number(/배포용/.test(b)) - Number(/배포용/.test(a)));
-  for (const name of names) {
+  for (const name of names.filter((n) => /배포용/.test(n))) {
     const s = text(f, sheetPath(f, name));
     const rows = [...s.matchAll(/<row [^>]*?r="(\d+)"[^>]*>([\s\S]*?)<\/row>/g)].map((m) => {
       const cells = [...m[2].matchAll(/<c r="([A-Z]+)\d+"/g)].map((c) => [c[1], valueOf(s, strings, c[1] + m[1]).trim()] as const);
@@ -159,7 +158,7 @@ export function readBnkTable(bytes: Uint8Array): BnkTable {
     if (!ok || !month) continue;
     return { month: `20${month[1]}-${month[2].padStart(2, "0")}`, ltv: cols.map(([, v]) => Number(v.match(/([\d.]+)\s*%/)![1])), grades };
   }
-  throw new Error("조견표에서 등급·LTV별 금리 표를 찾지 못했습니다");
+  throw new Error('조견표의 "내부조견 (배포용)" 시트에서 적용 달(예: 27년 1월 조견)이나 금리 표를 읽지 못했습니다');
 }
 
 /** 이 LTV가 들어가는 칸 (73.3% → 74% 칸). 82%처럼 칸이 둘이면 둘 다.

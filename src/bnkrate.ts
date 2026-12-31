@@ -165,6 +165,19 @@ export async function loadTables(): Promise<{ tables: BnkTable[]; error: string 
   return { tables: await savedTables(), error };
 }
 
+/** 켠 뒤와 몇 시간마다: 조견표가 새 달로 바뀌었으면 읽어 두고 그 달("2027-02")을 돌려줌. 그대로면 "" */
+export async function checkNewMonth(): Promise<string> {
+  const newest = (l: BnkTable[]) => l.map((t) => t.month).sort().pop() ?? "";
+  const before = newest(await savedTables());
+  const after = newest((await loadTables()).tables);
+  return after > before ? after : "";
+}
+
+/** 지금 쓰는 조견의 달 "2027-01" (아직 못 읽었으면 "") */
+export async function currentMonth(): Promise<string> {
+  return (await savedTables()).map((t) => t.month).sort().pop() ?? "";
+}
+
 /** 점수나 한도 줄이 바뀌었는지 (안 바뀌었으면 엑셀을 읽지 않음) */
 function touched(body: string, prev: string): boolean {
   if (body === prev) return false;
