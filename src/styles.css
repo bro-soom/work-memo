@@ -525,21 +525,17 @@ button, input, select, textarea { letter-spacing: inherit; }
 .outside { border-radius: 8px; }
 dl.kv { padding: 6px 14px 10px; row-gap: 2px; }
 dl.kv dt, dl.kv dd { height: 28px; }
-/* 메모에서 읽은 정보: 남는 폭에 맞춰 두 줄로, 직접 고친 칸은 파란 글씨 */
-.autoinfo { flex: 1 1 340px; min-width: 300px; max-width: 760px; align-self: flex-start; max-height: 100%; overflow: auto; border-radius: 8px; container-type: inline-size; }
+/* 메모에서 읽은 정보: 직접 고친 칸은 파란 글씨 */
+.autoinfo { flex: 1 1 340px; min-width: 300px; max-width: 440px; align-self: flex-start; max-height: 100%; overflow: auto; border-radius: 8px; }
 .detail .dsticky { flex: 0 1 420px; min-width: 310px; }
 .autoinfo .bh { gap: 8px; white-space: nowrap; }
 .autoinfo .bh .muted { font-weight: 400; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .autoinfo dl.kv { grid-template-columns: 84px minmax(0, 1fr); }
-/* 차주 / 담보제공자 묶음: 늘 위아래 (12-31 숨형) */
+/* 모든 칸을 위에서 아래로 한 줄씩 (12-31 숨형 A안) */
 .autoinfo .people { border: solid var(--line-soft); border-width: 6px 0; }
 .autoinfo .people dl + dl { border-top: 1px solid var(--line-soft); }
-.autoinfo dd .part { flex: 3; min-width: 0; display: flex; align-items: center; }
-.autoinfo dd .part + .muted + .part { flex: 1; }
-@container (min-width: 520px) {
-  .autoinfo > dl.kv { grid-template-columns: 84px minmax(0, 1fr) 84px minmax(0, 1fr); column-gap: 10px; }
-  .autoinfo dd .part { flex: 0 0 130px; }
-}
+.autoinfo dd .part { flex: 0 1 130px; min-width: 0; display: flex; align-items: center; }
+.autoinfo dd .part + .muted + .part { flex: 1 1 44px; }
 .autoinfo dd .in { flex: 1; min-width: 0; border-color: transparent; background: transparent; padding: 0 4px; }
 .autoinfo dd .in:hover { background: #f4f6f9; }
 .autoinfo dd .in:focus { background: #fff; border-color: transparent; }
