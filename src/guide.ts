@@ -11,9 +11,9 @@ export type FeedbackKey = "credit" | "submit" | "approve" | "funded";
 
 export const FEEDBACKS: { key: FeedbackKey; label: string; tpl: string }[] = [
   { key: "credit", label: "신조결과", tpl: "{금융사}>\n\n{고객} 님 {점수}\n{한도줄}\n예상됩니다. 안내드릴까요?" },
-  { key: "submit", label: "심사접수", tpl: "{금융사}>\n\n{고객} 님 {한도} {금리} 심사접수완료. 결과나오면 말씀드리겠습니다." },
-  { key: "approve", label: "심사결과", tpl: "{금융사}>\n\n{고객} 님 {한도} {금리} 승인. 자서서류 안내 및 자서일정 조율 할까요?" },
-  { key: "funded", label: "기표완료", tpl: "{금융사}>\n\n{고객} 님 {한도} {금리} 기표완료. 감사합니다." },
+  { key: "submit", label: "심사접수", tpl: "{금융사}>\n\n{고객} 님 {한도} 심사접수완료. 결과나오면 말씀드리겠습니다." },
+  { key: "approve", label: "심사결과", tpl: "{금융사}>\n\n{고객} 님 {한도} 승인. 자서서류 안내 및 자서일정 조율 할까요?" },
+  { key: "funded", label: "기표완료", tpl: "{금융사}>\n\n{고객} 님 {한도} 기표완료. 감사합니다." },
 ];
 
 /** 설정 화면 안내용: 쓸 수 있는 이름표 */
@@ -23,8 +23,9 @@ export const FEEDBACK_TAGS: [string, string][] = [
   ["{차주}", "차주 이름"],
   ["{담보제공자}", "담보제공자 이름"],
   ["{점수}", "N779 K776 4등급"],
-  ["{한도}", "진행 한도 (▣ 표시 우선. 심사결과·기표완료는 감액승인이 있으면 그 금액)"],
-  ["{금리}", "그 한도 줄의 최종 금리"],
+  ["{한도}", "진행 한도 줄 그대로 예) 후순위 74%이하 5,000 / 7.4% (▣ 표시 우선. 심사결과·기표완료는 감액승인이 있으면 그 줄)"],
+  ["{금액}", "그 한도 줄의 금액만 예) 5,000"],
+  ["{금리}", "그 한도 줄의 최종 금리 ({한도}에 이미 들어 있으면 비움)"],
   ["{한도줄}", "메모에 적은 한도 줄 그대로 (여러 줄)"],
 ];
 
@@ -65,6 +66,13 @@ export async function saveFeedbackNames(v: Partial<Record<FeedbackKey, string>>)
   await setSetting(NAME_KEY, JSON.stringify(out));
 }
 
+/** 한도 줄에서 앞에 붙은 ▣·□, "감액승인 >", "OK저축 :" 같은 머리를 떼고 "후순위 74%이하 5,000 / 7.4%"만 */
+export function limitLine(raw: string): string {
+  const t = raw.trim();
+  const at = t.search(/(?:선순위|후순위|[1-9]\s*순위)/);
+  return (at >= 0 ? t.slice(at) : t.replace(/^[▣■☑✔✅□☐]\s*/, "").replace(/^.*?감액(?:승인)?\s*>+\s*/, "")).trim();
+}
+
 /** 메모 하나에서 문구 넷을 한 번에 만듦. 만들 수 없는 것은 "" */
 export function feedbackTexts(body: string, _color: string, _created: string, aliases: AliasMap, tpls: Record<FeedbackKey, string>): Record<FeedbackKey, string> {
   const none = { credit: "", submit: "", approve: "", funded: "" };
@@ -92,7 +100,9 @@ export function feedbackTexts(body: string, _color: string, _created: string, al
   };
   const fill = (tpl: string, q: (typeof mine)[number] | undefined) => {
     if (!q) return "";
-    const v: Record<string, string> = { ...base, 한도: q.limit_amt, 금리: q.rate };
+    // 12-31 숨형: 한도 = 금액만이 아니라 메모에 쓴 한도 줄 그대로 ("후순위 74%이하 5,000 / 7.4%")
+    const line = limitLine(q.raw ?? "") || q.limit_amt;
+    const v: Record<string, string> = { ...base, 한도: line, 금액: q.limit_amt, 금리: q.rate && line.includes(q.rate) ? "" : q.rate };
     return (
       tpl
         .replace(/\{([^{}]+)\}/g, (all, k: string) => (k in v ? v[k] : all))
