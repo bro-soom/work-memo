@@ -49,7 +49,7 @@ import {
 import type { Note, Board } from "./notes-db";
 import type { Customer, Quote } from "./types";
 import type { AliasMap } from "./lender";
-import { parseNote } from "./parse";
+import { parseNote, DONE_MARKS, TODO_MARKS } from "./parse";
 import { openPrev } from "./note-prev";
 import { fundedDates, fundedDay, fundedRows } from "./funded";
 import { FEEDBACKS, feedbackTexts, loadFeedbackNames, loadFeedbacks } from "./guide";
@@ -1169,6 +1169,16 @@ const DOUBLE_MS = 1000;
 /** 숫자 1,234 꼴 (한 번 만들어 계속 씀: toLocaleString은 부를 때마다 느림) */
 const KR_NUM = new Intl.NumberFormat("ko-KR");
 
+/** 메모의 구분선(ㅡㅡㅡ…) 바로 아래 첫 줄 = 숨형이 참고로 쓰는 한 줄 → 보드에서 이름 옆에 연하게 (12-31 숨형) */
+function lineAfterRule(body: string): string {
+  const lines = body.split(/\r?\n/);
+  const i = lines.findIndex((l) => /^\s*[ㅡ─━—―\-=_]{3,}\s*$/.test(l));
+  if (i < 0) return "";
+  const t = lines.slice(i + 1).find((l) => l.trim())?.trim() ?? "";
+  // 구분선 아래가 바로 체크리스트(▣ 완료 / □ 할 일)면 숨형이 쓴 메모가 아님 → 띄우지 않음
+  return new RegExp(`^[${DONE_MARKS}${TODO_MARKS}]`).test(t) ? "" : t.slice(0, 60);
+}
+
 /** 진행 보드. only가 있으면 보드에서 떼어 낸 그 칸 하나만 보여 주는 창 (라벨 col-칸번호). only = -1 이면 떼어 낸 검색 칸 창 (라벨 col-search) */
 async function kanbanView(only = 0) {
   document.body.classList.add("kanban");
@@ -1246,7 +1256,9 @@ async function kanbanView(only = 0) {
       const home = n.board_id ? boardName.get(n.board_id) ?? "" : "보드 밖";
       return `<li class="kb-auto${n.done ? " done" : ""}" draggable="false" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="${n.done ? "▣ 마침 · 우클릭 '끝남'으로 빼기" : "메모에 □ 표시가 있어 자동으로 보입니다"} · 한 번: 내용 보기 · 두 번: 스티커"><div class="kb-row">${n.done ? `<span class="kb-done">▣</span>` : ""}<b class="kb-name">${esc(name)}</b>${tag}${sub}<span class="kb-r kb-home">${esc(home)}</span></div></li>`;
     }
-    return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${tag}${sub}${right}</div></li>`;
+    const memo = lineAfterRule(n.body);
+    const memoHtml = memo ? `<span class="kb-memo">${esc(memo)}</span>` : "";
+    return `<li draggable="true" data-id="${n.id}" style="--note:${colorOf(n.color).bar}" title="${memo ? `${esc(memo)} · ` : ""}한 번: 내용 보기 · 두 번: 스티커로 펼치기"><div class="kb-row"><b class="kb-name">${esc(name)}</b>${memoHtml}${tag}${sub}${right}</div></li>`;
   }
   // 마지막으로 그린 줄: 메모 id → 그 줄 (메모 하나만 바뀐 알림이면 이것과 비교해 같으면 다시 그리지 않음)
   let shown = new Map<number, { bid: number; html: string; cid: number | null; old: boolean }>();

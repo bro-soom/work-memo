@@ -676,3 +676,14 @@ body.kanban.sx-only .kb-col.kb-sx {
   flex: 1 1 auto;
   max-width: none;
 }
+
+/* 구분선 바로 아래 한 줄 (12-31 숨형): 이름 옆에 이름보다 연하게 */
+.kb-memo {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 14px;
+  color: rgba(0, 0, 0, 0.45);
+}
